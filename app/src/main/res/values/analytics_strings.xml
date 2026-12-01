@@ -1,0 +1,8 @@
+<resources>
+    <string name="analytics_label">Share usage analytics</string>
+    <string name="analytics_optional">Optional. Change this anytime in Settings.</string>
+    <string name="analytics_dialog_title">Share usage analytics?</string>
+    <string name="analytics_disclosure">PureApps uses Plausible to count app opens, screen visits and actions such as choosing a file. It sends file formats, approximate file sizes, installation results, timing ranges and general reasons for failures.\n\nPlausible also receives your IP address and the PureApps and Android versions. Your files, their names and the identities of the apps you install stay on your device.</string>
+    <string name="analytics_allow">Allow analytics</string>
+    <string name="analytics_decline">Keep off</string>
+</resources>

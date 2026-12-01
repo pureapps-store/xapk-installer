@@ -21,7 +21,7 @@ def android(name):
     return ANDROID + name
 
 
-def audit(root, expected_package, expected_min_sdk=24):
+def audit(root, expected_package, expected_min_sdk=24, analytics="off"):
     problems = []
     package = root.get("package")
     if not package or (expected_package and package != expected_package):
@@ -35,7 +35,16 @@ def audit(root, expected_package, expected_min_sdk=24):
 
     private_permission = f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
     install_permission = "android.permission.REQUEST_INSTALL_PACKAGES"
+    marker = root.find("application/meta-data[@%s='com.pureapps.installer.PLAUSIBLE_ENABLED_BUILD']" % android("name"))
+    configured = marker is not None and marker.get(android("value")) == "true"
+    if marker is not None and not configured:
+        problems.append("invalid Plausible build marker")
+    if configured != (analytics == "on"):
+        problems.append(f"analytics configuration differs from expected mode: {analytics}")
+    internet = "android.permission.INTERNET"
     allowed = {install_permission, private_permission}
+    if configured:
+        allowed.add(internet)
     permissions = {
         element.get(android("name"))
         for element in root
@@ -43,6 +52,8 @@ def audit(root, expected_package, expected_min_sdk=24):
     }
     if install_permission not in permissions or not permissions <= allowed:
         problems.append(f"unexpected permissions: {sorted(permissions - allowed)}")
+    if configured != (internet in permissions):
+        problems.append("Internet permission must match the configured Plausible build")
     for permission in root.findall("permission"):
         if (permission.get(android("name")) != private_permission or
                 permission.get(android("protectionLevel")) not in {"signature", "0x00000002", "0x2"}):
@@ -103,9 +114,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--package")
+    parser.add_argument("--analytics", choices=("off", "on"), default="off",
+                        help="expected optional analytics surface (default: off)")
     parser.add_argument("--min-sdk", type=int, default=24, help="expected minimum SDK for the inspected variant")
     args = parser.parse_args()
-    problems = audit(ET.parse(args.manifest).getroot(), args.package, args.min_sdk)
+    problems = audit(ET.parse(args.manifest).getroot(), args.package, args.min_sdk, args.analytics)
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)

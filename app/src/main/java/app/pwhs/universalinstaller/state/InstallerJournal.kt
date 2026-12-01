@@ -42,6 +42,11 @@ internal data class Operation(
     val launchActivity: String? = null,
     val fileName: String? = null,
     val version: String? = null,
+    // Local consent boundary for the in-flight session, removed from completed history.
+    val usageEpoch: Long? = null,
+    val usageSource: String? = null,
+    val usageFormat: String? = null,
+    val firstUsageVisit: Boolean = false,
 )
 
 @Serializable

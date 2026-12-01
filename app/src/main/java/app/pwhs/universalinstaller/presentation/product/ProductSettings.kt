@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Check
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -44,7 +47,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pwhs.universalinstaller.R
+import app.pwhs.universalinstaller.analytics.ProductAnalytics
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -70,6 +75,7 @@ internal fun ProductSettings(page: ProductPage.Settings, onAction: (ProductActio
                 LibraryActionRow(R.string.product_support, external = true) { onAction(ProductAction.OpenLink(ProductLink.Support)) }
             }
         }
+        AnalyticsPreference()
         Column {
             LibraryHeading(R.string.library_settings_about)
             Row(
@@ -94,6 +100,44 @@ internal fun ProductSettings(page: ProductPage.Settings, onAction: (ProductActio
                 LibraryActionRow(R.string.product_website, external = true) { onAction(ProductAction.OpenLink(ProductLink.Website)) }
             }
         }
+    }
+}
+
+@Composable
+internal fun AnalyticsPreference() {
+    val analytics = ProductAnalytics.get(LocalContext.current)
+    if (!analytics.available) return
+    val enabled by analytics.enabled.collectAsStateWithLifecycle()
+    AnalyticsChoice(enabled, analytics::setEnabled)
+}
+
+@Composable
+internal fun AnalyticsChoice(enabled: Boolean, onConsent: (Boolean) -> Unit) {
+    var disclose by rememberSaveable { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().productFocusRing()
+            .toggleable(value = enabled, role = Role.Switch) { requested ->
+                if (requested) disclose = true else onConsent(false)
+            }
+            .heightIn(min = 56.dp).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.analytics_label), style = MaterialTheme.typography.titleSmall)
+            ProductSupportingText(stringResource(R.string.analytics_optional))
+        }
+        Switch(checked = enabled, onCheckedChange = null)
+    }
+    if (disclose && !enabled) {
+        ProductConfirmDialog(
+            title = R.string.analytics_dialog_title,
+            message = R.string.analytics_disclosure,
+            confirm = R.string.analytics_allow,
+            dismiss = R.string.analytics_decline,
+            onDismiss = { disclose = false },
+            onConfirm = { disclose = false; onConsent(true) },
+        )
     }
 }
 

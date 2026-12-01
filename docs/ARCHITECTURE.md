@@ -28,6 +28,6 @@ The app can cancel reading or uncommitted preparation. Confirmation and committe
 ## Decisions
 
 - Local AtomicFile records fit the bounded data model. Ackpine continues to manage its own persistence. The new app ID makes installed upstream data independent.
-- Select, inspect and install snapshots of original signed files. There is no runtime service, external catalog, account or networking dependency in the product.
+- Select, inspect and install snapshots of original signed files. The installation path has no networking or account dependency. A configured build can send consented, bounded usage events on a separate worker. See [analytics](ANALYTICS.md).
 - The v1 system-only path does not move OBB files. Restricted paths and data location differ across Android versions and storage volumes. The narrower launch scope needs owner sign-off.
 - Real package signature checks establish file integrity and support compatibility review. User trust in the package source remains necessary.

@@ -12,6 +12,12 @@ The app keeps a list of selected file references and their display information, 
 
 Use **Remove from list** in Files to remove a selected reference and **Clear history** in Installation history to remove recorded outcomes. Your original files and installed apps stay on your device. You can clear the installer’s local storage through Android settings.
 
+## Optional usage analytics
+
+In builds that offer usage analytics, you can turn it on to help us understand app opens, screen visits, file-selection methods and installation results. Analytics starts off. You can change your choice in Settings. The installer works offline either way.
+
+When enabled, the app sends Plausible predefined actions and categories such as package format, approximate file size, app version, timing ranges, and why an installation failed. Files, package names, file paths, search text and persistent device identifiers stay out of these events. Plausible receives the connection IP address and an identifier describing the Android platform. Plausible uses these to estimate daily visitors. Switching analytics off discards pending events; aggregate statistics already received can remain in reports. [Plausible data policy](https://plausible.io/data-policy)
+
 ## Android and the services you choose
 
 When you ask to install a package, Android handles confirmation and applies device, administrator, and verification policies. A cloud document provider may retrieve names for a folder you open or download a file you select. The provider handles that connection.

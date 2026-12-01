@@ -4,6 +4,21 @@ Latest verification was 1 December 2026 (Asia/Karachi). Engineering used self-ow
 
 The following results describe runs on the maintainer’s test systems. Raw logs under `build/evidence/`, archived test binaries and source packages under `release/` are local QA records. A fresh clone includes the [listing screenshots](../release/store-listing/screenshots/phone/) and the source and scripts needed to build and test your own copy.
 
+## Optional Plausible analytics, 1.6.0 (10)
+
+Local evidence is under `build/evidence/analytics/`. All network tests used a local receiver. Hosted ingestion, production signing and physical-device testing remain open.
+
+| Check | Observed result |
+| --- | --- |
+| Build and JVM | The project wrapper completed `:app:assembleDebug :app:assembleDebugAndroidTest :core:assembleDebugAndroidTest :app:assembleQa :app:bundleQa :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug :app:lintQa :core:lintDebug`. All 19 app and 20 core JVM tests passed, including seven transport and six visit/measurement tests. Debug and QA app lint each reported 28 warnings. Core Debug lint reported three. All three completed with zero errors. See `final-build.log`. |
+| Configuration and packaging | Unconfigured minified QA has no Internet permission. QA APK and AAB built with a test site have Internet permission and pass the enabled manifest audit. Each deliberately mismatched expectation failed. Release-only settings left Debug's site blank. Duplicate release/test destinations and cleartext origins failed configuration. The unconfigured QA APK passed Android signature verification. |
+| Consent and accessibility | On Android 7 an isolated, configured build displayed the English choice at 320 dp and 200% font. Decline, acceptance, restart persistence and withdrawal in Settings were exercised. The consent UI test passed. The app provides English and Arabic disclosures. See `api24/`. |
+| Installation and wire events | A Debug build with matching app Kotlin sources used a temporary test-only trust anchor for the loopback HTTPS collector. On Android 16 a fresh launch, Help usage and decline produced zero events. After opt-in a synthetic signed XAPK reached native confirmation, was canceled, then installed on retry with the base and English split. The collector received 32 events, including exactly two opens across two foreground visits, a canceled and a successful install, and one first-visit activation. File picker and Android confirmation round trips added zero opens. After withdrawal and relaunch, Help generated no further traffic. Raw receipts are in `api36/verified-events.jsonl`, `final-journey.log` and `native-result.txt`. |
+| Preparation failure | In the debuggable app’s private staging directory, QA changed a temporary part of the synthetic fixture after review. The collector observed `Install Requested`, `Install Preparation Failed` with `reason=file_changed`, and a result pageview. No session started. See `api36/preflight-events.jsonl`. |
+| Installer regression | On Android 16 the unconfigured final Debug build passed 34 app instrumentation tests and one core instrumentation test. See `api36/app-final-tests.txt` and `api36/core-final-tests.txt`. |
+
+The [event catalog and activation guide](ANALYTICS.md) lists the 25 named custom goals and 12 screen paths. The observed journeys exercise representative events. The tests for the sender include payload allowlisting, consent lifetime, offline/failure handling and redirect refusal.
+
 ## Offline Help and FAQs, 1.5.2-qa (9)
 
 The archived internal QA APK had SHA-256 `3ad304f825b6b9b789def6c0b0e1ed1c3ab5bd097601278b35c724286734d8e4`. [Help on a phone](../release/store-listing/screenshots/phone/07-help.png) · [Help on a tablet](../release/store-listing/screenshots/tablet/08-help.png)

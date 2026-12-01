@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.BidiFormatter
@@ -24,6 +25,15 @@ import app.pwhs.core.install.PackagePlan
 import app.pwhs.core.install.PackageProblem
 import app.pwhs.core.install.SystemInstallGateway
 import app.pwhs.core.install.safeDisplayFileName
+import app.pwhs.universalinstaller.analytics.AnalyticsDuration
+import app.pwhs.universalinstaller.analytics.AnalyticsEvent
+import app.pwhs.universalinstaller.analytics.AnalyticsFormat
+import app.pwhs.universalinstaller.analytics.AnalyticsOutcome
+import app.pwhs.universalinstaller.analytics.AnalyticsSize
+import app.pwhs.universalinstaller.analytics.AnalyticsReason
+import app.pwhs.universalinstaller.analytics.AnalyticsScreen
+import app.pwhs.universalinstaller.analytics.AnalyticsSource
+import app.pwhs.universalinstaller.analytics.ProductAnalytics
 import app.pwhs.universalinstaller.BuildConfig
 import app.pwhs.universalinstaller.R
 import android.provider.DocumentsContract
@@ -99,7 +109,11 @@ internal class ProductViewModel(
     ).toMap()
 
     private var snapshot = JournalState()
-    private var ready = false
+    val analytics = ProductAnalytics.get(app)
+    private val visit = AnalyticsVisit()
+    private val startupComplete = MutableStateFlow(false)
+    val initialized = startupComplete.asStateFlow()
+    private val ready get() = startupComplete.value
     private var busy = false
     private var unknownSession = false
     private val temporaryReadGrants = mutableSetOf<String>()
@@ -108,6 +122,8 @@ internal class ProductViewModel(
         Destination.entries.find { it.name == name }
     }?.takeIf { it.firstOrNull() == Destination.Home }?.toMutableList() ?: mutableListOf(Destination.Home)
     private val destination get() = route.last()
+    private data class InspectionMeasurement(val epoch: Long, val source: AnalyticsSource, val startedAt: Long)
+    private var inspectionMeasurement: InspectionMeasurement? = null
     private var work: Job? = null
     private var sessionObserver: Job? = null
     private var plan: PackagePlan? = null
@@ -142,19 +158,46 @@ internal class ProductViewModel(
             }
             reconcileReadGrants()
             restoreSession()
-            ready = true
+            startupComplete.value = true
             val activeId = snapshot.active?.id?.let(UUID::fromString)
             val keep = listOfNotNull(activeId, plan?.operationId).toSet()
             if (!unknownSession) inspector.prune(keep)
         }
     }
 
-    fun document(uri: Uri?, flags: Int, fromPicker: Boolean = false) =
-        documents(listOfNotNull(uri), flags, fromPicker)
+    fun analyticsEntry(source: AnalyticsSource) = visit.entry(source)
 
-    fun documents(sources: List<Uri>, flags: Int, fromPicker: Boolean = false) {
+    fun appStopped() {
+        // Ackpine owns the separate native confirmation UI for the active session.
+        if (snapshot.active?.confirmationStarted != true) visit.leave()
+    }
+
+    fun screenForSystemReturn(external: Boolean): AnalyticsScreen? =
+        visit.screen.takeIf { analytics.enabled.value && (external || snapshot.active?.confirmationStarted == true) }
+
+    val firstUsageVisit get() = visit.firstVisit
+
+    fun restoredSystemScreen(name: String?, firstVisit: Boolean) {
+        if (name == null || !analytics.enabled.value) return
+        AnalyticsScreen.entries.firstOrNull { it.name == name }?.let { visit.restoreSystemExcursion(it, firstVisit) }
+    }
+
+    fun visibleScreen(screen: AnalyticsScreen, enabled: Boolean) {
+        visit.visible(screen, enabled, analytics::trackOpen) { analytics.track(AnalyticsEvent.SCREEN, it) }
+    }
+
+    private val currentScreen get() = visit.screen ?: (pickerPage.value ?: mutablePage.value).analyticsScreen()
+
+    fun document(uri: Uri?, flags: Int, fromPicker: Boolean = false, source: AnalyticsSource = AnalyticsSource.OPEN_WITH) =
+        documents(listOfNotNull(uri), flags, fromPicker, source)
+
+    fun documents(sources: List<Uri>, flags: Int, fromPicker: Boolean = false, source: AnalyticsSource = AnalyticsSource.OPEN_WITH) {
+        val retryPicker = fromPicker && savedState.remove<Boolean>(RETRY_PICKER) == true
         val relink = if (fromPicker) savedState.remove<String>(RELINK_FILE) else null
-        if (sources.isEmpty()) return
+        if (sources.isEmpty()) {
+            if (fromPicker) analytics.track(AnalyticsEvent.PICKER_CANCELED, currentScreen, source = AnalyticsSource.DOCUMENT)
+            return
+        }
         if (sources.size > MAX_SELECTED_APKS) {
             selectionTooLarge()
             return
@@ -172,7 +215,8 @@ internal class ProductViewModel(
             returnToFolder = fromPicker && pickerPage.value != null
             picker.close()
             if (sources.size == 1) temporaryReadGrants.add(sources.single().toString())
-            inspect(sources, flags, relink)
+            val selectedFrom = if (retryPicker) AnalyticsSource.RETRY else if (fromPicker) AnalyticsSource.DOCUMENT else source
+            inspect(sources, flags, relink, source = selectedFrom)
         }
     }
 
@@ -180,6 +224,7 @@ internal class ProductViewModel(
         viewModelScope.launch {
             startup.join()
             val requested = savedState.remove<Boolean>(TREE_REQUESTED) == true
+            if (requested && tree == null) analytics.track(AnalyticsEvent.PICKER_CANCELED, currentScreen, source = AnalyticsSource.FOLDER)
             if (!requested || tree == null || busy || unknownSession || snapshot.active != null) return@launch
             if (tree.scheme != ContentResolver.SCHEME_CONTENT || tree.authority.isNullOrBlank() ||
                 tree.authority?.startsWith(BuildConfig.APPLICATION_ID) == true || !DocumentsContract.isTreeUri(tree) ||
@@ -213,6 +258,8 @@ internal class ProductViewModel(
             latestRecord = null
             latestSources = emptyList()
             latestFileName = null
+            inspectionMeasurement = null
+            analytics.track(AnalyticsEvent.SELECTION_REJECTED, AnalyticsScreen.RESULT, reason = problem.analyticsReason())
             showFailure(problem, diagnostic, retry = false, reviewFailure = true)
             oldPlan?.let { unconditionallyDiscard(it.operationId) }
         }
@@ -220,11 +267,13 @@ internal class ProductViewModel(
 
     fun installSettingsReturned() {
         recordInstallSettingsReturn()
-        if (mutablePage.value is ProductPage.Review) plan?.let(::showReview)
+        if (mutablePage.value is ProductPage.Review) plan?.let { showReview(it) }
     }
 
     private fun recordInstallSettingsReturn() {
         val file = savedState.remove<String>(PENDING_INSTALL_SETTINGS) ?: return
+        analytics.track(AnalyticsEvent.PERMISSION_RETURNED, AnalyticsScreen.REVIEW,
+            outcome = if (canInstall()) AnalyticsOutcome.GRANTED else AnalyticsOutcome.DENIED)
         savedState[RETURNED_INSTALL_SETTINGS] = file
         savedState[SETTINGS_RETURN_COUNT] = (savedState.get<Int>(SETTINGS_RETURN_COUNT) ?: 0) + 1
     }
@@ -240,7 +289,7 @@ internal class ProductViewModel(
             recordInstallSettingsReturn()
             refreshGrants()
             when (mutablePage.value) {
-                is ProductPage.Review -> plan?.let(::showReview)
+                is ProductPage.Review -> plan?.let { showReview(it) }
                 is ProductPage.Progress -> if (leftForConfirmation && !unknownSession) {
                     leftForConfirmation = false
                     allowResume = true
@@ -277,7 +326,7 @@ internal class ProductViewModel(
                 returnToFolder = true
                 picker.close()
                 temporaryReadGrants.add(uri.toString())
-                inspect(uri, sourceLabel = label)
+                inspect(uri, sourceLabel = label, source = AnalyticsSource.FOLDER)
             }
             ProductAction.Back -> if (pickerPage.value != null) picker.close() else back()
             ProductAction.Done -> back()
@@ -322,7 +371,8 @@ internal class ProductViewModel(
             ProductAction.Cancel -> cancel()
             ProductAction.OpenInstalledApp -> latestRecord?.takeIf { it.outcome == Outcome.Installed }
                 ?.operation?.let { emit(ProductEffect.OpenApp(it.packageName, it.launchActivity)) }
-            ProductAction.ClearHistory -> changeJournal(transform = { it.copy(history = emptyList()) })
+            ProductAction.ClearHistory -> changeJournal(transform = { it.copy(history = emptyList()) },
+                after = { analytics.track(AnalyticsEvent.HISTORY_CLEARED, AnalyticsScreen.HISTORY) })
             is ProductAction.SetTheme -> changeJournal(transform = { it.copy(theme = action.mode.name) })
             is ProductAction.OpenLink -> links[action.link]?.let { emit(ProductEffect.OpenLink(it)) }
             ProductAction.CopyDiagnostic -> lastDiagnostic?.let { emit(ProductEffect.CopyDiagnostic(it)) }
@@ -338,7 +388,8 @@ internal class ProductViewModel(
         emit(ProductEffect.ChooseFolder)
     }
 
-    private fun chooseDocument(relinkFileId: String? = null) {
+    private fun chooseDocument(relinkFileId: String? = null, retrying: Boolean = false) {
+        savedState[RETRY_PICKER] = retrying
         savedState[RELINK_FILE] = relinkFileId
         emit(ProductEffect.ChooseDocument)
     }
@@ -386,6 +437,7 @@ internal class ProductViewModel(
                     }.getOrNull()
                     safeDisplayFileName(name) ?: file.filename
                 }
+                analytics.track(AnalyticsEvent.FILE_EXPORTED, currentScreen, file.analyticsFormat())
                 setFeedback(R.string.state_exported, outputName)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -397,12 +449,12 @@ internal class ProductViewModel(
 
     private fun inspect(
         uri: Uri, flags: Int = 0, relinkFileId: String? = null, sourceLabel: String? = null,
-        restoringReview: Boolean = false,
-    ) = inspect(listOf(uri), flags, relinkFileId, sourceLabel, restoringReview)
+        restoringReview: Boolean = false, source: AnalyticsSource = AnalyticsSource.LIBRARY,
+    ) = inspect(listOf(uri), flags, relinkFileId, sourceLabel, restoringReview, source)
 
     private fun inspect(
         sources: List<Uri>, flags: Int = 0, relinkFileId: String? = null, sourceLabel: String? = null,
-        restoringReview: Boolean = false,
+        restoringReview: Boolean = false, source: AnalyticsSource = AnalyticsSource.LIBRARY,
     ) {
         if (busy || snapshot.active != null || unknownSession) return
         busy = true
@@ -410,7 +462,11 @@ internal class ProductViewModel(
         val uri = sources.singleOrNull()
         val key = uri?.let { documentKey(it.toString()) }
         val previous = if (key == null) null else snapshot.files.firstOrNull { documentKey(it.uri) == key }
+        inspectionMeasurement = if (restoringReview) null else analytics.consentEpoch()?.let {
+            InspectionMeasurement(it, source, SystemClock.elapsedRealtime())
+        }
         if (!restoringReview) {
+            analytics.track(AnalyticsEvent.INSPECTION_STARTED, AnalyticsScreen.INSPECTION, source = source)
             savedState.remove<String>(PENDING_INSTALL_SETTINGS)
             savedState.remove<String>(RETURNED_INSTALL_SETTINGS)
             savedState.remove<Int>(SETTINGS_RETURN_COUNT)
@@ -443,7 +499,7 @@ internal class ProductViewModel(
                     if (references.sumOf(String::length) <= MAX_SAVED_URI_CHARS) savedState[REVIEW_SET] = references
                     plan = inspected
                     staged = null
-                    showReview(inspected)
+                    showReview(inspected, recordInspection = !restoringReview)
                     return@launch
                 }
                 latestFileName = inspected.filename
@@ -466,7 +522,7 @@ internal class ProductViewModel(
                 plan = inspected
                 savedState[REVIEW_FILE] = item.id
                 staged = null
-                showReview(inspected)
+                showReview(inspected, recordInspection = !restoringReview)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: PackageInspectionException) {
@@ -477,9 +533,9 @@ internal class ProductViewModel(
                         }
                     }
                 }
-                showFailure(failure.problem.toProduct(), failure.diagnostic, retry = sources.all(::hasReadGrant), reviewFailure = true)
+                showFailure(failure.problem.toProduct(), failure.diagnostic, retry = sources.all(::hasReadGrant), reviewFailure = true, recordInspection = !restoringReview)
             } catch (_: Exception) {
-                showFailure(ProductProblem.Unknown, "inspect_unavailable", retry = sources.all(::hasReadGrant), reviewFailure = true)
+                showFailure(ProductProblem.Unknown, "inspect_unavailable", retry = sources.all(::hasReadGrant), reviewFailure = true, recordInspection = !restoringReview)
             } finally {
                 busy = false
                 staged?.let { unconditionallyDiscard(it.operationId) }
@@ -487,13 +543,15 @@ internal class ProductViewModel(
         }
     }
 
-    private fun showReview(inspected: PackagePlan) {
+    private fun showReview(inspected: PackagePlan, recordInspection: Boolean = false) {
         val problem = when {
             inspected.packageName == BuildConfig.APPLICATION_ID -> ProductProblem.RestrictedUpdate
             inspected.installedRelation == InstalledRelation.SIGNATURE_CONFLICT -> ProductProblem.SignatureConflict
             inspected.installedRelation == InstalledRelation.DOWNGRADE -> ProductProblem.Downgrade
             else -> null
         }
+        if (recordInspection) recordInspectionEnd(if (problem == null) AnalyticsOutcome.READY else AnalyticsOutcome.BLOCKED,
+            AnalyticsScreen.REVIEW, problem, inspected)
         val needsPermission = !canInstall()
         val fileId = savedState.get<String>(REVIEW_FILE)
         val returned = fileId != null && fileId == savedState.get<String>(RETURNED_INSTALL_SETTINGS)
@@ -517,6 +575,15 @@ internal class ProductViewModel(
         )
     }
 
+    private fun recordInspectionEnd(outcome: AnalyticsOutcome, screen: AnalyticsScreen, problem: ProductProblem? = null, inspected: PackagePlan? = null) {
+        val measurement = inspectionMeasurement ?: return
+        if (measurement.epoch != analytics.consentEpoch()) return
+        analytics.track(AnalyticsEvent.INSPECTION_FINISHED, screen, inspected?.let { AnalyticsFormat.valueOf(it.format.name) },
+            outcome, problem?.analyticsReason(), measurement.source,
+            AnalyticsDuration.fromMillis(SystemClock.elapsedRealtime() - measurement.startedAt),
+            inspected?.let { AnalyticsSize.fromBytes(it.sourceBytes) })
+    }
+
     private fun startInstall(acceptIncompleteData: Boolean) {
         val review = mutablePage.value as? ProductPage.Review ?: return
         val current = plan ?: return
@@ -527,6 +594,16 @@ internal class ProductViewModel(
             return
         }
 
+        val installEpoch = analytics.consentEpoch()
+        val firstVisit = installEpoch != null && visit.firstVisit
+        val source = inspectionMeasurement?.takeIf { it.epoch == installEpoch }?.source
+        val format = AnalyticsFormat.valueOf(current.format.name)
+        analytics.track(AnalyticsEvent.INSTALL_REQUESTED, AnalyticsScreen.REVIEW, format, source = source)
+        fun preparationFailed(reason: AnalyticsReason, outcome: AnalyticsOutcome = AnalyticsOutcome.FAILED) {
+            if (installEpoch != null && installEpoch == analytics.consentEpoch()) {
+                analytics.track(AnalyticsEvent.INSTALL_PREPARATION_FAILED, AnalyticsScreen.INSTALL, format, outcome, reason, source)
+            }
+        }
         busy = true
         progress = null
         mutablePage.value = ProductPage.Progress(current.label, ProductPhase.Preparing, canCancel = true)
@@ -535,18 +612,23 @@ internal class ProductViewModel(
             try {
                 inspector.verify(current)
                 if (!gateway.clearUnstartedAndCheck()) {
+                    preparationFailed(AnalyticsReason.SESSION_BUSY, AnalyticsOutcome.BLOCKED)
                     unknownSession = true
                     showUnavailable()
                     return@launch
                 }
                 if (!canInstall()) {
+                    preparationFailed(AnalyticsReason.POLICY, AnalyticsOutcome.BLOCKED)
                     showReview(current)
                     return@launch
                 }
+                val reportingEpoch = installEpoch?.takeIf { it == analytics.consentEpoch() }
                 val operation = Operation(
                     id = current.operationId.toString(),
                     fileId = savedState.get<String>(REVIEW_FILE)?.takeUnless { it == GROUP_REVIEW },
                     label = current.label, packageName = current.packageName,
+                    usageEpoch = reportingEpoch, usageFormat = format.name.takeIf { reportingEpoch != null },
+                    usageSource = source?.name?.takeIf { reportingEpoch != null }, firstUsageVisit = reportingEpoch != null && firstVisit,
                     selectedSplits = current.apkFiles.map { it.name }, expansionRequired = current.obbCount > 0,
                     startedAt = System.currentTimeMillis(), launchActivity = current.launchActivity,
                     fileName = review.packageReview.fileName, version = current.versionName ?: current.versionCode.toString(),
@@ -555,6 +637,8 @@ internal class ProductViewModel(
                 creatingSession = true
                 mutablePage.value = ProductPage.Progress(current.label, ProductPhase.Preparing)
                 snapshot = journal.edit { it.begin(operation) }
+                if (installEpoch != null && installEpoch == analytics.consentEpoch())
+                    analytics.track(AnalyticsEvent.INSTALL_STARTED, AnalyticsScreen.INSTALL, format, source = source)
                 clearReview()
                 val session = gateway.create(current.apkFiles, current.label)
                 created = session
@@ -564,11 +648,14 @@ internal class ProductViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: PackageInspectionException) {
+                preparationFailed(failure.problem.toProduct().analyticsReason())
                 showFailure(failure.problem.toProduct(), "verify_${failure.problem.name.lowercase()}", retry = true)
             } catch (_: Exception) {
                 created?.cancelPreparation()
-                if (snapshot.active == null) showFailure(ProductProblem.Unknown, "install_initialization", retry = true)
-                else restoreSession()
+                if (snapshot.active == null) {
+                    preparationFailed(AnalyticsReason.OTHER)
+                    showFailure(ProductProblem.Unknown, "install_initialization", retry = true)
+                } else restoreSession()
             } finally {
                 creatingSession = false
                 busy = false
@@ -684,6 +771,7 @@ internal class ProductViewModel(
         confirmationInFlight = true
         try {
             snapshot = journal.edit { it.confirming(operation.id, session.id.toString()) }
+            if (!operation.confirmationStarted && operation.participating()) analytics.track(AnalyticsEvent.CONFIRMATION_REQUESTED, AnalyticsScreen.INSTALL, operationFormat(operation))
             session.confirm()
         } finally {
             confirmationInFlight = false
@@ -711,6 +799,7 @@ internal class ProductViewModel(
         viewModelScope.launch {
             val page = mutablePage.value as? ProductPage.Progress ?: return@launch
             if (!page.canResume || busy || confirmationInFlight || rechecking) return@launch
+            analytics.track(AnalyticsEvent.RECOVERY, AnalyticsScreen.INSTALL)
             rechecking = true
             if (page.phase == ProductPhase.StatusUnavailable) mutablePage.value = page.copy(rechecking = true)
             try {
@@ -750,6 +839,7 @@ internal class ProductViewModel(
     private fun cancel() {
         val current = mutablePage.value
         if (current is ProductPage.Reading || (current is ProductPage.Progress && busy && !creatingSession && snapshot.active == null)) {
+            if (current is ProductPage.Reading) recordInspectionEnd(AnalyticsOutcome.CANCELED, AnalyticsScreen.INSPECTION)
             work?.cancel()
             work = null
             val pendingPlan = plan
@@ -771,9 +861,28 @@ internal class ProductViewModel(
     }
 
     private suspend fun finish(operation: Operation, outcome: Outcome, problem: ProductProblem? = null, code: String? = null) {
-        val record = HistoryRecord(operation, System.currentTimeMillis(), outcome, code, problem?.name)
-        snapshot = journal.edit { it.complete(record) }
-        if (snapshot.active != null || snapshot.history.firstOrNull() != record) return
+        val record = HistoryRecord(operation.copy(usageEpoch = null, usageSource = null, usageFormat = null, firstUsageVisit = false), System.currentTimeMillis(), outcome, code, problem?.name)
+        var completed = false
+        snapshot = journal.edit { state ->
+            state.complete(record).also { completed = it !== state }
+        }
+        if (!completed) return
+        if (operation.participating()) {
+            val format = operationFormat(operation)
+            val source = AnalyticsSource.entries.find { it.name == operation.usageSource }
+            val finalOutcome = when (outcome) {
+                Outcome.Installed -> AnalyticsOutcome.INSTALLED
+                Outcome.Partial -> AnalyticsOutcome.PARTIAL
+                Outcome.Failed -> AnalyticsOutcome.FAILED
+                Outcome.Canceled -> AnalyticsOutcome.CANCELED
+                Outcome.Unknown -> AnalyticsOutcome.UNKNOWN
+            }
+            analytics.track(AnalyticsEvent.INSTALL_FINISHED, AnalyticsScreen.RESULT, format, finalOutcome,
+                problem?.analyticsReason(), source, AnalyticsDuration.fromMillis(record.endedAt - operation.startedAt))
+            if (outcome == Outcome.Installed && operation.firstUsageVisit && visit.firstVisit) {
+                analytics.trackFirstActivation(format, source)
+            }
+        }
         handle = null
         driveSession = false
         lastDiagnostic = code
@@ -796,12 +905,18 @@ internal class ProductViewModel(
         unconditionallyDiscard(UUID.fromString(operation.id))
     }
 
+    private fun Operation.participating() = usageEpoch != null && usageEpoch == analytics.consentEpoch()
+
+    private fun operationFormat(operation: Operation): AnalyticsFormat? =
+        AnalyticsFormat.entries.find { it.name == operation.usageFormat }
+
     private fun canLaunch(operation: Operation): Boolean =
         operation.launchActivity != null || (Build.VERSION.SDK_INT >= 33 && operation.launchable) ||
             app.packageManager.getLaunchIntentForPackage(operation.packageName) != null
 
     private fun retry(historyId: String?) {
         if (snapshot.active != null || unknownSession || busy) return
+        analytics.track(AnalyticsEvent.RETRY, currentScreen)
         val record = if (historyId == null) latestRecord else snapshot.history.firstOrNull { it.operation.id == historyId }
         val file = record?.let(::availableFile)
         val sources = when {
@@ -809,7 +924,8 @@ internal class ProductViewModel(
             historyId == null -> latestSources
             else -> emptyList()
         }
-        if (sources.isNotEmpty() && sources.all(::hasReadGrant)) inspect(sources) else chooseDocument()
+        if (sources.isNotEmpty() && sources.all(::hasReadGrant)) inspect(sources, source = AnalyticsSource.RETRY)
+        else chooseDocument(retrying = true)
     }
 
     private fun openFile(id: String) {
@@ -830,7 +946,7 @@ internal class ProductViewModel(
             latestSources = listOf(Uri.parse(file.uri))
             latestFileName = file.filename
             latestRecord = null
-            showFailure(ProductProblem.Unreadable, "source_grant_unavailable", retry = false, reviewFailure = true)
+            showFailure(ProductProblem.Unreadable, "source_grant_unavailable", retry = false, reviewFailure = true, recordInspection = false)
         }
     }
 
@@ -840,6 +956,7 @@ internal class ProductViewModel(
         changeJournal(
             transform = { it.copy(files = it.files.filterNot { file -> file.id == id }) },
             after = {
+                analytics.track(AnalyticsEvent.FILE_REMOVED, currentScreen, file.analyticsFormat())
                 releaseReadGrant(file.uri)
                 setFeedback(R.string.state_removed, file.filename)
             },
@@ -853,6 +970,8 @@ internal class ProductViewModel(
             is ProductPage.Progress -> if (unknownSession) emit(ProductEffect.LeaveInstaller)
             is ProductPage.Review, is ProductPage.Result -> {
                 if (unknownSession || snapshot.active != null) return
+                if (mutablePage.value is ProductPage.Review) analytics.track(AnalyticsEvent.REVIEW_LEFT,
+                    AnalyticsScreen.REVIEW, plan?.let { AnalyticsFormat.valueOf(it.format.name) })
                 val outcome = (mutablePage.value as? ProductPage.Result)?.result?.outcome
                 val resumeFolder = returnToFolder && outcome !in setOf(ProductOutcome.Installed, ProductOutcome.Partial)
                 returnToFolder = false
@@ -963,7 +1082,10 @@ internal class ProductViewModel(
         )
     }
 
-    private fun showFailure(problem: ProductProblem, code: String, retry: Boolean, reviewFailure: Boolean = false) {
+    private fun showFailure(
+        problem: ProductProblem, code: String, retry: Boolean, reviewFailure: Boolean = false, recordInspection: Boolean = true,
+    ) {
+        if (reviewFailure && recordInspection) recordInspectionEnd(AnalyticsOutcome.FAILED, AnalyticsScreen.RESULT, problem)
         lastDiagnostic = code
         mutablePage.value = ProductPage.Result(ProductResult(
             ProductOutcome.Failed, problem = problem, canRetry = retry && problem.canRetry,
@@ -1078,7 +1200,17 @@ internal class ProductViewModel(
     private fun legacySourcesBlocked(): Boolean = Build.VERSION.SDK_INT < 26 &&
         Settings.Secure.getInt(resolver, Settings.Secure.INSTALL_NON_MARKET_APPS, 1) == 0
 
-    private fun emit(effect: ProductEffect) { pendingEffects.trySend(effect) }
+    private fun emit(effect: ProductEffect) {
+        if (pendingEffects.trySend(effect).isFailure) return
+        when (effect) {
+            ProductEffect.ChooseDocument -> analytics.track(AnalyticsEvent.PICKER_OPENED, currentScreen, source = AnalyticsSource.DOCUMENT)
+            ProductEffect.ChooseFolder -> analytics.track(AnalyticsEvent.PICKER_OPENED, currentScreen, source = AnalyticsSource.FOLDER)
+            ProductEffect.InstallSettings, ProductEffect.SecuritySettings -> analytics.track(AnalyticsEvent.PERMISSION_OPENED, currentScreen)
+            is ProductEffect.Share -> analytics.track(AnalyticsEvent.FILE_SHARED, currentScreen, effect.file.analyticsFormat())
+            is ProductEffect.OpenApp -> analytics.track(AnalyticsEvent.APP_LAUNCH_REQUESTED, currentScreen)
+            else -> Unit
+        }
+    }
 
     companion object {
         private const val REVIEW_SET = "review_set_uris"
@@ -1089,6 +1221,7 @@ internal class ProductViewModel(
         private const val RETURNED_INSTALL_SETTINGS = "returned_install_settings_file"
         private const val SETTINGS_RETURN_COUNT = "install_settings_return_count"
         private const val EXPORT_FILE = "export_file_id"
+        private const val RETRY_PICKER = "retry_picker"
         private const val RELINK_FILE = "relink_file_id"
         private const val FEEDBACK = "library_feedback"
         private const val TREE_REQUESTED = "folder_request_pending"
@@ -1133,3 +1266,22 @@ private fun Outcome.toProduct(): ProductOutcome = ProductOutcome.valueOf(name)
 internal val ProductProblem.canRetry: Boolean
     get() = this == ProductProblem.TemporaryRead || this == ProductProblem.Storage ||
         this == ProductProblem.LegacyBlocked || this == ProductProblem.Unknown
+
+private fun SelectedFile.analyticsFormat(): AnalyticsFormat? = AnalyticsFormat.entries.find { it.name == format }
+
+internal fun ProductProblem.analyticsReason(): AnalyticsReason = when (this) {
+    ProductProblem.Unreadable, ProductProblem.TemporaryRead, ProductProblem.SharedFileUnavailable -> AnalyticsReason.ACCESS
+    ProductProblem.Invalid, ProductProblem.Unsupported, ProductProblem.TestOnly, ProductProblem.AndroidRejected -> AnalyticsReason.FORMAT
+    ProductProblem.MissingSplits, ProductProblem.MismatchedSplits -> AnalyticsReason.SPLITS
+    ProductProblem.MixedSigners, ProductProblem.SignatureConflict -> AnalyticsReason.SIGNATURE
+    ProductProblem.Downgrade -> AnalyticsReason.DOWNGRADE
+    ProductProblem.Incompatible, ProductProblem.DeviceIncompatible, ProductProblem.MissingSystemLibrary,
+    ProductProblem.AndroidVersion -> AnalyticsReason.DEVICE
+    ProductProblem.Storage -> AnalyticsReason.STORAGE
+    ProductProblem.PackageTooLarge -> AnalyticsReason.SIZE
+    ProductProblem.RestrictedUpdate, ProductProblem.Permission, ProductProblem.PlatformBlocked,
+    ProductProblem.LegacyBlocked -> AnalyticsReason.POLICY
+    ProductProblem.AssetBlocked -> AnalyticsReason.EXTRA_DATA
+    ProductProblem.Changed -> AnalyticsReason.FILE_CHANGED
+    ProductProblem.PackageConflict, ProductProblem.Unknown -> AnalyticsReason.OTHER
+}

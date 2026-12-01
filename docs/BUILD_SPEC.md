@@ -10,6 +10,10 @@
 
 > **Mission:** Deliver a genuinely useful, lightweight, beautifully designed, privacy-first app for mainstream Android users. Reuse proven upstream installation logic rather than rebuilding Android package installation from scratch. Make the experience easy enough that someone unfamiliar with XAPK can use it without instructions. A successful result is a working, tested application—not a design prototype or a collection of incomplete screens.
 
+## Product amendment · 1 December 2026
+
+From version 1.6, the owner requested optional in-app usage metrics including opens and the installation journey. The [analytics specification](ANALYTICS.md) supersedes the original v1 telemetry exclusion solely for those events. Package inspection, installation and history continue to work offline. An unconfigured build has no Internet permission. A configured build requires affirmative consent before analytics transmission. Existing boundaries around selected files, package identities, native confirmation, signing and public release continue to apply.
+
 ## 0. How to use this file
 
 Place this file in the root of a new working repository (or provide it directly to the coding agent). If available, also place the companion UI reference image in `design/reference/installer-flow.png`.

@@ -10,9 +10,15 @@ Before the first public push, the project wrapper passed `:app:assembleDebug :ap
 
 The first GitHub verification run stopped before Gradle because the default Ubuntu 26.04 runner lacked `sdkmanager`. Both workflows now use the Ubuntu 24.04 image with the Android SDK and invoke the SDK manager by its installed path.
 
-## Current internal candidate
+## Current local candidate · 1.6.0 (10)
 
-**Current internal candidate · 1 December 2026.** Version 1.5.2-qa (9) adds a labeled Help button to Welcome and Home and updates the existing Settings entry. The offline guide has three steps and nine individual questions in English and Arabic. [QA APK, screenshots and corresponding source](../release/help-1.5.2/README.md)
+The Android integration and [Plausible dashboard setup](ANALYTICS.md) are prepared. A configured build measures opt-in opens, screen views, installation, recovery and feature use. Ordinary installs work offline. The default build omits Internet permission. The owner will provide a site identifier and HTTPS origin later.
+
+Start with `./gradlew :app:assembleQa :app:testDebugUnitTest :core:testDebugUnitTest` in a configured Android development environment. On the original machine, the unconfigured QA APK is `release/analytics-1.6.0/pureapps-installer-qa.apk` with SHA-256 `00b59839566c9a1a44e09a3a982209c98fbee72923a869162ad33483de25eaef`. See the [test report](TEST_REPORT.md) and local verification under `build/evidence/analytics/`. When the destination is available, validate the exact goals in a dedicated hosted test dashboard before shipping the configured, owner-signed release. The earlier candidate details below are historical.
+
+## Previous 1.5.2 handoff
+
+**Internal candidate · 1 December 2026.** Version 1.5.2-qa (9) adds a labeled Help button to Welcome and Home and updates the existing Settings entry. The offline guide has three steps and nine individual questions in English and Arabic. [QA APK, screenshots and corresponding source](../release/help-1.5.2/README.md)
 
 **First resumption command** from the project root
 

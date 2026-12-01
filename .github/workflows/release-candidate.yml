@@ -57,14 +57,15 @@ jobs:
           test "$apk_cert" = "$bundle_cert"
           "$sdk_tools/zipalign" -c -P 16 -v 4 release/artifacts/app-release.apk
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print release/artifacts/app-release.apk > release/artifacts/apk-manifest.xml
-          python3 scripts/check-product-manifest.py release/artifacts/apk-manifest.xml
+          analytics_mode="$(./gradlew --quiet --console=plain :app:printReleaseAnalyticsMode)"
+          python3 scripts/check-product-manifest.py release/artifacts/apk-manifest.xml --analytics "$analytics_mode"
 
           curl --fail --silent --show-error --location --retry 3 \
             https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o "$RUNNER_TEMP/bundletool.jar"
           printf '%s  %s\n' a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29 "$RUNNER_TEMP/bundletool.jar" | sha256sum -c -
           java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle=release/artifacts/app-release.aab
           java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle=release/artifacts/app-release.aab > release/artifacts/bundle-manifest.xml
-          python3 scripts/check-product-manifest.py release/artifacts/bundle-manifest.xml
+          python3 scripts/check-product-manifest.py release/artifacts/bundle-manifest.xml --analytics "$analytics_mode"
           python3 scripts/archive-source.py release/source/pureapps-installer-source.tar.gz
           sha256sum release/artifacts/app-release.apk release/artifacts/app-release.aab release/source/pureapps-installer-source.tar.gz > release/artifacts/SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

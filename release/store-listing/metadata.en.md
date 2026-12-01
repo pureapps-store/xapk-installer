@@ -21,7 +21,7 @@ Choose a downloaded app file, review what it contains, and decide whether to ins
 - Find your selected files again, search or sort them, share the original, and export a copy to a location you choose.
 - See installation results and reopen a package from your files or history while the original is accessible.
 
-You can use the installer without an account. Local app files can be reviewed offline. Your document provider may need a connection to retrieve cloud files.
+You can use the installer without an account. Local app files can be reviewed and installed offline. Where offered, you can choose to share usage statistics and change your choice in Settings. Your document provider may need a connection to retrieve cloud files.
 
 Installation depends on the package, your Android version, and device restrictions. Some XAPK files include extra data called OBB. PureApps Installer shows when you can install just the app. Without the extra data, the app may be incomplete or may fail to open.
 

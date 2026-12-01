@@ -38,6 +38,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -62,6 +65,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pwhs.universalinstaller.R
+import app.pwhs.universalinstaller.analytics.AnalyticsEvent
+import app.pwhs.universalinstaller.analytics.AnalyticsScreen
+import app.pwhs.universalinstaller.analytics.ProductAnalytics
+import kotlinx.coroutines.flow.drop
 import java.text.Collator
 
 @Composable
@@ -104,7 +111,7 @@ internal fun ProductPackagePicker(
             ) {
                 item(key = "tools") {
                     if (allFiles.isNotEmpty() || term.isNotEmpty()) {
-                        PackageSearch(search) {
+                        PackageSearch(search, AnalyticsScreen.FOLDER) {
                             focused = it
                             onSearchFocus(it)
                         }
@@ -192,7 +199,14 @@ internal fun FolderHeading(folder: PickerFolderState, onChooseFolder: () -> Unit
 }
 
 @Composable
-internal fun PackageSearch(state: TextFieldState, onSearchFocus: (Boolean) -> Unit) {
+internal fun PackageSearch(state: TextFieldState, screen: AnalyticsScreen, onSearchFocus: (Boolean) -> Unit) {
+    val analytics = ProductAnalytics.get(LocalContext.current)
+    LaunchedEffect(state, screen) {
+        // Ignore an existing or restored search. Observe only the transition to an active search.
+        snapshotFlow { state.text.isNotBlank() }.drop(1).collect { active ->
+            if (active) analytics.track(AnalyticsEvent.SEARCH_USED, screen)
+        }
+    }
     val focus = LocalFocusManager.current
     val currentFocus by rememberUpdatedState(onSearchFocus)
     DisposableEffect(Unit) { onDispose { currentFocus(false) } }

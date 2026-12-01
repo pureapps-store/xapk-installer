@@ -20,6 +20,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,8 +30,11 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import app.pwhs.universalinstaller.analytics.AnalyticsSource
+import app.pwhs.universalinstaller.state.analyticsScreen
 import app.pwhs.core.install.MAX_SELECTED_APKS
 import app.pwhs.core.presentation.adaptive.ProvideAdaptiveLayoutInfo
 import app.pwhs.universalinstaller.presentation.product.ProductAction
@@ -45,6 +49,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: ProductViewModel by viewModels()
+    private var launchedExternalUi = false
     private var welcomeSeen by mutableStateOf(false)
 
     private val chooseDocument = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -77,12 +82,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        model.restoredSystemScreen(savedInstanceState?.getString(SYSTEM_RETURN_SCREEN),
+            savedInstanceState?.getBoolean(SYSTEM_RETURN_FIRST_VISIT) == true)
         welcomeSeen = getPreferences(MODE_PRIVATE).getBoolean(WELCOME_SEEN, false)
         enableEdgeToEdge()
         setContent {
             val currentPage by model.page.collectAsStateWithLifecycle()
             val pickerPage by model.pickerPage.collectAsStateWithLifecycle()
             val page = pickerPage ?: currentPage
+            val analyticsEnabled by model.analytics.enabled.collectAsStateWithLifecycle()
+            val started by model.initialized.collectAsStateWithLifecycle()
+            val lifecycleState by lifecycle.currentStateAsState()
+            val screen = page.analyticsScreen(welcome = !welcomeSeen)
+            LaunchedEffect(screen, analyticsEnabled, started, lifecycleState) {
+                if ((started || page is ProductPage.Result) && lifecycleState == Lifecycle.State.RESUMED) model.visibleScreen(screen, analyticsEnabled)
+            }
             val theme by model.theme.collectAsStateWithLifecycle()
             val dark = when (theme) {
                 ProductTheme.Dark -> true
@@ -112,6 +126,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        launchedExternalUi = false
         model.onForeground()
     }
 
@@ -125,6 +140,19 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        model.screenForSystemReturn(launchedExternalUi)?.let {
+            outState.putString(SYSTEM_RETURN_SCREEN, it.name)
+            outState.putBoolean(SYSTEM_RETURN_FIRST_VISIT, model.firstUsageVisit)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations && !launchedExternalUi) model.appStopped()
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncoming(intent)
@@ -132,6 +160,12 @@ class MainActivity : ComponentActivity() {
 
     // Read a typed content URI and require Android's read grant. No inbound intent is relaunched.
     private fun handleIncoming(intent: Intent) {
+        val source = when (intent.action) {
+            Intent.ACTION_VIEW -> AnalyticsSource.OPEN_WITH
+            Intent.ACTION_SEND -> AnalyticsSource.SHARE
+            else -> AnalyticsSource.LAUNCHER
+        }
+        model.analyticsEntry(source)
         if (intent.action != Intent.ACTION_VIEW && intent.action != Intent.ACTION_SEND) return
         val uri = try {
             when (intent.action) {
@@ -149,7 +183,7 @@ class MainActivity : ComponentActivity() {
             checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
                 Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
         ) {
-            model.document(uri, intent.flags)
+            model.document(uri, intent.flags, source = source)
         } else model.inaccessibleHandoff()
     }
 
@@ -194,6 +228,11 @@ class MainActivity : ComponentActivity() {
                 is ProductEffect.CopyDiagnostic -> getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText(getString(R.string.product_diagnostic_label), effect.diagnostic))
             }
+            launchedExternalUi = when (effect) {
+                ProductEffect.ChooseFolder, ProductEffect.ChooseDocument, ProductEffect.InstallSettings,
+                ProductEffect.SecuritySettings, is ProductEffect.Share, is ProductEffect.Export -> true
+                else -> false
+            }
         } catch (_: ActivityNotFoundException) {
             showMessage(R.string.product_action_unavailable)
         } catch (_: SecurityException) {
@@ -234,6 +273,8 @@ class MainActivity : ComponentActivity() {
     private fun showMessage(message: Int) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
     private companion object {
+        const val SYSTEM_RETURN_FIRST_VISIT = "analytics_system_return_first_visit"
+        const val SYSTEM_RETURN_SCREEN = "analytics_system_return_screen"
         const val WELCOME_SEEN = "welcome_seen"
     }
 }

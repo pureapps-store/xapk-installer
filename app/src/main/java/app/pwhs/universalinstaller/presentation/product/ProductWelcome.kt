@@ -74,6 +74,7 @@ private fun WelcomeIntro(onAction: (ProductAction) -> Unit, modifier: Modifier =
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
         FileEntryActions(onAction)
+        AnalyticsPreference()
     }
 }
 

@@ -22,34 +22,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.pwhs.universalinstaller.R
+import app.pwhs.universalinstaller.analytics.AnalyticsEvent
+import app.pwhs.universalinstaller.analytics.AnalyticsScreen
+import app.pwhs.universalinstaller.analytics.AnalyticsSource
+import app.pwhs.universalinstaller.analytics.ProductAnalytics
 import java.text.NumberFormat
 
 private val steps = listOf(R.string.help_step_choose, R.string.help_step_review, R.string.help_step_confirm)
 
+private data class HelpSection(@StringRes val title: Int, val topic: AnalyticsSource, val questions: List<Pair<Int, Int>>)
+
 private val sections = listOf(
-    R.string.help_section_packages to listOf(
+    HelpSection(R.string.help_section_packages, AnalyticsSource.HELP_PACKAGES, listOf(
         R.string.product_help_formats_title to R.string.product_help_formats,
         R.string.help_splits_title to R.string.help_splits,
         R.string.picker_help_title to R.string.decision_help_pick,
-    ),
-    R.string.help_section_installation to listOf(
+    )),
+    HelpSection(R.string.help_section_installation, AnalyticsSource.HELP_INSTALLATION, listOf(
         R.string.library_help_permission_title to if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             R.string.help_permission_modern
         } else R.string.decision_help_legacy,
         R.string.product_help_assets_title to R.string.product_help_assets,
         R.string.help_rejected_title to R.string.help_rejected,
-    ),
-    R.string.help_section_library to listOf(
+    )),
+    HelpSection(R.string.help_section_library, AnalyticsSource.HELP_HISTORY, listOf(
         R.string.library_help_access_title to R.string.library_help_access,
         R.string.library_help_picker_title to R.string.library_help_picker,
         R.string.library_help_history_title to R.string.library_help_history,
-    ),
+    )),
 )
 
 @Composable
@@ -100,14 +107,18 @@ private fun QuickStart(modifier: Modifier) {
 
 @Composable
 private fun Questions(expanded: Int, onToggle: (Int) -> Unit, modifier: Modifier) {
+    val analytics = ProductAnalytics.get(LocalContext.current)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        sections.forEach { (section, questions) ->
+        sections.forEach { (section, topic, questions) ->
             Column {
                 Text(stringResource(section), Modifier.padding(bottom = 6.dp).semantics { heading() },
                     style = MaterialTheme.typography.titleLarge)
                 questions.forEach { (question, answer) ->
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    HelpQuestion(question, answer, expanded == question, onToggle)
+                    HelpQuestion(question, answer, expanded == question) {
+                        if (expanded != question) analytics.track(AnalyticsEvent.HELP_ANSWER, AnalyticsScreen.HELP, source = topic)
+                        onToggle(question)
+                    }
                 }
             }
         }
@@ -115,13 +126,13 @@ private fun Questions(expanded: Int, onToggle: (Int) -> Unit, modifier: Modifier
 }
 
 @Composable
-private fun HelpQuestion(@StringRes question: Int, @StringRes answer: Int, expanded: Boolean, onToggle: (Int) -> Unit) {
+private fun HelpQuestion(@StringRes question: Int, @StringRes answer: Int, expanded: Boolean, onToggle: () -> Unit) {
     val requester = remember { BringIntoViewRequester() }
     var revealOnOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().bringIntoViewRequester(requester)) {
         DisclosureButton(question, expanded, onToggle = {
             revealOnOpen = !expanded
-            onToggle(question)
+            onToggle()
         })
         if (expanded) {
             Text(stringResource(answer), Modifier.padding(bottom = 16.dp),

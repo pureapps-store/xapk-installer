@@ -1,8 +1,12 @@
 # PureApps Installer release handoff
 
-## Current candidate
+## 1.6.0 analytics configuration
 
-Version **1.5.2** (version code **9**) is available to build from source. The minified QA candidate was exercised on Android 7 and 16 emulators. Production distribution still requires owner-approved release identity and signing, physical-device qualification, and Play approval for the installation permission. Android presents its own confirmation for each installation.
+The source includes optional usage analytics (version code 10). The default build omits Internet permission. The owner will supply the Plausible site identifier and hosting URL later. Follow the [event catalog and setup](ANALYTICS.md) before building a connected release. The previously reviewed QA artifact below is version 1.5.2.
+
+## 1.5.2 reviewed candidate
+
+The internally reviewed version was **1.5.2** (version code **9**). The minified QA candidate was exercised on Android 7 and 16 emulators. Production distribution still requires owner-approved release identity and signing, physical-device qualification, and Play approval for the installation permission. Android presents its own confirmation for each installation.
 
 | Build from this checkout | File Gradle produces | Purpose |
 | --- | --- | --- |

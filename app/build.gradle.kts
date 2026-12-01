@@ -18,6 +18,33 @@ fun Properties.value(key: String): String = getProperty(key).orEmpty().trim()
 
 val productName = brand.value("appName").ifBlank { "PureApps Installer" }
 val productId = brand.value("applicationId").ifBlank { "com.example.installer" }
+val releaseAnalyticsSite = brand.value("plausibleSite")
+val testAnalyticsSite = providers.gradleProperty("plausibleTestSite").orElse("").get()
+
+fun analyticsEndpoint(origin: String): String {
+    val uri = URI(origin.ifBlank { "https://plausible.io" })
+    require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+        uri.rawPath.orEmpty() in listOf("", "/") && uri.query == null && uri.fragment == null &&
+        uri.port in -1..65535 && uri.port != 0) { "Plausible requires an HTTPS origin, e.g. https://plausible.io" }
+    val host = uri.host.lowercase().removeSuffix(".")
+    val port = if (uri.port in listOf(-1, 443)) "" else ":${uri.port}"
+    return "https://$host$port/api/event"
+}
+
+for (site in listOf(testAnalyticsSite, releaseAnalyticsSite)) {
+    require(site.isEmpty() || (site.length <= 253 && site.split('.').all {
+        it.matches(Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"))
+    })) { "Use the DNS-style site identifier registered in Plausible." }
+}
+val releaseAnalyticsEndpoint = analyticsEndpoint(brand.value("plausibleOrigin"))
+val testAnalyticsEndpoint = analyticsEndpoint(providers.gradleProperty("plausibleTestOrigin").orElse("").get())
+require(releaseAnalyticsSite.isEmpty() || !releaseAnalyticsSite.equals(testAnalyticsSite, ignoreCase = true) ||
+    releaseAnalyticsEndpoint != testAnalyticsEndpoint) { "Use a separate Plausible destination for test builds." }
+
+tasks.register("printReleaseAnalyticsMode") {
+    description = "Print the expected release manifest analytics mode for artifact verification."
+    doLast { println(if (releaseAnalyticsSite.isEmpty()) "off" else "on") }
+}
 val uploadPropertiesFile = providers.environmentVariable("INSTALLER_KEY_PROPERTIES_FILE")
     .map { rootProject.file(it) }
     .getOrElse(rootProject.file("key.properties"))
@@ -102,8 +129,8 @@ android {
         applicationId = productId
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = brand.value("versionCode").toIntOrNull()?.takeIf { it > 0 } ?: 9
-        versionName = brand.value("versionName").ifBlank { "1.5.2" }
+        versionCode = brand.value("versionCode").toIntOrNull()?.takeIf { it > 0 } ?: 10
+        versionName = brand.value("versionName").ifBlank { "1.6.0" }
         resValue("string", "app_name", productName)
         resValue("string", "product_name", productName)
         resValue("string", "product_privacy_url", brand.getProperty("privacyUrl", ""))
@@ -138,6 +165,16 @@ android {
             applicationIdSuffix = ".qa"
             versionNameSuffix = "-qa"
             resValue("string", "app_name", "$productName (QA)")
+        }
+        configureEach {
+            val isProduction = name == "release"
+            val site = if (isProduction) releaseAnalyticsSite else testAnalyticsSite
+            val endpoint = if (isProduction) releaseAnalyticsEndpoint else testAnalyticsEndpoint
+            buildConfigField("String", "PLAUSIBLE_SITE", "\"$site\"")
+            buildConfigField("String", "PLAUSIBLE_ENDPOINT", "\"$endpoint\"")
+            if (site.isNotEmpty()) {
+                android.sourceSets.getByName(name).manifest.srcFile("src/analytics/AndroidManifest.xml")
+            }
         }
     }
     compileOptions {

@@ -78,6 +78,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.pwhs.universalinstaller.R
+import app.pwhs.universalinstaller.analytics.AnalyticsEvent
+import app.pwhs.universalinstaller.analytics.AnalyticsScreen
+import app.pwhs.universalinstaller.analytics.ProductAnalytics
 import java.text.Collator
 import java.text.DateFormat
 import java.util.Date
@@ -112,6 +115,7 @@ internal fun LibraryFeedback(message: String, onDismiss: () -> Unit) {
 @Composable
 internal fun ProductFiles(page: ProductPage.Files, onAction: (ProductAction) -> Unit, onSearchFocus: (Boolean) -> Unit = {}) {
     val files = page.files
+    val analytics = ProductAnalytics.get(LocalContext.current)
     val search = rememberTextFieldState()
     val query = search.text.toString()
     var focused by remember { mutableStateOf(false) }
@@ -182,13 +186,16 @@ internal fun ProductFiles(page: ProductPage.Files, onAction: (ProductAction) -> 
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {
-                                PackageSearch(search) {
+                                PackageSearch(search, AnalyticsScreen.FILES) {
                                     focused = it
                                     onSearchFocus(it)
                                 }
                             }
                             if (!compactSearch) Box(Modifier.padding(start = 4.dp, bottom = 8.dp)) {
-                                FileSortMenu(sort) { sort = it }
+                                FileSortMenu(sort) { selected ->
+                                    if (selected != sort) analytics.track(AnalyticsEvent.SORT_CHANGED, AnalyticsScreen.FILES)
+                                    sort = selected
+                                }
                             }
                         }
                         if (query.isNotBlank()) SearchCount(visible.size)

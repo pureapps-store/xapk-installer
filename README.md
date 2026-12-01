@@ -31,7 +31,7 @@ Android checks device compatibility, update signatures and device policy before 
 
 ## Build and install PureApps Installer
 
-The current source is version **1.5.2**. You can build a development APK with JDK 17 and the Android SDK command-line tools. Set `ANDROID_HOME` to your SDK directory and put its `cmdline-tools/latest/bin` and `platform-tools` directories on your `PATH`.
+The current source is version **1.6.0**. You can build a development APK with JDK 17 and the Android SDK command-line tools. Set `ANDROID_HOME` to your SDK directory and put its `cmdline-tools/latest/bin` and `platform-tools` directories on your `PATH`.
 
 ```sh
 git clone https://github.com/pureapps-store/xapk-installer.git
@@ -47,6 +47,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Launch **PureApps Installer (Dev)**. The development build uses the Android debug key. The minified internal QA build is available through `./gradlew :app:assembleQa`. Production distribution requires an owner-signed build. [Release handoff](docs/RELEASE_HANDOFF.md)
+
+## Optional usage analytics
+
+A fresh build works offline and omits Internet permission. A configured Android build offers opt-in Plausible analytics for app opens, feature usage and installation outcomes. Production and test destinations are configured separately. [Event catalog and dashboard setup](docs/ANALYTICS.md)
 
 ## Run the checks
 
