@@ -10,5 +10,5 @@
     <string name="help_permission_modern">عند ظهور الطلب، اضغط على «فتح إعدادات Android». فعّل «السماح من هذا المصدر» لتطبيق PureApps Installer، ثم عُد لمراجعة الملف.</string>
     <string name="help_rejected_title">لماذا تعذّر التثبيت؟</string>
     <string name="help_rejected">راجع السبب الموضّح في شاشة النتيجة. إذا لم يتطابق التوقيع، فاحصل على التحديث من المصدر الأصلي. عند التواصل مع الناشر، أرسل رمز الخطأ الوارد في «التفاصيل التقنية» إن وُجد.</string>
-    <string name="help_section_library">الملفات والسجل</string>
+    <string name="help_section_library">التطبيقات والسجل</string>
 </resources>

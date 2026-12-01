@@ -2,4 +2,9 @@
     <string name="refined_welcome">التثبيت من ملف</string>
     <string name="refined_intro">اختر ملف التطبيق وراجع تفاصيله، ثم أكّد التثبيت في أندرويد.</string>
     <string name="refined_browse_folder">تصفّح مجلدًا</string>
+    <string name="device_access_explanation">اسمح بالوصول إلى الملفات للعثور على حِزم APK وXAPK على هذا الجهاز.</string>
+    <string name="device_access_grant">السماح بالوصول إلى الملفات</string>
+    <string name="device_access_loading">جارٍ تحديث الملفات</string>
+    <string name="device_access_refresh">تحديث ملفات الجهاز</string>
+    <string name="device_access_empty">لم يتم العثور على ملفات APK أو XAPK</string>
 </resources>

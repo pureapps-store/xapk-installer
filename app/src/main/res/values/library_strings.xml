@@ -1,7 +1,8 @@
 <resources>
     <string name="library_search">Search files</string>
     <string name="library_clear_search">Clear search</string>
-    <string name="library_sort_description">Sort files, %1$s</string>
+    <string name="library_filter_all_files">All files</string>
+    <string name="library_file_options">Filter and sort files, %1$s, %2$s</string>
     <string name="library_empty_files">Files you review will appear here.</string>
     <string name="library_empty_history">Your installation results will appear here.</string>
     <string name="library_no_recent_files">No recent files</string>
@@ -10,7 +11,9 @@
     <string name="library_review_again">Review again</string>
     <string name="library_find_file">Find file</string>
     <string name="library_dismiss">Dismiss message</string>
-    <string name="library_full_selection_date">Selected %1$s</string>
+    <string name="library_file_date_added">Added %1$s</string>
+    <string name="library_file_date_modified">Modified %1$s</string>
+    <string name="library_file_date_unknown">Date unavailable</string>
     <string name="library_file_summary">%1$s · %2$s · %3$s</string>
     <string name="library_settings_about">About</string>
     <string name="library_theme_system">System</string>
@@ -21,7 +24,7 @@
     <string name="library_help_picker_title">What if my file manager doesn’t show PureApps?</string>
     <string name="library_help_picker">Open PureApps and tap “Choose a file”. Some file managers treat XAPK and other package formats as ordinary ZIP archives.</string>
     <string name="library_help_history_title">What happens when I clear my list?</string>
-    <string name="library_help_history">Files and History are stored on this device. Removing a file from Files clears its shortcut. Clearing History removes installation records. Your original files and installed apps stay where they are.</string>
+    <string name="library_help_history">Apps and History are stored on this device. Removing a file from Apps clears its shortcut. Clearing History removes installation records. Your original files and installed apps stay where they are.</string>
     <string name="library_license_components">Components</string>
     <string name="library_license_texts">License texts</string>
     <string name="library_license_product_names" translatable="false">PureApps Installer · Universal Installer</string>

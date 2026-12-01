@@ -10,5 +10,5 @@
     <string name="help_permission_modern">When prompted, tap “Open Android settings”. Turn on “Allow from this source” for PureApps Installer, then return to review the file.</string>
     <string name="help_rejected_title">Why did the installation fail?</string>
     <string name="help_rejected">Follow the reason shown on the result screen. For a signature mismatch, get the update from the original source. If you contact the publisher, include the code under “Technical details” when available.</string>
-    <string name="help_section_library">Files and history</string>
+    <string name="help_section_library">Apps and history</string>
 </resources>

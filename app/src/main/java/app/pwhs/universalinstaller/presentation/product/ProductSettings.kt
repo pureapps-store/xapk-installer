@@ -62,8 +62,8 @@ internal fun ProductSettings(page: ProductPage.Settings, onAction: (ProductActio
             ThemeChoices(page.theme) { onAction(ProductAction.SetTheme(it)) }
         }
         SettingsGroup {
-            LibraryActionRow(R.string.product_files, leadingIcon = {
-                Icon(painterResource(R.drawable.library_folder), null, Modifier.size(22.dp))
+            LibraryActionRow(R.string.product_apps, leadingIcon = {
+                Icon(painterResource(R.drawable.library_apps), null, Modifier.size(22.dp))
             }) { onAction(ProductAction.ShowFiles) }
             LibraryActionRow(R.string.product_history, leadingIcon = {
                 Icon(painterResource(R.drawable.library_history), null, Modifier.size(22.dp))

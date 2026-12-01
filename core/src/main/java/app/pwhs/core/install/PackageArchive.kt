@@ -5,6 +5,7 @@ import ru.solrudev.ackpine.compress.archivers.zip.ZipFile
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
+import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -30,7 +31,7 @@ private const val END_RECORD_SIGNATURE = 0x06054b50
 private const val APK_SIGNATURE_FOOTER_BYTES = 24
 private val APK_SIGNATURE_MAGIC = "APK Sig Block 42".toByteArray(Charsets.US_ASCII)
 
-/** Opens a private copy only, with limits applied before either ZIP or Android metadata parsing. */
+/** Opens a package with bounds applied before either ZIP or Android metadata parsing. */
 internal class PackageArchive private constructor(
     private val archive: ZipFile,
     val entries: List<ZipArchiveEntry>,
@@ -42,6 +43,8 @@ internal class PackageArchive private constructor(
         stream(entry, output)
         return output.toByteArray()
     }
+
+    fun openEntry(entry: ZipArchiveEntry): InputStream = archive.getInputStream(entry) ?: reject(PackageProblem.INVALID)
 
     fun extract(entry: ZipArchiveEntry, destination: File, checkActive: () -> Unit): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")

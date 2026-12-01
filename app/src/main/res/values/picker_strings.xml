@@ -13,6 +13,8 @@
     <string name="picker_switch_folder">Change folder</string>
     <string name="picker_folder_action">%1$s, change folder</string>
     <string name="library_show_filename">View full filename</string>
+    <string name="library_install">Install</string>
+    <string name="library_uninstall">Uninstall</string>
     <plurals name="library_matching_files">
         <item quantity="one">%1$d matching file</item>
         <item quantity="other">%1$d matching files</item>

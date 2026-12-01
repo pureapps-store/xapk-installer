@@ -65,7 +65,7 @@
     <string name="product_problem_unknown">لم يكتمل التثبيت</string>
     <string name="product_problem_unknown_detail">راجع الملف وتوافقه مع جهازك قبل إعادة المحاولة.</string>
     <string name="product_status_unknown">حالة التثبيت غير متاحة</string>
-    <string name="product_files">الملفات</string>
+    <string name="product_apps">التطبيقات</string>
     <string name="product_no_matching_files">لا توجد ملفات مطابقة</string>
     <string name="product_file_unavailable">اختر الملف مجددًا لاستعادة إمكانية الوصول إليه</string>
     <string name="product_file_meta">%1$s · %2$s</string>

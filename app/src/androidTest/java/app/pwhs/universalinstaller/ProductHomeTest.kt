@@ -31,7 +31,7 @@ class ProductHomeTest {
     @Test
     fun openingTheLibraryCompletesWelcomeAndKeepsDestinationsAvailable() {
         resetWelcome()
-        compose.onNodeWithText("Files").performClick()
+        text(R.string.product_apps).performClick()
         compose.onNodeWithText("History").performClick()
         compose.onNodeWithText("Installation history").assertIsDisplayed()
         compose.onNodeWithText("Home").performClick()
@@ -73,7 +73,7 @@ class ProductHomeTest {
     @Test
     fun helpReturnsToItsEntryPointOnHomeAndInSettings() {
         resetWelcome()
-        text(R.string.product_files).performClick()
+        text(R.string.product_apps).performClick()
         text(R.string.family_tab_home).performClick()
         text(R.string.product_help).assertIsDisplayed().performClick()
         text(R.string.help_quick_title).assertIsDisplayed()

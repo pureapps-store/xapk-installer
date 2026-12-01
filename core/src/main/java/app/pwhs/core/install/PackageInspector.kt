@@ -1,5 +1,6 @@
 package app.pwhs.core.install
 
+import android.annotation.SuppressLint
 import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageInfo
@@ -215,7 +216,7 @@ class PackageInspector(context: Context) {
             val digest = try {
                 zip.extract(entry, staged, scope::ensureActive)
             } catch (error: IOException) {
-                if (error !is PackageInspectionException && directory.usableSpace < STORAGE_RESERVE) {
+                if (error !is PackageInspectionException && !hasStagingSpace(directory)) {
                     reject(PackageProblem.STORAGE)
                 }
                 if (error is PackageInspectionException && error.problem != PackageProblem.INVALID) throw error
@@ -307,7 +308,7 @@ class PackageInspector(context: Context) {
                     is CancellationException, is PackageInspectionException -> error
                     is SecurityException -> PackageInspectionException(PackageProblem.UNREADABLE)
                     else -> PackageInspectionException(
-                        if ((file.parentFile?.usableSpace ?: 0) < STORAGE_RESERVE) PackageProblem.STORAGE
+                        if (!hasStagingSpace(file.parentFile)) PackageProblem.STORAGE
                         else PackageProblem.TEMPORARY_READ,
                     )
                 }
@@ -426,8 +427,13 @@ class PackageInspector(context: Context) {
     }
 }
 
+// Stage only in space already free. Inspecting a file must not evict other apps' caches.
+@SuppressLint("UsableSpace")
+private fun hasStagingSpace(directory: File?, bytes: Long = 0): Boolean =
+    directory != null && bytes <= directory.usableSpace - STORAGE_RESERVE
+
 private fun ensureSpace(directory: File, bytes: Long) {
-    if (directory.usableSpace < bytes + STORAGE_RESERVE) reject(PackageProblem.STORAGE)
+    if (!hasStagingSpace(directory, bytes)) reject(PackageProblem.STORAGE)
 }
 
 private suspend fun fileDigest(file: File): ByteArray {

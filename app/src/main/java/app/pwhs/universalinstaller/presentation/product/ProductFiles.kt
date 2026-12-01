@@ -3,13 +3,13 @@ package app.pwhs.universalinstaller.presentation.product
 import android.text.BidiFormatter
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,16 +30,13 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +53,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -65,6 +62,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -90,6 +88,12 @@ private enum class FileSort(val label: Int) {
     Recent(R.string.product_sort_recent),
     Name(R.string.product_sort_name),
     Size(R.string.product_sort_size),
+}
+
+private enum class FileTypeFilter(val format: String?) {
+    All(null),
+    Apk("APK"),
+    Xapk("XAPK"),
 }
 
 @Composable
@@ -121,13 +125,18 @@ internal fun ProductFiles(page: ProductPage.Files, onAction: (ProductAction) -> 
     var focused by remember { mutableStateOf(false) }
     val compactSearch = focused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var sort by rememberSaveable { mutableStateOf(FileSort.Recent) }
+    var filter by rememberSaveable { mutableStateOf(FileTypeFilter.All) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     val locale = LocalConfiguration.current.locales[0]
-    val visible = remember(files, query, sort, locale) {
+    val visible = remember(files, query, filter, sort, locale) {
         val term = query.trim()
-        val matching = files.filter { matchesPackageQuery(it.name, it.format, term) }
+        val format = filter.format
+        val matching = files.filter { file ->
+            (format == null || file.format.equals(format, ignoreCase = true)) &&
+                matchesPackageQuery(file.name, file.format, term)
+        }
         when (sort) {
-            FileSort.Recent -> matching.sortedByDescending(ProductFile::selectedAtMillis)
+            FileSort.Recent -> matching.sortedByDescending(ProductFile::storageDateMillis)
             FileSort.Name -> {
                 val collator = Collator.getInstance(locale)
                 matching.sortedWith { a, b -> collator.compare(a.name, b.name) }
@@ -152,38 +161,19 @@ internal fun ProductFiles(page: ProductPage.Files, onAction: (ProductAction) -> 
                         }
                     }
                 }
-                if (files.isEmpty()) {
+                if (!compactSearch && page.deviceAccess == DeviceAccess.NeedsPermission) {
+                    item(key = "device-permission") { DeviceAccessPrompt(onAction) }
+                }
+                if (files.isEmpty() && page.deviceAccess != DeviceAccess.Loading) {
                     item(key = "empty") {
-                        LibraryEmptyState(R.drawable.library_empty_folder, R.string.library_no_recent_files, R.string.library_empty_files) {
-                            Box(Modifier.widthIn(max = 260.dp).fillMaxWidth().padding(top = 8.dp)) {
-                                FileEntryActions(onAction)
-                            }
-                        }
+                        LibraryEmptyState(
+                            R.drawable.library_empty_folder,
+                            if (page.deviceAccess == DeviceAccess.Ready) R.string.device_access_empty else R.string.library_no_recent_files,
+                            R.string.library_empty_files,
+                        )
                     }
-                } else {
+                } else if (files.isNotEmpty()) {
                     item(key = "tools") {
-                        if (!compactSearch) {
-                            FlowRow(Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                FilledTonalButton(
-                                    onClick = { onAction(ProductAction.ChooseFile) }, shape = MaterialTheme.shapes.small,
-                                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                    modifier = Modifier.productFocusRing().heightIn(min = 48.dp),
-                                ) {
-                                    if (LocalDensity.current.fontScale < 1.3f) {
-                                        Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                    }
-                                    Text(stringResource(R.string.product_choose_file))
-                                }
-                                TextButton(onClick = { onAction(ProductAction.ChooseFolder) }, modifier = Modifier.productFocusRing()) {
-                                    Text(stringResource(R.string.refined_browse_folder))
-                                }
-                            }
-                        }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {
                                 PackageSearch(search, AnalyticsScreen.FILES) {
@@ -192,18 +182,19 @@ internal fun ProductFiles(page: ProductPage.Files, onAction: (ProductAction) -> 
                                 }
                             }
                             if (!compactSearch) Box(Modifier.padding(start = 4.dp, bottom = 8.dp)) {
-                                FileSortMenu(sort) { selected ->
+                                FileOptionsMenu(filter, sort, onFilter = { filter = it }, onSort = { selected ->
                                     if (selected != sort) analytics.track(AnalyticsEvent.SORT_CHANGED, AnalyticsScreen.FILES)
                                     sort = selected
-                                }
+                                })
                             }
                         }
-                        if (query.isNotBlank()) SearchCount(visible.size)
+                        if (query.isNotBlank() || filter != FileTypeFilter.All) SearchCount(visible.size)
                     }
                     items(visible, key = ProductFile::id) { file ->
                         ProductFileRow(file, onAction, showDate = true,
                             onClick = if (wide) ({ selectedId = file.id }) else null,
                             selected = wide && file.id == selected?.id,
+                            inFilesPage = true,
                         )
                     }
                 }
@@ -220,29 +211,28 @@ internal fun ProductFiles(page: ProductPage.Files, onAction: (ProductAction) -> 
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            if (showGlyph) FileGlyph(selected.format)
+                            if (showGlyph) FileGlyph(selected.format, installedIcon = selected.installedIcon)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(selected.name, style = MaterialTheme.typography.headlineMedium)
-                                ProductSupportingText(fileMetadata(selected.format, selected.sizeBytes, selected.sourceLabel))
+                                ProductSupportingText(fileMetadata(selected.format, selected.sizeBytes, fileStorageDate(selected), includeFormat = false))
                             }
                         }
-                        Text(
-                            stringResource(R.string.library_full_selection_date, selectionDate(selected.selectedAtMillis)),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                     if (!selected.available) ProductSupportingText(stringResource(R.string.product_file_unavailable))
                     ProductButton(if (selected.available) R.string.product_review_file else R.string.library_find_file) {
                         onAction(ProductAction.OpenFile(selected.id))
                     }
-                    Column {
+                    if (!selected.discovered) Column {
                         HorizontalDivider()
                         if (selected.available) {
                             LibraryActionRow(R.string.product_share_original) { onAction(ProductAction.ShareFile(selected.id)) }
                             LibraryActionRow(R.string.product_export_copy) { onAction(ProductAction.ExportFile(selected.id)) }
                         }
-                        LibraryActionRow(R.string.product_remove_from_list, showsArrow = false) { onAction(ProductAction.RemoveFile(selected.id)) }
+                        if (!selected.listedOnDevice) {
+                            LibraryActionRow(R.string.product_remove_from_list, showsArrow = false) {
+                                onAction(ProductAction.RemoveFile(selected.id))
+                            }
+                        }
                     }
                 }
             } else if (wide) {
@@ -250,43 +240,86 @@ internal fun ProductFiles(page: ProductPage.Files, onAction: (ProductAction) -> 
                 Spacer(Modifier.weight(1f))
             }
         }
-    }
-}
-
-@Composable
-private fun FileSortMenu(sort: FileSort, onSort: (FileSort) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { expanded = true }, modifier = Modifier.productFocusRing(CircleShape)) {
-            Icon(
-                painterResource(R.drawable.library_sort),
-                stringResource(R.string.library_sort_description, stringResource(sort.label)),
-            )
-        }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            FileSort.entries.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(option.label)) },
-                    trailingIcon = if (option == sort) {{ Icon(Icons.Outlined.Check, null) }} else null,
-                    modifier = Modifier.productFocusRing().semantics { this.selected = option == sort },
-                    onClick = { expanded = false; onSort(option) },
+        if (page.deviceAccess == DeviceAccess.Loading) {
+            val loadingLabel = stringResource(R.string.device_access_loading)
+            Surface(
+                modifier = Modifier.align(Alignment.Center),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 2.dp,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.padding(12.dp).size(32.dp).semantics {
+                        contentDescription = loadingLabel
+                        liveRegion = LiveRegionMode.Polite
+                    },
                 )
             }
         }
     }
 }
 
+@Composable
+private fun FileOptionsMenu(
+    filter: FileTypeFilter,
+    sort: FileSort,
+    onFilter: (FileTypeFilter) -> Unit,
+    onSort: (FileSort) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val allFiles = stringResource(R.string.library_filter_all_files)
+    Box {
+        IconButton(onClick = { expanded = true }, modifier = Modifier.productFocusRing(CircleShape)) {
+            Icon(
+                painterResource(R.drawable.library_sort),
+                stringResource(R.string.library_file_options, filter.format ?: allFiles, stringResource(sort.label)),
+            )
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            FileTypeFilter.entries.forEach { option ->
+                FileOptionItem(option.format ?: allFiles, selected = option == filter) {
+                    expanded = false
+                    onFilter(option)
+                }
+            }
+            HorizontalDivider()
+            FileSort.entries.forEach { option ->
+                FileOptionItem(stringResource(option.label), selected = option == sort) {
+                    expanded = false
+                    onSort(option)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileOptionItem(label: String, selected: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        trailingIcon = if (selected) {{ Icon(Icons.Outlined.Check, null) }} else null,
+        modifier = Modifier.productFocusRing().semantics { this.selected = selected },
+        onClick = onClick,
+    )
+}
+
 @DrawableRes
 internal fun packageFileGlyph(format: String): Int = when (format) {
-    "XAPK", "APKS", "APKM", "APK SET" -> R.drawable.library_package_bundle
+    "APK" -> R.drawable.library_package_apk
+    "XAPK" -> R.drawable.library_package_xpk
+    "APKS", "APKM", "APK SET" -> R.drawable.library_package_bundle
     else -> R.drawable.library_package_file
 }
 
 @Composable
-private fun FileGlyph(format: String, selected: Boolean = false) {
+private fun FileGlyph(format: String, selected: Boolean = false, installedIcon: ImageBitmap? = null) {
     val colors = MaterialTheme.colorScheme
     Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-        Icon(painterResource(packageFileGlyph(format)), null, Modifier.size(32.dp, 36.dp), tint = colors.tertiary)
+        if (installedIcon != null) {
+            Image(installedIcon, contentDescription = null, modifier = Modifier.size(36.dp))
+        } else {
+            Icon(painterResource(packageFileGlyph(format)), null, Modifier.size(32.dp, 36.dp), tint = colors.tertiary)
+        }
         if (selected) {
             Icon(Icons.Outlined.Check, null,
                 Modifier.align(Alignment.BottomEnd).size(18.dp).background(colors.primary, CircleShape).padding(2.dp),
@@ -302,14 +335,23 @@ internal fun ProductFileRow(
     showDate: Boolean,
     onClick: (() -> Unit)? = null,
     selected: Boolean = false,
+    inFilesPage: Boolean = false,
 ) {
     val actionLabel = stringResource(if (file.available) R.string.product_review_file else R.string.library_find_file)
     PackageRow(
         name = file.name, format = file.format, size = file.sizeBytes, available = file.available,
-        date = if (showDate) shortSelectionDate(file.selectedAtMillis) else null, source = file.sourceLabel,
+        date = if (inFilesPage) fileStorageDate(file)
+            else if (showDate && !file.discovered) shortSelectionDate(file.selectedAtMillis) else null,
+        source = file.sourceLabel.takeUnless { inFilesPage },
+        includeFormat = !inFilesPage,
+        installedIcon = file.installedIcon,
         selected = if (onClick == null) null else selected,
         openLabel = actionLabel, onOpen = onClick ?: { onAction(ProductAction.OpenFile(file.id)) },
-        menu = if (onClick != null) null else {{ showName -> FileMenu(file, onAction, showName) }},
+        trailingContent = when {
+            inFilesPage -> {{ FileInstallButton(file, onAction) }}
+            onClick == null && !file.discovered -> {{ showName -> FileMenu(file, onAction, showName) }}
+            else -> null
+        },
     )
 }
 
@@ -336,13 +378,14 @@ internal fun PackageFilename(name: String, modifier: Modifier = Modifier) {
 internal fun PackageRow(
     name: String, format: String, size: Long?, openLabel: String, onOpen: () -> Unit,
     available: Boolean = true, date: String? = null, source: String? = null, selected: Boolean? = null,
-    menu: (@Composable (showName: () -> Unit) -> Unit)? = null,
+    includeFormat: Boolean = true, installedIcon: ImageBitmap? = null,
+    trailingContent: (@Composable (showName: () -> Unit) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val showGlyph = LocalDensity.current.fontScale < 1.3f
     var showName by rememberSaveable(name) { mutableStateOf(false) }
     val preview = stringResource(R.string.library_show_filename)
-    val metadata = fileMetadata(format, size, source ?: date)
+    val metadata = fileMetadata(format, size, source ?: date, includeFormat)
     Row(
         Modifier.fillMaxWidth().then(if (selected == true) Modifier.background(colors.primaryContainer, MaterialTheme.shapes.small) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
@@ -355,7 +398,7 @@ internal fun PackageRow(
                 .heightIn(min = 76.dp).padding(horizontal = if (selected != null) 10.dp else 0.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (showGlyph) FileGlyph(format, selected == true)
+            if (showGlyph) FileGlyph(format, selected == true, installedIcon)
             else if (selected == true) Icon(Icons.Outlined.Check, null, Modifier.size(20.dp), tint = colors.primary)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 PackageFilename(name, Modifier.fillMaxWidth())
@@ -364,7 +407,7 @@ internal fun PackageRow(
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
             }
         }
-        menu?.invoke { showName = true }
+        trailingContent?.invoke { showName = true }
     }
     if (showName) {
         AlertDialog(onDismissRequest = { showName = false }, modifier = Modifier.padding(horizontal = 12.dp),
@@ -379,7 +422,32 @@ internal fun PackageRow(
 }
 
 @Composable
-private fun FileMenu(file: ProductFile, onAction: (ProductAction) -> Unit, showName: () -> Unit) {
+private fun FileInstallButton(file: ProductFile, onAction: (ProductAction) -> Unit) {
+    val label = when {
+        !file.available -> R.string.library_find_file
+        file.installed -> R.string.library_uninstall
+        else -> R.string.library_install
+    }
+    TextButton(
+        onClick = {
+            onAction(when {
+                !file.available -> ProductAction.OpenFile(file.id)
+                file.installed -> ProductAction.UninstallFile(file.id)
+                else -> ProductAction.InstallFile(file.id)
+            })
+        },
+        modifier = Modifier.productFocusRing(),
+    ) {
+        Text(stringResource(label))
+    }
+}
+
+@Composable
+private fun FileMenu(
+    file: ProductFile,
+    onAction: (ProductAction) -> Unit,
+    showName: () -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }, modifier = Modifier.productFocusRing(CircleShape)) {
@@ -390,7 +458,7 @@ private fun FileMenu(file: ProductFile, onAction: (ProductAction) -> Unit, showN
                 expanded = false
                 showName()
             })
-            if (file.available) {
+            if (file.available && !file.discovered) {
                 DropdownMenuItem(modifier = Modifier.productFocusRing(), text = { Text(stringResource(R.string.product_share_original)) }, onClick = {
                     expanded = false
                     onAction(ProductAction.ShareFile(file.id))
@@ -400,10 +468,12 @@ private fun FileMenu(file: ProductFile, onAction: (ProductAction) -> Unit, showN
                     onAction(ProductAction.ExportFile(file.id))
                 })
             }
-            DropdownMenuItem(modifier = Modifier.productFocusRing(), text = { Text(stringResource(R.string.product_remove_from_list)) }, onClick = {
-                expanded = false
-                onAction(ProductAction.RemoveFile(file.id))
-            })
+            if (!file.discovered && !file.listedOnDevice) {
+                DropdownMenuItem(modifier = Modifier.productFocusRing(), text = { Text(stringResource(R.string.product_remove_from_list)) }, onClick = {
+                    expanded = false
+                    onAction(ProductAction.RemoveFile(file.id))
+                })
+            }
         }
     }
 }
@@ -415,9 +485,22 @@ private fun shortSelectionDate(time: Long): String {
 }
 
 @Composable
-private fun fileMetadata(format: String, bytes: Long?, detail: String?): String {
+private fun fileStorageDate(file: ProductFile): String {
+    val time = file.storageDateMillis ?: return stringResource(R.string.library_file_date_unknown)
+    val locale = LocalConfiguration.current.locales[0]
+    val date = remember(time, locale) { DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(Date(time)) }
+    val label = if (file.addedAtMillis != null) R.string.library_file_date_added else R.string.library_file_date_modified
+    return stringResource(label, date)
+}
+
+@Composable
+private fun fileMetadata(format: String, bytes: Long?, detail: String?, includeFormat: Boolean): String {
     val bidi = BidiFormatter.getInstance()
     val size = bidi.unicodeWrap(bytes?.let { fileSize(it) } ?: stringResource(R.string.picker_size_unknown))
+    if (!includeFormat) {
+        return if (detail.isNullOrBlank()) size
+        else stringResource(R.string.product_file_meta, size, bidi.unicodeWrap(detail))
+    }
     val mark = bidi.unicodeWrap(if (format == "APK SET") stringResource(R.string.flow_apk_set) else format)
     if (detail.isNullOrBlank()) return stringResource(R.string.product_file_meta, mark, size)
     return stringResource(R.string.library_file_summary, mark, size, bidi.unicodeWrap(detail))

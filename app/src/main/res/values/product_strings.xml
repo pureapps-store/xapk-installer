@@ -66,7 +66,7 @@
     <string name="product_problem_unknown">Installation didn’t finish</string>
     <string name="product_problem_unknown_detail">Review the app file and its compatibility before trying again.</string>
     <string name="product_status_unknown">Installation status unavailable</string>
-    <string name="product_files">Files</string>
+    <string name="product_apps">Apps</string>
     <string name="product_no_matching_files">No matching files</string>
     <string name="product_file_unavailable">Pick the file again to restore access</string>
     <string name="product_file_meta">%1$s · %2$s</string>

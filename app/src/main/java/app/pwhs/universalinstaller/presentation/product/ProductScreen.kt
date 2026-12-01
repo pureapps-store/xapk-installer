@@ -47,11 +47,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -90,8 +92,6 @@ import androidx.compose.ui.window.DialogProperties
 import app.pwhs.core.presentation.adaptive.FoldablePosture
 import app.pwhs.core.presentation.adaptive.LocalAdaptiveLayoutInfo
 import app.pwhs.universalinstaller.R
-import java.text.DateFormat
-import java.util.Date
 
 @Composable
 fun ProductScreen(
@@ -99,6 +99,7 @@ fun ProductScreen(
     onAction: (ProductAction) -> Unit,
     modifier: Modifier = Modifier,
     onWelcome: ((ProductAction) -> Unit)? = null,
+    showDeviceAccess: Boolean = false,
 ) {
     val posture = LocalAdaptiveLayoutInfo.current.posture
     val density = LocalDensity.current
@@ -120,7 +121,7 @@ fun ProductScreen(
         }
         val wideNavigation = maxWidth >= 840.dp && density.fontScale < 1.5f && posture == FoldablePosture.Normal
         Box(Modifier.fillMaxSize(), contentAlignment = alignment) {
-            ProductPageContent(page, back, onAction, frame, wideNavigation, onWelcome)
+            ProductPageContent(page, back, onAction, frame, wideNavigation, onWelcome, showDeviceAccess)
         }
     }
 }
@@ -133,6 +134,7 @@ private fun ProductPageContent(
     modifier: Modifier,
     wideNavigation: Boolean,
     onWelcome: ((ProductAction) -> Unit)?,
+    showDeviceAccess: Boolean,
 ) {
     val tab = when (page) {
         is ProductPage.Home -> ProductTab.Home
@@ -152,7 +154,7 @@ private fun ProductPageContent(
     when (page) {
         is ProductPage.Home -> if (onWelcome != null) {
             pageState.SaveableStateProvider("welcome") {
-                ProductWelcome(onWelcome, { onAction(ProductAction.ShowHelp) }, modifier)
+                ProductWelcome(onWelcome, { onAction(ProductAction.ShowHelp) }, modifier, showDeviceAccess)
             }
         } else {
             pageState.SaveableStateProvider("home") {
@@ -160,8 +162,21 @@ private fun ProductPageContent(
                     navigation = navigation, bottomBar = bottomBar)
             }
         }
-        is ProductPage.Files -> ProductFrame(R.string.product_files, modifier, back,
-            navigation = navigation, bottomBar = bottomBar, editingText = typing) {
+        is ProductPage.Files -> ProductFrame(R.string.product_apps, modifier,
+            navigation = navigation, bottomBar = bottomBar, editingText = typing,
+            headingTab = ProductTab.Files,
+            actions = {
+                if (page.deviceAccess == DeviceAccess.Ready || page.deviceAccess == DeviceAccess.Loading) {
+                    IconButton(
+                        onClick = { onAction(ProductAction.RefreshDeviceFiles) },
+                        enabled = page.deviceAccess == DeviceAccess.Ready,
+                        modifier = Modifier.productFocusRing(CircleShape),
+                    ) {
+                        Icon(Icons.Outlined.Refresh, stringResource(R.string.device_access_refresh))
+                    }
+                }
+            },
+        ) {
             pageState.SaveableStateProvider("files") { ProductFiles(page, onAction, onSearchFocus = { searching = it }) }
         }
         is ProductPage.Picker -> ProductFrame(R.string.refined_browse_folder, modifier, back, editingText = typing,
@@ -196,7 +211,11 @@ private fun ProductPageContent(
         ) {
             ProductResultContent(page.result, onAction)
         }
-        is ProductPage.History -> ProductFrame(R.string.product_history, modifier, back, navigation = navigation, bottomBar = bottomBar, actions = { HistoryMenu(page.entries.isNotEmpty(), onAction) }) {
+        is ProductPage.History -> ProductFrame(
+            R.string.product_history, modifier, navigation = navigation, bottomBar = bottomBar,
+            headingTab = ProductTab.History,
+            actions = { HistoryMenu(page.entries.isNotEmpty(), onAction) },
+        ) {
             ProductHistory(page.entries, onAction)
         }
         is ProductPage.Settings -> ProductFrame(R.string.product_settings, modifier, back) {
@@ -215,6 +234,7 @@ internal fun ProductFrame(
     brand: Boolean = false,
     editingText: Boolean = false,
     navigation: @Composable () -> Unit = {},
+    headingTab: ProductTab? = null,
     compactTitle: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
@@ -255,10 +275,13 @@ internal fun ProductFrame(
                         Box(Modifier.weight(1f).padding(start = 8.dp, end = if (compactTitle == null) 8.dp else 0.dp),
                             contentAlignment = Alignment.CenterStart) {
                             if (compactTitle != null && compact) compactTitle()
-                            else if (!markOnly) Text(
-                                titleText,
-                                style = MaterialTheme.typography.titleLarge,
-                            )
+                            else if (!markOnly) Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                headingTab?.let { ProductTabIcon(it, tint = colors.onPrimaryContainer) }
+                                Text(titleText, style = MaterialTheme.typography.titleLarge)
+                            }
                         }
                         navigation()
                         actions()
@@ -403,9 +426,6 @@ internal fun PackageMark(size: Dp, @DrawableRes icon: Int = R.drawable.product_p
 internal fun fileSize(bytes: Long?): String = bytes?.let { Formatter.formatFileSize(LocalContext.current, it) }
     ?: stringResource(R.string.product_unknown_value)
 
-internal fun selectionDate(millis: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-    .format(Date(millis))
-
 @Composable
 internal fun Modifier.productFocusRing(
     shape: Shape = MaterialTheme.shapes.small,
@@ -430,7 +450,7 @@ private fun ProductTabBar(selected: ProductTab, wide: Boolean, onSelect: (Produc
                 val active = tab == selected
                 val label = stringResource(when (tab) {
                     ProductTab.Home -> R.string.family_tab_home
-                    ProductTab.Files -> R.string.product_files
+                    ProductTab.Files -> R.string.product_apps
                     ProductTab.History -> R.string.family_tab_history
                 })
                 Column(
@@ -446,9 +466,7 @@ private fun ProductTabBar(selected: ProductTab, wide: Boolean, onSelect: (Produc
                             contentColor = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
                         ) {
                             Box(Modifier.size(width = 48.dp, height = 26.dp), contentAlignment = Alignment.Center) {
-                                if (tab == ProductTab.Home) Icon(Icons.Outlined.Home, null, Modifier.size(20.dp))
-                                else Icon(painterResource(if (tab == ProductTab.Files) R.drawable.library_folder else R.drawable.library_history),
-                                    null, Modifier.size(20.dp))
+                                ProductTabIcon(tab)
                             }
                         }
                     }
@@ -459,5 +477,15 @@ private fun ProductTabBar(selected: ProductTab, wide: Boolean, onSelect: (Produc
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProductTabIcon(tab: ProductTab, tint: Color = LocalContentColor.current) {
+    val size = Modifier.size(20.dp)
+    when (tab) {
+        ProductTab.Home -> Icon(Icons.Outlined.Home, null, size, tint = tint)
+        ProductTab.Files -> Icon(painterResource(R.drawable.library_apps), null, size, tint = tint)
+        ProductTab.History -> Icon(painterResource(R.drawable.library_history), null, size, tint = tint)
     }
 }

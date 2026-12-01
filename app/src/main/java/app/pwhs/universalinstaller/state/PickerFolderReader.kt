@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import androidx.core.net.toUri
 import app.pwhs.core.install.safeDisplayFileName
 import app.pwhs.universalinstaller.presentation.product.PickerFolderFile
 import app.pwhs.universalinstaller.presentation.product.PickerFolderState
@@ -62,7 +63,7 @@ internal object PickerFolderReader {
         val root = treeId(tree) ?: return null
         if (folder.loading || folder.failed || folder.files.none { it.id == id }) return null
         // IDs in the UI are opaque canonical child URIs. Bind the match to this exact tree and authority.
-        val child = Uri.parse(id)
+        val child = id.toUri()
         val path = child.pathSegments
         if (path.size != 4 || path[2] != "document") return null
         val documentId = path[3]

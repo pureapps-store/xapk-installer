@@ -83,7 +83,8 @@ Centralize identity in resources/configuration and Gradle, not duplicated string
 | Installation history | P0 | Local persisted outcomes, timestamps, retry when file still readable; clear on user request |
 | Light/dark + tablets | P0 | Native adaptive Material 3, system theme default, no mandatory orientation or fixed aspect ratio |
 | Batch installation | P2 | Defer; separate explicit user approvals if ever introduced |
-| App inventory, backup, uninstaller | Out | Do not request broad package visibility for optional features |
+| File-linked uninstall | In | A Files row can request Android uninstall confirmation for its installed package |
+| App inventory, backup | Out | Use limited Android package visibility to match Files rows against installed packages |
 | Privileged backends / spoofing | Out | No root, Shizuku, Dhizuku, Porter, shell commands, silent install, downgrade bypass, installer impersonation, verification bypass |
 | URL downloading / local server | Out | No app store, remote catalog, sharing server, bundled third-party APK distribution or automatic download |
 | Third-party scans/telemetry | Out | No VirusTotal hash or binary upload, Firebase, analytics, advertising, tracking in v1 |
@@ -415,7 +416,7 @@ Change app label, launcher/monochrome/adaptive icons, splash, theme, app/about c
 |---|---|
 | `REQUEST_INSTALL_PACKAGES` | Required only if the app qualifies; document core user-initiated package receipt/file management and installation; submit accurate declaration when required. No automated, unattended or self installs. |
 | `MANAGE_EXTERNAL_STORAGE` | Remove; prefer user-selected documents and private storage. Do not add solely for OBB or discovery. |
-| `QUERY_ALL_PACKAGES` | Remove; use narrowly scoped queries, interaction visibility and actual OS result. No full device app inventory. |
+| `QUERY_ALL_PACKAGES` | Excluded from all builds. Use scoped launcher and uninstall intent queries, automatic visibility and actual OS results. |
 | `READ/WRITE_EXTERNAL_STORAGE`, media permissions | Avoid; native picker with explicit grants. No legacy broad access unless a separately justified tested compatibility exception, reviewed before release. |
 | Internet, networking, analytics SDKs | Remove if not necessary; opening external browser links doesn't require in-app networking. |
 | Notifications | Optional, only if required for genuine install status/resume; API 33+ contextual opt-in; continue safely when denied. Verify foreground service/background behavior for current target. |

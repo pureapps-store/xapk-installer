@@ -32,10 +32,15 @@ import androidx.compose.ui.unit.sp
 import app.pwhs.universalinstaller.R
 
 @Composable
-internal fun ProductWelcome(onContinue: (ProductAction) -> Unit, onHelp: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ProductWelcome(
+    onContinue: (ProductAction) -> Unit,
+    onHelp: () -> Unit,
+    modifier: Modifier = Modifier,
+    showDeviceAccess: Boolean = false,
+) {
     ProductFrame(R.string.brand_wordmark, modifier, brand = true, actions = {
         TextButton(onClick = { onContinue(ProductAction.ShowFiles) }, modifier = Modifier.productFocusRing()) {
-            Text(stringResource(R.string.product_files))
+            Text(stringResource(R.string.product_apps))
         }
         ProductHelpButton(onHelp)
     }) {
@@ -53,12 +58,12 @@ internal fun ProductWelcome(onContinue: (ProductAction) -> Unit, onHelp: () -> U
             ) {
                 if (wide && showArt) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-                        WelcomeIntro(onContinue, Modifier.weight(1f))
+                        WelcomeIntro(onContinue, showDeviceAccess, Modifier.weight(1f))
                         WelcomeIllustration(Modifier.weight(1f).aspectRatio(1.55f))
                     }
                 } else {
                     if (showArt) WelcomeIllustration(Modifier.fillMaxWidth().height(artHeight))
-                    WelcomeIntro(onContinue)
+                    WelcomeIntro(onContinue, showDeviceAccess)
                 }
             }
         }
@@ -66,15 +71,26 @@ internal fun ProductWelcome(onContinue: (ProductAction) -> Unit, onHelp: () -> U
 }
 
 @Composable
-private fun WelcomeIntro(onAction: (ProductAction) -> Unit, modifier: Modifier = Modifier) {
+private fun WelcomeIntro(onAction: (ProductAction) -> Unit, showDeviceAccess: Boolean, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.refined_welcome), modifier = Modifier.semantics { heading() },
             style = MaterialTheme.typography.displaySmall.copy(fontSize = 36.sp, lineHeight = 41.sp))
         Text(stringResource(R.string.refined_intro), style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
+        if (showDeviceAccess) DeviceAccessPrompt(onAction)
         FileEntryActions(onAction)
         AnalyticsPreference()
+    }
+}
+
+@Composable
+internal fun DeviceAccessPrompt(onAction: (ProductAction) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ProductSupportingText(stringResource(R.string.device_access_explanation))
+        TextButton(onClick = { onAction(ProductAction.RequestDeviceAccess) }, modifier = Modifier.productFocusRing()) {
+            Text(stringResource(R.string.device_access_grant))
+        }
     }
 }
 

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Build types have one manifest overlay. This combines deviceAccess and analytics for configured test builds. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" tools:node="replace" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:requestLegacyExternalStorage="true" tools:ignore="ScopedStorage">
+        <provider android:name=".state.DevicePackageProvider"
+            android:authorities="${applicationId}.device-packages"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <meta-data android:name="com.pureapps.installer.PLAUSIBLE_ENABLED_BUILD" android:value="true" />
+    </application>
+</manifest>

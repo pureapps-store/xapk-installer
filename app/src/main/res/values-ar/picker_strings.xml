@@ -13,6 +13,8 @@
     <string name="picker_switch_folder">تغيير المجلد</string>
     <string name="picker_folder_action">%1$s، تغيير المجلد</string>
     <string name="library_show_filename">عرض اسم الملف كاملًا</string>
+    <string name="library_install">تثبيت</string>
+    <string name="library_uninstall">إلغاء التثبيت</string>
     <plurals name="library_matching_files">
         <item quantity="zero">عدد الملفات المطابقة: %1$d</item>
         <item quantity="one">ملف مطابق واحد (%1$d)</item>

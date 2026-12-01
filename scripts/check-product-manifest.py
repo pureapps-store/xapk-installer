@@ -11,6 +11,7 @@ INSTALL_RECEIVER = "ru.solrudev.ackpine.impl.installer.receiver.PackageInstaller
 INSTALL_CONFIRMATION = (
     "ru.solrudev.ackpine.impl.installer.activity.SessionBasedInstallConfirmationActivity"
 )
+DEVICE_PROVIDER = "app.pwhs.universalinstaller.state.DevicePackageProvider"
 PRIVATE_COMPONENTS = {
     ("activity", INSTALL_CONFIRMATION),
     ("receiver", INSTALL_RECEIVER),
@@ -21,7 +22,7 @@ def android(name):
     return ANDROID + name
 
 
-def audit(root, expected_package, expected_min_sdk=24, analytics="off"):
+def audit(root, expected_package, expected_min_sdk=24, analytics="off", device_access=False):
     problems = []
     package = root.get("package")
     if not package or (expected_package and package != expected_package):
@@ -35,6 +36,7 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off"):
 
     private_permission = f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
     install_permission = "android.permission.REQUEST_INSTALL_PACKAGES"
+    uninstall_permission = "android.permission.REQUEST_DELETE_PACKAGES"
     marker = root.find("application/meta-data[@%s='com.pureapps.installer.PLAUSIBLE_ENABLED_BUILD']" % android("name"))
     configured = marker is not None and marker.get(android("value")) == "true"
     if marker is not None and not configured:
@@ -42,15 +44,23 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off"):
     if configured != (analytics == "on"):
         problems.append(f"analytics configuration differs from expected mode: {analytics}")
     internet = "android.permission.INTERNET"
-    allowed = {install_permission, private_permission}
+    allowed = {install_permission, uninstall_permission, private_permission}
     if configured:
         allowed.add(internet)
-    permissions = {
-        element.get(android("name"))
+    declarations = {
+        element.get(android("name")): element
         for element in root
         if element.tag.startswith("uses-permission")
     }
-    if install_permission not in permissions or not permissions <= allowed:
+    permissions = declarations.keys()
+    device_permissions = {"android.permission.MANAGE_EXTERNAL_STORAGE", "android.permission.READ_EXTERNAL_STORAGE"}
+    if device_access:
+        allowed |= device_permissions
+        if not device_permissions <= permissions:
+            problems.append("device scanning permissions are missing")
+        elif declarations["android.permission.READ_EXTERNAL_STORAGE"].get(android("maxSdkVersion")) != "29":
+            problems.append("legacy read permission must end at Android 10")
+    if not {install_permission, uninstall_permission} <= permissions or not permissions <= allowed:
         problems.append(f"unexpected permissions: {sorted(permissions - allowed)}")
     if configured != (internet in permissions):
         problems.append("Internet permission must match the configured Plausible build")
@@ -62,8 +72,21 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off"):
         if feature.get(android("required"), "true") != "false":
             problems.append(f"required device feature: {feature.get(android('name'))}")
 
-    if root.find("queries") is not None:
-        problems.append("package visibility queries require explicit review")
+    queries = root.findall("queries")
+    intents = list(queries[0]) if len(queries) == 1 else []
+    signatures = [
+        {node.tag: node.attrib for node in intent}
+        for intent in intents
+        if intent.tag == "intent" and len(intent) == 2
+    ]
+    required_queries = [
+        {"action": {android("name"): "android.intent.action.MAIN"},
+         "category": {android("name"): "android.intent.category.LAUNCHER"}},
+        {"action": {android("name"): "android.intent.action.DELETE"},
+         "data": {android("scheme"): "package"}},
+    ]
+    if len(intents) != len(required_queries) or any(query not in signatures for query in required_queries):
+        problems.append("package visibility queries must be scoped to launcher apps and Android's uninstall intent")
 
     app = root.find("application")
     if app is None:
@@ -72,6 +95,9 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off"):
         problems.append("backup enabled")
     if app.get(android("usesCleartextTraffic")) != "false":
         problems.append("cleartext traffic allowed")
+
+    if (app.get(android("requestLegacyExternalStorage")) == "true") != device_access:
+        problems.append("legacy external storage does not match the build variant")
 
     seen = set()
     for component in app:
@@ -83,6 +109,12 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off"):
         if key == ("activity", LAUNCHER):
             if component.get(android("exported")) != "true":
                 problems.append("launcher is not exported")
+        elif key == ("provider", DEVICE_PROVIDER) and device_access:
+            if (component.get(android("exported")) != "false" or
+                    component.get(android("grantUriPermissions")) != "true" or
+                    component.get(android("authorities")) != f"{package}.device-packages"):
+                problems.append("unexpected device package provider configuration")
+            continue
         elif key not in PRIVATE_COMPONENTS or component.get(android("exported")) != "false":
             problems.append(f"unexpected component: {key}")
         if component.tag == "provider" and component.get(android("authorities")) != f"{package}.androidx-startup":
@@ -90,6 +122,9 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off"):
     for required in {("activity", LAUNCHER), ("activity", INSTALL_CONFIRMATION), ("receiver", INSTALL_RECEIVER)}:
         if required not in seen:
             problems.append(f"missing component: {required}")
+
+    if device_access and ("provider", DEVICE_PROVIDER) not in seen:
+        problems.append("device package provider is missing")
 
     entry = next((node for node in app.findall("activity") if node.get(android("name")) == LAUNCHER), None)
     if entry is not None:
@@ -117,8 +152,12 @@ def main():
     parser.add_argument("--analytics", choices=("off", "on"), default="off",
                         help="expected optional analytics surface (default: off)")
     parser.add_argument("--min-sdk", type=int, default=24, help="expected minimum SDK for the inspected variant")
+    parser.add_argument("--device-access", action="store_true", help="expect the direct-download storage permissions")
     args = parser.parse_args()
-    problems = audit(ET.parse(args.manifest).getroot(), args.package, args.min_sdk, args.analytics)
+    problems = audit(
+        ET.parse(args.manifest).getroot(), args.package, args.min_sdk,
+        analytics=args.analytics, device_access=args.device_access,
+    )
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)

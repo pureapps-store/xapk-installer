@@ -48,9 +48,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Launch **PureApps Installer (Dev)**. The development build uses the Android debug key. The minified internal QA build is available through `./gradlew :app:assembleQa`. Production distribution requires an owner-signed build. [Release handoff](docs/RELEASE_HANDOFF.md)
 
+The direct-download APK offers file access on the welcome screen. After you grant access, **Apps** lists APKs and XAPKs found in shared storage. You can also choose files manually. Use `./gradlew :app:assembleDirect` with the owner signing configuration for the direct-download APK. The Google Play release uses the system file picker.
+
+In **Apps**, **Install** starts installation and **Uninstall** opens Android’s removal prompt for a matching installed app. Tap the file itself to review its package details. All builds use Android’s limited package visibility to recognize launcher apps and other installed packages visible to PureApps.
+
 ## Optional usage analytics
 
-Release builds offer opt-in usage analytics for app opens, screen visits and installation outcomes. The release sends consented events to the shared `pureapps.com` Plausible dashboard with `xapk-installer-app=true`. Users can change their choice in Settings. Debug and QA builds omit Internet permission unless configured for a separate test destination. [Event catalog and dashboard setup](docs/ANALYTICS.md)
+Release builds offer opt-in usage analytics for app opens, screen visits and installation outcomes. The release sends consented events to the shared `pureapps.com` Plausible dashboard with `xapk-installer-app=true`. Users can change their choice in Settings. Direct-download, Debug and QA builds omit Internet permission unless configured for a separate test destination. [Event catalog and dashboard setup](docs/ANALYTICS.md)
 
 ## Run the checks
 

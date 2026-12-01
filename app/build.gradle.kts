@@ -164,6 +164,10 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (signingConfigured) signingConfig = signingConfigs.getByName("ownerRelease")
         }
+        create("direct") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+        }
         create("qa") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
@@ -174,13 +178,19 @@ android {
         }
         configureEach {
             val isProduction = name == "release"
+            val deviceAccess = name in setOf("debug", "qa", "direct")
             val site = if (isProduction) releaseAnalyticsSite else testAnalyticsSite
             val endpoint = if (isProduction) releaseAnalyticsEndpoint else testAnalyticsEndpoint
+            buildConfigField("boolean", "DEVICE_PACKAGE_ACCESS", deviceAccess.toString())
             buildConfigField("String", "PLAUSIBLE_SITE", "\"$site\"")
             buildConfigField("String", "PLAUSIBLE_ENDPOINT", "\"$endpoint\"")
-            if (site.isNotEmpty()) {
-                android.sourceSets.getByName(name).manifest.srcFile("src/analytics/AndroidManifest.xml")
+            val overlay = when {
+                deviceAccess && site.isNotEmpty() -> "deviceAccessWithAnalytics"
+                deviceAccess -> "deviceAccess"
+                site.isNotEmpty() -> "analytics"
+                else -> null
             }
+            if (overlay != null) android.sourceSets.getByName(name).manifest.srcFile("src/$overlay/AndroidManifest.xml")
         }
     }
     compileOptions {
@@ -200,7 +210,7 @@ kotlin {
     }
 }
 
-tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+tasks.matching { it.name in setOf("preReleaseBuild", "preDirectBuild") }.configureEach {
     dependsOn(validateReleaseConfiguration)
 }
 

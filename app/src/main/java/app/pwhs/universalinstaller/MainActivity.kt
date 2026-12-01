@@ -1,10 +1,10 @@
 package app.pwhs.universalinstaller
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ContentResolver
 import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
@@ -26,6 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -42,6 +44,7 @@ import app.pwhs.universalinstaller.presentation.product.ProductPage
 import app.pwhs.universalinstaller.presentation.product.ProductScreen
 import app.pwhs.universalinstaller.presentation.product.ProductTheme
 import app.pwhs.universalinstaller.presentation.product.PureAppsTheme
+import app.pwhs.universalinstaller.state.DevicePackageFiles
 import app.pwhs.universalinstaller.state.ProductEffect
 import app.pwhs.universalinstaller.state.ProductViewModel
 import app.pwhs.universalinstaller.state.SelectedFile
@@ -51,6 +54,14 @@ class MainActivity : ComponentActivity() {
     private val model: ProductViewModel by viewModels()
     private var launchedExternalUi = false
     private var welcomeSeen by mutableStateOf(false)
+
+    private val storageSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        finishStorageRequest()
+    }
+
+    private val storagePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        finishStorageRequest()
+    }
 
     private val chooseDocument = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val picked = result.data?.takeIf { result.resultCode == Activity.RESULT_OK }
@@ -74,6 +85,10 @@ class MainActivity : ComponentActivity() {
 
     private val installSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         model.installSettingsReturned()
+    }
+
+    private val uninstallApp = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.onForeground()
     }
 
     private val createDocument = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -112,7 +127,10 @@ class MainActivity : ComponentActivity() {
             PureAppsTheme(darkTheme = dark) {
                 ProvideAdaptiveLayoutInfo(this) {
                     BackHandler(enabled = page !is ProductPage.Home) { model.action(ProductAction.Back) }
-                    ProductScreen(page, model::action, onWelcome = if (welcomeSeen) null else ::finishWelcome)
+                    ProductScreen(page, model::action,
+                        onWelcome = if (welcomeSeen) null else ::finishWelcome,
+                        showDeviceAccess = DevicePackageFiles.enabled,
+                    )
                 }
             }
         }
@@ -178,21 +196,24 @@ class MainActivity : ComponentActivity() {
             null
         }
         finishWelcome()
-        if (uri != null && uri.scheme == ContentResolver.SCHEME_CONTENT &&
-            intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 &&
-            checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
-                Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
-        ) {
-            model.document(uri, intent.flags, source = source)
-        } else model.inaccessibleHandoff()
+        // All file entry points share the scheme, authority and OS read-grant checks in documents().
+        if (uri == null) model.inaccessibleHandoff() else model.document(uri, intent.flags, source = source)
+    }
+
+    private fun finishStorageRequest() {
+        if (DevicePackageFiles.hasAccess(this)) finishWelcome(ProductAction.ShowFiles)
     }
 
     private fun finishWelcome(action: ProductAction? = null) {
+        if (action == ProductAction.RequestDeviceAccess && !DevicePackageFiles.hasAccess(this)) {
+            model.action(action)
+            return
+        }
         if (!welcomeSeen) {
-            getPreferences(MODE_PRIVATE).edit().putBoolean(WELCOME_SEEN, true).apply()
+            getPreferences(MODE_PRIVATE).edit { putBoolean(WELCOME_SEEN, true) }
             welcomeSeen = true
         }
-        action?.let(model::action)
+        if (action == ProductAction.RequestDeviceAccess) model.action(ProductAction.ShowFiles) else action?.let(model::action)
     }
 
     private fun runEffect(effect: ProductEffect) {
@@ -204,6 +225,12 @@ class MainActivity : ComponentActivity() {
                     putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                 })
+                ProductEffect.RequestDeviceAccess -> if (Build.VERSION.SDK_INT >= 30) {
+                    storageSettings.launch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.fromParts("package", packageName, null)))
+                } else {
+                    storagePermission.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+                }
                 ProductEffect.ChooseFolder -> chooseFolder.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 })
@@ -225,6 +252,7 @@ class MainActivity : ComponentActivity() {
                     startActivity(Intent(Intent.ACTION_VIEW, effect.uri))
                 }
                 is ProductEffect.OpenApp -> openApp(effect.packageName, effect.activityName)
+                is ProductEffect.UninstallApp -> openUninstall(effect.packageName)
                 is ProductEffect.CopyDiagnostic -> getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText(getString(R.string.product_diagnostic_label), effect.diagnostic))
             }
@@ -242,8 +270,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openUninstall(target: String) {
+        val intent = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", target, null))
+            .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+        val handler = packageManager.resolveActivity(intent, PackageManager.MATCH_SYSTEM_ONLY)?.activityInfo
+        if (handler == null) {
+            showMessage(R.string.product_action_unavailable)
+        } else {
+            uninstallApp.launch(intent.setClassName(handler.packageName, handler.name))
+        }
+    }
+
     private fun shareFile(file: SelectedFile) {
-        val uri = Uri.parse(file.uri)
+        val uri = file.uri.toUri()
         val send = Intent(Intent.ACTION_SEND).apply {
             type = mimeType(file.format)
             putExtra(Intent.EXTRA_STREAM, uri)

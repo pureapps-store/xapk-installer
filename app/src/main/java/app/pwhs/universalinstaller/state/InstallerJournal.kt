@@ -22,6 +22,9 @@ internal data class SelectedFile(
     val selectedAt: Long,
     val needsReselection: Boolean = false,
     val sourceLabel: String? = null,
+    val addedAtMillis: Long? = null,
+    val modifiedAtMillis: Long? = null,
+    val packageName: String? = null,
 )
 
 @Serializable

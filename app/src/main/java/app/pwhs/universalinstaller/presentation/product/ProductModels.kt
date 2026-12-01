@@ -22,7 +22,11 @@ sealed interface ProductPage {
         val recheckComplete: Boolean = false,
     ) : ProductPage
     data class Result(val result: ProductResult) : ProductPage
-    data class Files(val files: List<ProductFile>, val feedback: String? = null) : ProductPage
+    data class Files(
+        val files: List<ProductFile>,
+        val feedback: String? = null,
+        val deviceAccess: DeviceAccess = DeviceAccess.Unavailable,
+    ) : ProductPage
     data class History(val entries: List<ProductHistoryEntry>) : ProductPage
     data class Settings(
         val theme: ProductTheme,
@@ -33,11 +37,15 @@ sealed interface ProductPage {
     data object Licenses : ProductPage
 }
 
+enum class DeviceAccess { Unavailable, NeedsPermission, Loading, Ready }
+
 enum class ProductTab { Home, Files, History }
 
 sealed interface ProductAction {
     data class SelectTab(val tab: ProductTab) : ProductAction
     data object ChooseFile : ProductAction
+    data object RequestDeviceAccess : ProductAction
+    data object RefreshDeviceFiles : ProductAction
     data object ChangeFolder : ProductAction
     data object ChooseFolder : ProductAction
     data object RefreshFolder : ProductAction
@@ -49,6 +57,8 @@ sealed interface ProductAction {
     data object ShowHelp : ProductAction
     data object ShowLicenses : ProductAction
     data class OpenFile(val id: String) : ProductAction
+    data class InstallFile(val id: String) : ProductAction
+    data class UninstallFile(val id: String) : ProductAction
     data class ShareFile(val id: String) : ProductAction
     data class ExportFile(val id: String) : ProductAction
     data class RemoveFile(val id: String) : ProductAction
@@ -88,7 +98,16 @@ data class ProductFile(
     val selectedAtMillis: Long,
     val available: Boolean = true,
     val sourceLabel: String? = null,
-)
+    val discovered: Boolean = false,
+    val listedOnDevice: Boolean = false,
+    val addedAtMillis: Long? = null,
+    val modifiedAtMillis: Long? = null,
+    val packageName: String? = null,
+    val installed: Boolean = false,
+    val installedIcon: ImageBitmap? = null,
+) {
+    val storageDateMillis get() = addedAtMillis ?: modifiedAtMillis
+}
 
 data class ProductReview(
     val appLabel: String,

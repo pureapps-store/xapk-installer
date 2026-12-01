@@ -1,5 +1,63 @@
 # PureApps Installer implementation status and resumption handoff
 
+## GitHub sync · 1 December 2026
+
+Fast-forwarded local `main` to `26227d78` and reapplied the local Apps changes. The pre-sync edits remain in the stash titled `PureApps local Apps work before syncing 26227d78`. The combined checkout preserves the Apps workflows and adds the upstream opt-in Plausible analytics. The configured QA manifest combines storage discovery with the analytics permission and marker. The default Debug, QA and Direct builds keep analytics off.
+
+The Debug and QA APKs built, all 58 JVM tests passed, and app and core Debug lint completed. Seven Android 16 instrumentation tests passed for analytics consent, Apps navigation and the library. Manifest audits passed for packaged Debug and QA, the default Direct and Play manifests, and a QA manifest configured for the local test endpoint. Production dashboard delivery was not exercised.
+
+## Device package discovery · 1 December 2026
+
+The direct-download, Debug and QA builds offer file access on the welcome screen. A grant opens Files and scans shared storage for APK and XAPK files. The manual picker is available before and after granting access. The Play release manifest excludes the discovery permissions and provider.
+
+The Files page shows discovered packages, search and sort. Its heading includes a refresh icon when file access is granted. While refreshing, a centered spinner appears over the list. Home provides the picker actions. On the Android 16 emulator, a synthetic APK added while Files was open appeared after tapping the heading icon. Captures before, during and after a refresh show the spinner only during the scan. The app and core unit tests and app Debug lint passed.
+
+Each Files row offers a three-dot menu with View details for accessible packages. The Android 16 emulator showed the menu for all APK and XAPK fixture rows. View details opened package review for a discovered APK, and a saved XAPK still offered share and export. The app and core unit tests and app Debug lint passed.
+
+Files rows now show storage dates in place of folder names. The scan uses Android's indexed added date when available, checks for a distinct filesystem creation date, and labels modification dates as such. The Android 16 emulator showed the 1 December 2026 added date for a synthetic APK copied with an October 2021 modification timestamp. It also showed the modification date for a file without a readable added date. The app and core unit tests and app Debug lint passed.
+
+The Android 16 Files preview showed the APK and XPK lettering on the new package icons at normal row size. The app and core unit tests and app Debug lint passed.
+
+Files rows now offer Install or Uninstall. Tap a filename to open package review. The install shortcut uses the existing signed-package inspection and Ackpine session. It retains the separate confirmation for files with expansion data. The uninstall shortcut rechecks the package identity and signer before opening Android's removal confirmation. All builds use limited package visibility through the launcher and system uninstall queries plus packages Android makes visible automatically.
+
+On Android 16, the synthetic Pocket Notes XAPK opened native install confirmation directly and installed both the base and English split. Its rows showed Uninstall after installation. Canceling the native uninstall prompt kept the app. Confirming uninstall removed it and switched its rows back to Install. A fixture signed by a different key could not open the uninstall prompt.
+
+After switching all builds to limited visibility, the Android 16 preview still recognized the installed Pocket Notes launcher app and opened Android's uninstall confirmation. The final Debug and QA APKs, app and core unit tests and app Debug and QA lint passed. The manifest audit accepted Debug, QA, Direct and Play and rejected both a broad package visibility permission and a wildcard query when added to each manifest. The rebuilt QA APK SHA-256 is `1da08a7819441f2e4b966594f68f5d46ec1fb213212722ef15e720d8383b6d1c`.
+
+Files rows use the installed Android app icon when one can be loaded. The subtitle shows size and storage date. On the Android 16 emulator, the same fixture row switched from the APK icon and Install to its own full-color icon and Uninstall after installation and refresh. The app and core unit tests and app Debug and QA lint passed. The rebuilt QA APK passed manifest, signature and alignment checks and has SHA-256 `90c4575852206d32ef9755658e2bd9562ca9ad28366b20dc59965e219c7c8c40`.
+
+The Files options menu offers All files, APK and XAPK. Format filtering combines with search and preserves the chosen sort order. The Android 16 emulator verified both filters, combined search, changing sort while filtered, and resetting to All files. The app and core unit tests and app Debug and QA lint passed. The rebuilt QA APK passed manifest and signature checks and has SHA-256 `1be44559ad537a5ae8290f84d630060317f7be79f5ae616e55614426a37e57e9`.
+
+The Android 16 emulator verified Files and Installation history without header back arrows and with working bottom tabs. Package review still had a back arrow and returned to Files. The app and core unit tests and app Debug lint passed.
+
+The Files and Installation history headings reuse the bottom tabs’ folder and history icons. Both heading icons were verified in the Android 16 preview. The app and core unit tests and app Debug lint passed.
+
+The former Files destination is labeled Apps in the heading, bottom tab, welcome shortcut and Settings. The heading, bottom tab and Settings shortcut use the app-grid icon. The Android 16 preview verified the heading and tab, and all four existing welcome and navigation instrumentation tests passed. The app and core unit tests and app Debug lint passed.
+
+The local Gradle run built Debug and QA, passed 27 JVM tests and 34 Android 16 instrumentation tests, and reported zero lint errors. Both packaged APKs passed the manifest, signature, and 16 KB ZIP alignment checks. The merged Direct and Release manifests passed their respective permission audits.
+
+On the Android 16 emulator, backing out of the first permission request kept the welcome screen and manual file actions. Granting access opened Files and found the mixed-case APK and XAPK fixtures in Downloads and a nested folder. The text fixture did not appear. Both packages opened in review. Android confirmed and completed the XAPK update for synthetic Pocket Notes, recorded the development installer, and showed the base APK and English split. The emulator is open on Files.
+
+The updated QA APK at `app/build/outputs/apk/qa/app-qa.apk` has SHA-256 `7e1964f0e5b30a8a4e3654e84d4f148956899cfdc8d1a8fe7db84ca1f939b917`. The Android 7–10 permission path and physical-device behavior still need verification. Production builds use the owner signing configuration.
+
+## Fresh-clone verification on macOS · 1 December 2026
+
+Verified public commit `18591aa2` on Apple silicon using Temurin 17.0.21.1, Gradle 9.3.1, Android platform 37.0 and Build Tools 36.0.0. In this workspace, run the following from the checkout to activate the local tools and repeat the development checks.
+
+```sh
+source ../.android-dev/activate.sh
+./gradlew :app:assembleDebug :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug :core:lintDebug
+./gradlew :app:assembleQa :app:lintQa
+```
+
+The 6 app and 20 core JVM tests passed. The initial lint run reported 34 app warnings and 3 core warnings. After consolidating inbound URI validation, adopting the suggested Kotlin extensions and documenting the staging policy of using already-free space, fresh Debug and QA lint runs reported only 17 tool, dependency and target-version advisories per app variant. Core Debug lint reported no findings. The pinned versions were retained. Both APKs passed the packaged-manifest allowlist, signature verification and 16 KB ZIP alignment checks. All 13 files generated by the CI fixture command passed their checksum checks.
+
+Start the local AOSP Android 16 test device with `emulator -avd PureApps_API_36 -port 5582`. With Android booted, run `ANDROID_SERIAL=emulator-5582 ./gradlew :app:connectedDebugAndroidTest :core:connectedDebugAndroidTest` from another activated shell. All 33 app tests and the core test passed with zero skips. A separate run of the original minified QA app selected Pocket Notes from Downloads, returned from the install-permission screen, and completed native Android confirmation. Android reported `com.example.installer.qa` as the installer and listed both `base.apk` and `split_config.en.apk`.
+
+The local QA APK at `app/build/outputs/apk/qa/app-qa.apk` has SHA-256 `e9eed8226e7b2e49ed0102016a00727673269d9bc7f6e729b4ccb0367429fdfa`. Physical-device qualification and production signing remain open.
+
+For local UI development, double-click `PureApps Live Preview.command` in the parent Pureapps folder. It starts or reuses the dedicated Android 16 emulator. Saving a change to the app or core sources triggers a Debug build, reinstalls over the existing development app, and reopens its main activity. The reload was verified by changing a visible button label and then restoring it. Close the emulator to end the preview.
+
 ## Public source checkout
 
 The public source project is [pureapps-store/xapk-installer](https://github.com/pureapps-store/xapk-installer). Its default branch is `main`. The authoring checkout uses local branch `product/pureapps-installer` and retains the original Universal Installer remote as `upstream`. The product is based on upstream tag `v2.0.2`. See the [README](../README.md) for a fresh-clone build and the [phone screenshots](../release/store-listing/screenshots/phone/) for the current interface.

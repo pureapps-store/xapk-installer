@@ -4,8 +4,20 @@ import com.android.apksig.internal.apk.AndroidBinXmlParser
 import java.nio.ByteBuffer
 
 internal const val APK_MANIFEST = "AndroidManifest.xml"
-private const val MANIFEST_BYTES = 2 * 1024 * 1024
+internal const val MANIFEST_BYTES = 2 * 1024 * 1024
 private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
+private val ANDROID_PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*")
+
+internal fun readBaseApkPackageName(manifest: ByteArray): String? {
+    val parser = AndroidBinXmlParser(ByteBuffer.wrap(manifest))
+    while (parser.next() != AndroidBinXmlParser.EVENT_END_DOCUMENT) {
+        if (parser.eventType != AndroidBinXmlParser.EVENT_START_ELEMENT) continue
+        if (parser.depth != 1 || parser.name != "manifest" || parser.namespace.isNotEmpty()) return null
+        if (!parser.attribute("split", "").isNullOrEmpty()) return null
+        return parser.attribute("package", "")?.takeIf { it.length <= 255 && ANDROID_PACKAGE_NAME.matches(it) }
+    }
+    return null
+}
 
 internal data class ApkMetadata(
     val minSdk: Int?,
@@ -120,9 +132,9 @@ internal fun launcherClassName(packageName: String, declaredName: String): Strin
     }
 }
 
-private fun AndroidBinXmlParser.attribute(name: String): String? {
+private fun AndroidBinXmlParser.attribute(name: String, namespace: String = ANDROID_NS): String? {
     for (index in 0 until attributeCount) {
-        if (getAttributeName(index) == name && getAttributeNamespace(index) == ANDROID_NS) {
+        if (getAttributeName(index) == name && getAttributeNamespace(index) == namespace) {
             return getAttributeStringValue(index)
         }
     }
