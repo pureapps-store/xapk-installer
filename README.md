@@ -64,4 +64,4 @@ For the 1.5.2 candidate, all 26 JVM tests passed, and 34 instrumentation tests p
 
 ## License and credits
 
-PureApps Installer is a GPL-3.0-only derivative of Universal Installer v2.0.2 by Nguyen Quang Minh and contributors. It uses Ackpine for Android installation sessions and split APK handling. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Upstream project](https://github.com/pass-with-high-score/universal-installer/tree/v2.0.2)
+PureApps Installer is a GPL-3.0-only derivative of Universal Installer v2.0.2 by Nguyen Quang Minh and contributors. It uses Ackpine for Android installation sessions and split APK handling. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) 
