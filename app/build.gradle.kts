@@ -18,11 +18,12 @@ fun Properties.value(key: String): String = getProperty(key).orEmpty().trim()
 
 val productName = brand.value("appName").ifBlank { "PureApps Installer" }
 val productId = brand.value("applicationId").ifBlank { "com.example.installer" }
-val releaseAnalyticsSite = brand.value("plausibleSite")
+val sharedAnalyticsSite = "pureapps.com"
+val releaseAnalyticsSite = brand.getProperty("plausibleSite", sharedAnalyticsSite).trim()
 val testAnalyticsSite = providers.gradleProperty("plausibleTestSite").orElse("").get()
 
 fun analyticsEndpoint(origin: String): String {
-    val uri = URI(origin.ifBlank { "https://plausible.io" })
+    val uri = URI(origin)
     require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
         uri.rawPath.orEmpty() in listOf("", "/") && uri.query == null && uri.fragment == null &&
         uri.port in -1..65535 && uri.port != 0) { "Plausible requires an HTTPS origin, e.g. https://plausible.io" }
@@ -36,10 +37,15 @@ for (site in listOf(testAnalyticsSite, releaseAnalyticsSite)) {
         it.matches(Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"))
     })) { "Use the DNS-style site identifier registered in Plausible." }
 }
-val releaseAnalyticsEndpoint = analyticsEndpoint(brand.value("plausibleOrigin"))
-val testAnalyticsEndpoint = analyticsEndpoint(providers.gradleProperty("plausibleTestOrigin").orElse("").get())
-require(releaseAnalyticsSite.isEmpty() || !releaseAnalyticsSite.equals(testAnalyticsSite, ignoreCase = true) ||
-    releaseAnalyticsEndpoint != testAnalyticsEndpoint) { "Use a separate Plausible destination for test builds." }
+val releaseAnalyticsEndpoint = analyticsEndpoint(brand.value("plausibleOrigin").ifBlank { "https://analytics.softsynk.com" })
+val testAnalyticsEndpoint = analyticsEndpoint(
+    providers.gradleProperty("plausibleTestOrigin").orNull.orEmpty().trim().ifBlank { "https://plausible.io" }
+)
+require(testAnalyticsSite.isEmpty() || listOf(sharedAnalyticsSite, releaseAnalyticsSite).none {
+    it.equals(testAnalyticsSite, ignoreCase = true)
+}) {
+    "Use a separate Plausible site for test builds."
+}
 
 tasks.register("printReleaseAnalyticsMode") {
     description = "Print the expected release manifest analytics mode for artifact verification."

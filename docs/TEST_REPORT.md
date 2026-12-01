@@ -4,6 +4,14 @@ Latest verification was 1 December 2026 (Asia/Karachi). Engineering used self-ow
 
 The following results describe runs on the maintainer’s test systems. Raw logs under `build/evidence/`, archived test binaries and source packages under `release/` are local QA records. A fresh clone includes the [listing screenshots](../release/store-listing/screenshots/phone/) and the source and scripts needed to build and test your own copy.
 
+## Shared website and Android analytics destination
+
+The owner-supplied public tracker returned HTTP 200 and specified the site `pureapps.com` and endpoint `https://analytics.softsynk.com/api/event`. The collector's health endpoint returned HTTP 200. Dashboard administration and production ingestion were not verified.
+
+The Gradle wrapper assembled Debug and both default and separately configured minified QA variants. QA bundles built, both modules passed all 40 JVM tests (20 app and 20 core), and app Debug/QA and core Debug lint passed. The analytics tests verified the exact string property `xapk-installer-app="true"` and namespaced URLs across all 25 named events and 12 screen paths. The generated release configuration and merged manifest matched the shared site, endpoint and Internet permission. Debug/QA default to an offline build, and test configuration rejected the production site even with a different collector. Release metadata verification did not sign or publish an artifact.
+
+On Android 16, the isolated HTTPS collector received 32 app requests. Each carried the marker and a URL on the test site's `/android/installer/` path. Two foreground visits produced two opens. Canceling Android confirmation and retrying produced one canceled and one successful XAPK result, with Android recording the base and English split. Fresh-launch, declined-consent and post-opt-out checks recorded zero new events. The local receipts are in `build/evidence/shared-plausible/`. [Dashboard setup](ANALYTICS.md)
+
 ## Optional Plausible analytics, 1.6.0 (10)
 
 Local evidence is under `build/evidence/analytics/`. All network tests used a local receiver. Hosted ingestion, production signing and physical-device testing remain open.

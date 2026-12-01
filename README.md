@@ -50,7 +50,7 @@ Launch **PureApps Installer (Dev)**. The development build uses the Android debu
 
 ## Optional usage analytics
 
-A fresh build works offline and omits Internet permission. A configured Android build offers opt-in Plausible analytics for app opens, feature usage and installation outcomes. Production and test destinations are configured separately. [Event catalog and dashboard setup](docs/ANALYTICS.md)
+Release builds offer opt-in usage analytics for app opens, screen visits and installation outcomes. The release sends consented events to the shared `pureapps.com` Plausible dashboard with `xapk-installer-app=true`. Users can change their choice in Settings. Debug and QA builds omit Internet permission unless configured for a separate test destination. [Event catalog and dashboard setup](docs/ANALYTICS.md)
 
 ## Run the checks
 

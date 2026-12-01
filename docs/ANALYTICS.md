@@ -1,10 +1,10 @@
 # PureApps Installer analytics
 
-Version 1.6 adds an optional Plausible integration to answer three questions: how often people open the installer, whether they complete the installation journey, and which files or Android versions need better support. The install path works offline. The default checkout builds an APK without Internet permission.
+PureApps Installer reports opt-in analytics to the existing `pureapps.com` Plausible site. Release builds use the same collector as the website at `https://analytics.softsynk.com/api/event`. The Android app sends native Events API requests. Installation works offline and analytics starts off. Debug and QA builds omit Internet permission until a separate test destination is configured. [Mobile Events API](https://plausible.io/docs/events-api#tracking-mobile-apps)
 
 ## Event catalog
 
-Each row names the value sent to Plausible. The same event can have different outcomes. All requests include a fixed screen path and the PureApps version. Optional fields are omitted when the app lacks a reliable value.
+Each row names the value sent to Plausible. The same event can have different outcomes. Every request includes a fixed screen path, the PureApps version, and the custom property `xapk-installer-app` with the string value `true`. Optional fields are omitted when the app lacks a reliable value.
 
 | Event | What one occurrence means | Additional properties |
 | --- | --- | --- |
@@ -35,12 +35,13 @@ Each row names the value sent to Plausible. The same event can have different ou
 | `History Cleared` | The user completes the clear-history action. | — |
 | `Help Answer Opened` | An FAQ answer is explicitly expanded. The source identifies the Packages, Installation or History group. | `source` |
 
-The 12 screen paths are `/welcome`, `/home`, `/files`, `/history`, `/settings`, `/help`, `/licenses`, `/folder`, `/inspection`, `/review`, `/install` and `/result`. Android-owned screens do not produce PureApps pageviews. [Typed event and screen definitions](../app/src/main/java/app/pwhs/universalinstaller/analytics/AnalyticsEvent.kt)
+Native screen views use the configured site hostname and the fixed path prefix `/android/installer`. For example, the release reports package review as `https://pureapps.com/android/installer/review` in the event payload. Top Pages shows `/android/installer/review`. The 12 screen suffixes are `/welcome`, `/home`, `/files`, `/history`, `/settings`, `/help`, `/licenses`, `/folder`, `/inspection`, `/review`, `/install` and `/result`. Android-owned screens do not produce PureApps pageviews. [Typed event and screen definitions](../app/src/main/java/app/pwhs/universalinstaller/analytics/AnalyticsEvent.kt)
 
 ### Event properties
 
 | Property | Allowed values or source |
 | --- | --- |
+| `xapk-installer-app` | Fixed string `true` on all 25 custom events and all screen pageviews. Use this key to filter app traffic in the shared site. |
 | `version` | PureApps build version. Android major version is conveyed in the HTTP user-agent. |
 | `format` | `apk`, `xapk`, `apks`, `apkm`, `apk_set`. |
 | `outcome` | `first_open`, `return_open`, `ready`, `blocked`, `granted`, `denied`, `installed`, `partial`, `failed`, `canceled`, `unknown`. |
@@ -49,12 +50,12 @@ The 12 screen paths are `/welcome`, `/home`, `/files`, `/history`, `/settings`, 
 | `duration` | `under_5s`, `under_30s`, `under_2m`, `two_minutes_or_more`. The intervals are mutually exclusive. Inspection measures elapsed time to a decision. Install duration runs from the recorded installation start to the final result and includes the time spent in Android confirmation. |
 | `size` | `under_10_mib`, `under_100_mib`, `under_1_gib`, `one_gib_or_more`. Bands describe the reviewed package size. |
 
-## Configure a dashboard
+## Configure the shared dashboard
 
-1. In your existing Plausible team, add a site for the Android app. A label such as `installer.pureapps.com` gives the app its own dashboard. It need not resolve in DNS. Keep website download clicks on the existing website dashboard. Plausible also accepts app events for an existing site, in which case its totals include both website and app activity. [Mobile apps in the Events API](https://plausible.io/docs/events-api#tracking-mobile-apps)
-2. In the site's Goals settings, add a **Custom event** goal for each custom event you want to see from the catalog below. Copy the event names exactly. Pageviews appear as screen paths in Top Pages. [Custom events](https://plausible.io/docs/custom-event-goals)
-3. On plans with custom properties, enable the property keys listed below to filter the results. On plans with funnels, add the installation funnel below. Event goals still provide totals without a funnel report. Pageviews and custom events both contribute to usage billing. [Custom properties](https://plausible.io/docs/custom-props/introduction) · [Funnels](https://plausible.io/docs/funnel-analysis) · [Event accounting](https://plausible.io/docs/custom-event-goals)
-4. Register a separate test site before sending QA events to any hosted installation. Use the exact registered site identifier and the HTTPS origin of your Plausible server. The app posts directly to its Events API; it needs no account password, dashboard link token, or Stats API key.
+1. Open **Site Settings** for the existing `pureapps.com` site. Under **Custom Properties**, register the exact key `xapk-installer-app`. Register any additional keys from the table above that you want to use in reports. Property reporting depends on the Plausible edition and plan. [Configure custom properties](https://plausible.io/docs/custom-props/props-dashboard)
+2. Under **Goals**, add a **Custom event** goal for each of the 25 event names in the catalog, preserving spaces and capitalization. Reuse a goal if that name already exists. The `pageview` event produces Top Pages entries for the screen paths. [Custom events](https://plausible.io/docs/custom-event-goals)
+3. After a consented app event arrives, open the site dashboard and choose **Filter → Property → xapk-installer-app → is → true**. Apply this filter before reading opens, screen views, conversions and funnels. The unfiltered site totals include the website's traffic. [Filter by custom property](https://plausible.io/docs/custom-props/props-dashboard)
+4. If the site supports funnels, configure the installation journey described below. Custom events and pageviews both contribute to usage billing on Plausible Cloud. [Funnels](https://plausible.io/docs/funnel-analysis) · [Custom events](https://plausible.io/docs/custom-event-goals)
 
 ### Reports to pin
 
@@ -62,7 +63,7 @@ The 12 screen paths are `/welcome`, `/home`, `/files`, `/history`, `/settings`, 
 | --- | --- |
 | App opens | Total `App Open` events. Group by day, then by `source` for launcher, system handoff and foreground returns. `opt_in` means the current visit started reporting when the user enabled analytics. |
 | First-visit activation | Divide total `First Visit Activated` events by total `App Open` events filtered to `outcome=first_open` over the reporting period. Events crossing the date boundary and missed deliveries can affect the rate. |
-| Installation journey | Sequential funnel from `Inspection Started` → review page → `Install Requested` → `Install Started` → `Install Finished`. The final event includes all terminal outcomes. Use the `installed` outcome when reporting full success. |
+| Installation journey | Sequential funnel from `Inspection Started` → `/android/installer/review` → `Install Requested` → `Install Started` → `Install Finished`. The final event includes all terminal outcomes. Use the `installed` outcome when reporting full success. |
 | Full success by format | Count `Install Finished` with `outcome=installed` divided by all reported `Install Finished` events in the same format, period and version. Show partial, canceled, failed and unknown counts alongside it. Also compare starts and completions to detect missing terminal reports. |
 | Friction and recovery | Group `Selection Rejected`, failed or blocked `Inspection Finished`, and failed `Install Finished` by `reason`. Divide granted permission returns by all observed permission returns. Filter terminal results on `source=retry` to measure recovery outcomes. |
 | Performance | Compare inspection and install duration bands separately by version and format; use size bands on inspection results to spot regressions affecting larger packages. |
@@ -72,12 +73,12 @@ The 12 screen paths are `/welcome`, `/home`, `/files`, `/history`, `/settings`, 
 
 | Build | Site identifier | Server origin |
 | --- | --- | --- |
-| Debug or QA | Gradle property `plausibleTestSite` | Gradle property `plausibleTestOrigin` |
-| Release | `plausibleSite` in the ignored root `brand.properties` | `plausibleOrigin` in the same file |
+| Debug or QA | `plausibleTestSite` Gradle property, empty by default | `plausibleTestOrigin` Gradle property, defaults to `https://plausible.io` |
+| Release | `plausibleSite` in the ignored root `brand.properties`, defaults to `pureapps.com` | `plausibleOrigin` in the same file, defaults to `https://analytics.softsynk.com` |
 
-Leave the site blank until the destination is ready. For Plausible Cloud use `https://plausible.io`. For self-hosted Plausible provide its HTTPS origin, for example `https://stats.example.org`. The app appends `/api/event`. A dashboard URL with a path, credentials, token or query is unsuitable. The destination is compiled into the app. Changing it requires rebuilding and distributing that version. The app asks for a new opt-in when an existing consent no longer matches the destination.
+To build a release with analytics disabled, explicitly set `plausibleSite=` in `brand.properties`. When reusing an older branding file, check its site and origin for blank values or earlier overrides. Configured origins use HTTPS and the app appends `/api/event`. These settings contain public routing information and require no dashboard token or API key. A change of destination requires a rebuilt app and fresh user consent.
 
-For a **test site you control**, replace the example arguments:
+For QA, register a separate test site and supply its settings at build time. Replace these examples with your test values.
 
 ```sh
 ./gradlew :app:assembleQa \
@@ -85,11 +86,11 @@ For a **test site you control**, replace the example arguments:
   -PplausibleTestOrigin=https://stats.example.org
 ```
 
-For production, fill the corresponding fields in the existing release configuration, then follow the [release procedure](RELEASE_HANDOFF.md). Until the owner supplies the site and destination, the public service and dashboard remain unverified.
+The production destination is configured in source. Confirm a consented production event under the app filter in the authenticated dashboard after the owner-approved rollout. [Release procedure](RELEASE_HANDOFF.md)
 
 ## Validate delivery
 
-Install a configured QA build on a clean test device. Open the app and navigate with analytics off. Enable analytics explicitly, open Help, and complete a synthetic XAPK installation. Confirm an open, screen views and a successful installation in the **test** dashboard. Turn analytics off, relaunch and repeat. Check that the reporting stops and installation still works offline. A 202 alone does not establish ingestion: Plausible can return 202 for dropped events. Inspect its dropped-event header in controlled diagnostics and confirm the dashboard receives the events. [Events API debugging](https://plausible.io/docs/events-api#debugging)
+Install a configured QA build on a clean test device. Open the app and navigate with analytics off. Enable analytics explicitly, open Help, and complete a synthetic XAPK installation. Confirm an open, screen views and a successful installation in the **test** dashboard. Turn analytics off, relaunch and repeat. Check that the reporting stops and installation still works offline. Plausible may return HTTP 202 for dropped events. Inspect its dropped-event header in controlled diagnostics and confirm the event is visible with the app filter applied. [Events API debugging](https://plausible.io/docs/events-api#debugging)
 
 Audit the packaged manifest with `scripts/check-product-manifest.py`. The default audit expects analytics off. For a configured build use `--analytics on`. Release automation reads the expected mode from `:app:printReleaseAnalyticsMode` and audits both the final APK and bundle against it. The audit checks both the build marker and the Internet permission.
 

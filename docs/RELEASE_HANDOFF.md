@@ -2,7 +2,7 @@
 
 ## 1.6.0 analytics configuration
 
-The source includes optional usage analytics (version code 10). The default build omits Internet permission. The owner will supply the Plausible site identifier and hosting URL later. Follow the [event catalog and setup](ANALYTICS.md) before building a connected release. The previously reviewed QA artifact below is version 1.5.2.
+Version 1.6.0 (version code 10) routes opt-in release events to the existing `pureapps.com` Plausible site at `https://analytics.softsynk.com/api/event`. Previous branding files may contain overrides. Confirm the resolved site and origin before signing. Debug and QA builds have analytics disabled by default. Use the dashboard property filter `xapk-installer-app=true` to verify consented release activity after rollout. [Event catalog and shared-site setup](ANALYTICS.md)
 
 ## 1.5.2 reviewed candidate
 

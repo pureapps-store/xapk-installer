@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
@@ -54,6 +55,20 @@ class ProductAnalyticsTest {
         checkNotNull(poll(5, TimeUnit.SECONDS)) { "Event not delivered" }
 
     private fun JsonObject.prop(key: String) = getValue("props").jsonObject.getValue(key).jsonPrimitive.content
+
+    @Test fun everyEventAndScreenViewCarriesTheSharedDashboardMarker() {
+        val received = LinkedBlockingQueue<JsonObject>()
+        val analytics = sender(prefs = Preferences(true)) { Capture(received) }
+        fun assertTagged(event: AnalyticsEvent, screen: AnalyticsScreen) {
+            analytics.track(event, screen)
+            val body = received.next()
+            assertEquals(event.wireName, body.getValue("name").jsonPrimitive.content)
+            assertEquals("https://installer-test/android/installer${screen.path}", body.getValue("url").jsonPrimitive.content)
+            assertEquals(JsonPrimitive("true"), body.getValue("props").jsonObject["xapk-installer-app"])
+        }
+        AnalyticsEvent.entries.filter { it != AnalyticsEvent.SCREEN }.forEach { assertTagged(it, AnalyticsScreen.HOME) }
+        AnalyticsScreen.entries.forEach { assertTagged(AnalyticsEvent.SCREEN, it) }
+    }
 
     @Test fun disabledAndUnconfiguredSendersIgnoreOpens() {
         val prefs = Preferences()
@@ -154,7 +169,7 @@ class ProductAnalyticsTest {
         analytics.setEnabled(false)
         analytics.setEnabled(true)
         analytics.track(AnalyticsEvent.SCREEN, AnalyticsScreen.SETTINGS)
-        assertEquals("app://localhost/settings", received.next().getValue("url").jsonPrimitive.content)
+        assertEquals("https://installer-test/android/installer/settings", received.next().getValue("url").jsonPrimitive.content)
         assertEquals(2, connections.get())
     }
 
@@ -167,7 +182,7 @@ class ProductAnalyticsTest {
         }
         analytics.track(AnalyticsEvent.SCREEN, AnalyticsScreen.HOME)
         analytics.track(AnalyticsEvent.SCREEN, AnalyticsScreen.HELP)
-        assertEquals("app://localhost/help", received.next().getValue("url").jsonPrimitive.content)
+        assertEquals("https://installer-test/android/installer/help", received.next().getValue("url").jsonPrimitive.content)
         assertEquals(2, attempts.get())
     }
 
@@ -198,9 +213,9 @@ class ProductAnalyticsTest {
                 assertEquals(setOf("name", "url", "domain", "props"), json.keys)
                 assertEquals("Install Finished", json.getValue("name").jsonPrimitive.content)
                 assertEquals("installer-test", json.getValue("domain").jsonPrimitive.content)
-                assertEquals("app://localhost/result", json.getValue("url").jsonPrimitive.content)
+                assertEquals("https://installer-test/android/installer/result", json.getValue("url").jsonPrimitive.content)
                 assertEquals(
-                    mapOf("version" to "1.2.3-qa", "format" to "xapk", "outcome" to "failed",
+                    mapOf("xapk-installer-app" to "true", "version" to "1.2.3-qa", "format" to "xapk", "outcome" to "failed",
                         "reason" to "signature", "source" to "document", "duration" to "under_30s", "size" to "under_100_mib"),
                     json.getValue("props").jsonObject.mapValues { it.value.jsonPrimitive.content },
                 )

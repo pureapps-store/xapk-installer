@@ -12,9 +12,9 @@ The first GitHub verification run stopped before Gradle because the default Ubun
 
 ## Current local candidate · 1.6.0 (10)
 
-The Android integration and [Plausible dashboard setup](ANALYTICS.md) are prepared. A configured build measures opt-in opens, screen views, installation, recovery and feature use. Ordinary installs work offline. The default build omits Internet permission. The owner will provide a site identifier and HTTPS origin later.
+The Android release defaults to the existing `pureapps.com` site at `https://analytics.softsynk.com/api/event`. Every opted-in native event carries the string property `xapk-installer-app=true` and a screen path under `/android/installer/`. Debug and QA default to offline-only builds. Release package processing also works offline. See the [shared dashboard setup](ANALYTICS.md) and verification in the [test report](TEST_REPORT.md).
 
-Start with `./gradlew :app:assembleQa :app:testDebugUnitTest :core:testDebugUnitTest` in a configured Android development environment. On the original machine, the unconfigured QA APK is `release/analytics-1.6.0/pureapps-installer-qa.apk` with SHA-256 `00b59839566c9a1a44e09a3a982209c98fbee72923a869162ad33483de25eaef`. See the [test report](TEST_REPORT.md) and local verification under `build/evidence/analytics/`. When the destination is available, validate the exact goals in a dedicated hosted test dashboard before shipping the configured, owner-signed release. The earlier candidate details below are historical.
+Start with `./gradlew :app:assembleQa :app:testDebugUnitTest :core:testDebugUnitTest` in a configured Android development environment. On the original machine, the unconfigured QA APK is `release/analytics-1.6.0/pureapps-installer-qa.apk` with SHA-256 `00b59839566c9a1a44e09a3a982209c98fbee72923a869162ad33483de25eaef`. See the [test report](TEST_REPORT.md) and local verification under `build/evidence/analytics/`. The collector health check succeeded. Dashboard property/goal registration and receipt of a consented event in the hosted dashboard still require access to the shared Plausible site. The earlier candidate details below are historical.
 
 ## Previous 1.5.2 handoff
 

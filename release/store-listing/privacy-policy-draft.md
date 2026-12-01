@@ -16,7 +16,7 @@ Use **Remove from list** in Files to remove a selected reference and **Clear his
 
 In builds that offer usage analytics, you can turn it on to help us understand app opens, screen visits, file-selection methods and installation results. Analytics starts off. You can change your choice in Settings. The installer works offline either way.
 
-When enabled, the app sends Plausible predefined actions and categories such as package format, approximate file size, app version, timing ranges, and why an installation failed. Files, package names, file paths, search text and persistent device identifiers stay out of these events. Plausible receives the connection IP address and an identifier describing the Android platform. Plausible uses these to estimate daily visitors. Switching analytics off discards pending events; aggregate statistics already received can remain in reports. [Plausible data policy](https://plausible.io/data-policy)
+When enabled, the PureApps release sends usage statistics to the Plausible collector at `analytics.softsynk.com`, which also serves the PureApps website. A shared label identifies events from the installer. These events include predefined actions and categories such as package format, approximate file size, app version, timing ranges, and why an installation failed. Files, package names, file paths, search text and persistent device identifiers stay out of these events. Plausible receives the connection IP address and an identifier describing the Android platform. Plausible uses these to estimate daily visitors. Switching analytics off discards pending events; aggregate statistics already received can remain in reports. [Plausible data policy](https://plausible.io/data-policy)
 
 ## Android and the services you choose
 

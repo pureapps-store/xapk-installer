@@ -110,8 +110,9 @@ internal class ProductAnalytics internal constructor(
             val payload = buildJsonObject {
                 put("domain", site)
                 put("name", event.wireName)
-                put("url", "app://localhost${screen.path}")
+                put("url", "https://$site/android/installer${screen.path}")
                 putJsonObject("props") {
+                    put("xapk-installer-app", "true")
                     put("version", version)
                     format?.let { put("format", it.name.lowercase(Locale.ROOT)) }
                     outcome?.let { put("outcome", it.name.lowercase(Locale.ROOT)) }
