@@ -8,6 +8,8 @@ The internal QA handoffs below record paths on the original development machine.
 
 Before the first public push, the project wrapper passed `:app:assembleDebug :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug :core:lintDebug`. The packaged Debug manifest passed the permission allowlist. CI uses the official Gradle 9.3.1 wrapper checksum and generates fixtures with `--platform android-37.0 --build-tools 36.0.0`; all 13 fixture hashes verified locally. Push the product branch with `git push origin product/pureapps-installer:main` from the authoring checkout.
 
+The first GitHub verification run stopped before Gradle because the default Ubuntu 26.04 runner lacked `sdkmanager`. Both workflows now use the Ubuntu 24.04 image with the Android SDK and invoke the SDK manager by its installed path.
+
 ## Current internal candidate
 
 **Current internal candidate · 1 December 2026.** Version 1.5.2-qa (9) adds a labeled Help button to Welcome and Home and updates the existing Settings entry. The offline guide has three steps and nine individual questions in English and Arabic. [QA APK, screenshots and corresponding source](../release/help-1.5.2/README.md)

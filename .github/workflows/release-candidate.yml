@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     if: github.ref_type == 'tag' && startsWith(github.ref_name, 'installer-v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: installer-release
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -25,7 +25,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_REF^{commit}")"
           test -z "$(git status --porcelain)"
           printf '%s  %s\n' b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13 gradle/wrapper/gradle-wrapper.jar | sha256sum -c -
-          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0'
       - name: Build verify and package
         env:
           INSTALLER_BRAND_PROPERTIES: ${{ secrets.INSTALLER_BRAND_PROPERTIES }}
