@@ -1,251 +1,247 @@
 package app.pwhs.universalinstaller
 
-import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
-import android.content.Context
+import android.content.ClipboardManager
+import android.content.ContentResolver
 import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
-import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import app.pwhs.core.domain.AppThemePreset
-import app.pwhs.core.domain.ThemeMode
+import androidx.core.content.IntentCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import app.pwhs.core.install.MAX_SELECTED_APKS
 import app.pwhs.core.presentation.adaptive.ProvideAdaptiveLayoutInfo
-import app.pwhs.core.presentation.onboarding.OnboardingScreen
-import app.pwhs.universalinstaller.telemetry.Telemetry
-import app.pwhs.core.util.DeviceCompat
-import app.pwhs.core.data.local.dataStore
-import app.pwhs.universalinstaller.presentation.splash.SplashActivity
-import app.pwhs.universalinstaller.ui.theme.UniversalInstallerTheme
-import app.pwhs.universalinstaller.util.LocaleHelper
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import androidx.core.content.pm.ShortcutInfoCompat
-import androidx.core.content.pm.ShortcutManagerCompat
-import androidx.core.graphics.drawable.IconCompat
-import androidx.core.net.toUri
-import app.pwhs.universalinstaller.presentation.install.InstallActivity
-import app.pwhs.universalinstaller.presentation.sync.SendToTvActivity
-import app.pwhs.universalinstaller.presentation.sync.SyncActivity
-import app.pwhs.universalinstaller.presentation.manage.ManageActivity
-import app.pwhs.universalinstaller.util.extension.disableSceneTransition
-
-private enum class AppRoute { Onboarding, Main }
-
-private data class ThemeConfig(
-    val themeMode: ThemeMode = ThemeMode.System,
-    val dynamicColor: Boolean = false,
-    val amoledMode: Boolean = false,
-    val themePreset: AppThemePreset = AppThemePreset.Orange,
-)
+import app.pwhs.universalinstaller.presentation.product.ProductAction
+import app.pwhs.universalinstaller.presentation.product.ProductPage
+import app.pwhs.universalinstaller.presentation.product.ProductScreen
+import app.pwhs.universalinstaller.presentation.product.ProductTheme
+import app.pwhs.universalinstaller.presentation.product.PureAppsTheme
+import app.pwhs.universalinstaller.state.ProductEffect
+import app.pwhs.universalinstaller.state.ProductViewModel
+import app.pwhs.universalinstaller.state.SelectedFile
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val model: ProductViewModel by viewModels()
+    private var welcomeSeen by mutableStateOf(false)
 
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleHelper.wrap(newBase))
+    private val chooseDocument = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val picked = result.data?.takeIf { result.resultCode == Activity.RESULT_OK }
+        val clips = picked?.clipData
+        when {
+            clips == null -> model.document(picked?.data, picked?.flags ?: 0, fromPicker = true)
+            clips.itemCount > MAX_SELECTED_APKS -> model.selectionTooLarge()
+            else -> {
+                val sources = (0 until clips.itemCount).map { clips.getItemAt(it).uri }
+                if (sources.any { it == null }) model.inaccessibleHandoff(fromPicker = true)
+                else model.documents((listOfNotNull(picked.data) + sources.requireNoNulls()).distinct(),
+                    picked.flags, fromPicker = true)
+            }
+        }
+    }
+
+    private val chooseFolder = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val picked = result.data?.takeIf { result.resultCode == Activity.RESULT_OK }
+        model.folderSelected(picked?.data, picked?.flags ?: 0)
+    }
+
+    private val installSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.installSettingsReturned()
+    }
+
+    private val createDocument = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        model.exportResult(result.data?.data?.takeIf { result.resultCode == Activity.RESULT_OK })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Shortcuts (universalinstaller://sync, ://uninstall) cold-launch this Activity
-        // directly, bypassing SplashActivity. installSplashScreen keeps the system splash
-        // window in place until the first Compose frame so we don't flash the Material
-        // default grey on slower devices.
-        installSplashScreen()
         super.onCreate(savedInstanceState)
+        welcomeSeen = getPreferences(MODE_PRIVATE).getBoolean(WELCOME_SEEN, false)
         enableEdgeToEdge()
-        setupShortcuts()
-
-        // SplashActivity owns the cold-start splash and tells us whether onboarding
-        // still needs to run via EXTRA_SHOW_ONBOARDING. Deep links (shortcuts) target
-        // this Activity directly without that extra and skip onboarding entirely.
-        val isDeepLink = intent?.data?.scheme == "universalinstaller"
-        val showOnboarding = !isDeepLink &&
-            intent?.getBooleanExtra(SplashActivity.EXTRA_SHOW_ONBOARDING, false) == true
         setContent {
-            val themeStateFlow = remember {
-                dataStore.data.map { prefs ->
-                    val name = prefs[stringPreferencesKey("theme_mode")] ?: ThemeMode.System.name
-                    val themeMode = ThemeMode.entries.find { it.name == name } ?: ThemeMode.System
-                    val dynamicColor = prefs[booleanPreferencesKey("dynamic_color")] ?: false
-                    val amoledMode = prefs[booleanPreferencesKey("amoled_mode")] ?: false
-                    val presetName = prefs[stringPreferencesKey("theme_preset")] ?: AppThemePreset.Orange.name
-                    val themePreset = AppThemePreset.entries.find { it.name == presetName } ?: AppThemePreset.Orange
-                    ThemeConfig(themeMode, dynamicColor, amoledMode, themePreset)
+            val currentPage by model.page.collectAsStateWithLifecycle()
+            val pickerPage by model.pickerPage.collectAsStateWithLifecycle()
+            val page = pickerPage ?: currentPage
+            val theme by model.theme.collectAsStateWithLifecycle()
+            val dark = when (theme) {
+                ProductTheme.Dark -> true
+                ProductTheme.Light -> false
+                ProductTheme.System -> isSystemInDarkTheme()
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
                 }
             }
-            val themeState by themeStateFlow.collectAsState(initial = ThemeConfig())
-
-            val darkTheme = when (themeState.themeMode) {
-                ThemeMode.System -> isSystemInDarkTheme()
-                ThemeMode.Light -> false
-                ThemeMode.Dark -> true
-            }
-
-            DisposableEffect(darkTheme) {
-                enableEdgeToEdge(
-                    statusBarStyle = if (darkTheme) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(
-                            android.graphics.Color.TRANSPARENT,
-                            android.graphics.Color.TRANSPARENT,
-                        )
-                    },
-                    navigationBarStyle = if (darkTheme) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(
-                            android.graphics.Color.TRANSPARENT,
-                            android.graphics.Color.TRANSPARENT,
-                        )
-                    },
-                )
-                onDispose {}
-            }
-
-            var currentRoute by rememberSaveable {
-                mutableStateOf(if (showOnboarding) AppRoute.Onboarding else AppRoute.Main)
-            }
-
-            var onboardingStartTime by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
-
-            UniversalInstallerTheme(
-                darkTheme = darkTheme,
-                dynamicColor = themeState.dynamicColor,
-                amoledMode = themeState.amoledMode,
-                themePreset = themeState.themePreset,
-            ) {
-                ProvideAdaptiveLayoutInfo(activity = this@MainActivity) {
-                when (currentRoute) {
-                    AppRoute.Onboarding -> {
-                        val backupViewModel: app.pwhs.universalinstaller.presentation.setting.backup.BackupViewModel = org.koin.androidx.compose.koinViewModel()
-                        var openRestorePicker by remember { mutableStateOf<(() -> Unit)?>(null) }
-
-                        OnboardingScreen(
-                            onFinish = {
-                                val durationSec = (System.currentTimeMillis() - onboardingStartTime) / 1000L
-                                app.pwhs.core.telemetry.AnalyticsHelper.logOnboardingComplete(durationSec = durationSec)
-                                currentRoute = AppRoute.Main
-                            },
-                            // Only the build that has reporting asks about it. On `opensource`
-                            // there is no sink, so the page would be a question about nothing.
-                            showAnalyticsConsent = Telemetry.isCollecting,
-                            onRestoreBackup = { openRestorePicker?.invoke() },
-                        )
-
-                        app.pwhs.universalinstaller.presentation.setting.backup.BackupSheetsHost(
-                            viewModel = backupViewModel,
-                            onPickerReady = { openRestorePicker = it },
-                        )
-                    }
-                    AppRoute.Main -> {
-                        LaunchedEffect(Unit) {
-                            val uri = intent?.data
-                            val isWebOrFile = uri != null && (uri.scheme in listOf("http", "https", "content", "file"))
-                            val isShare = intent?.action == Intent.ACTION_SEND || intent?.action == Intent.ACTION_SEND_MULTIPLE
-                            if (isWebOrFile || isShare) {
-                                val dialogIntent = Intent(this@MainActivity, app.pwhs.universalinstaller.presentation.install.DialogInstallActivity::class.java).apply {
-                                    action = intent?.action ?: Intent.ACTION_VIEW
-                                    data = intent?.data
-                                    intent?.clipData?.let { clipData = it }
-                                    intent?.extras?.let { putExtras(it) }
-                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                }
-                                startActivity(dialogIntent)
-                                this@MainActivity.disableSceneTransition()
-                                finish()
-                                this@MainActivity.disableSceneTransition()
-                                return@LaunchedEffect
-                            }
-
-                            // Handle internal deep-links (sync, tv, uninstall).
-                            // Regular launches default to InstallActivity.
-                            val targetActivity = if (uri?.scheme == "universalinstaller") {
-                                when (uri.host) {
-                                    "sync" -> SyncActivity::class.java
-                                    "send_tv", "tv" -> SendToTvActivity::class.java
-                                    "uninstall" -> ManageActivity::class.java
-                                    "updates" -> runCatching { Class.forName("app.pwhs.updater.presentation.UpdatesActivity") }.getOrNull()
-                                        ?: InstallActivity::class.java
-                                    else -> InstallActivity::class.java
-                                }
-                            } else {
-                                InstallActivity::class.java
-                            }
-
-                            startActivity(
-                                Intent(this@MainActivity, targetActivity).apply {
-                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                                        Intent.FLAG_ACTIVITY_CLEAR_TASK or
-                                        Intent.FLAG_ACTIVITY_NO_ANIMATION
-                                },
-                            )
-                            this@MainActivity.disableSceneTransition()
-                            finish()
-                            this@MainActivity.disableSceneTransition()
-                        }
-                    }
-                }
+            PureAppsTheme(darkTheme = dark) {
+                ProvideAdaptiveLayoutInfo(this) {
+                    BackHandler(enabled = page !is ProductPage.Home) { model.action(ProductAction.Back) }
+                    ProductScreen(page, model::action, onWelcome = if (welcomeSeen) null else ::finishWelcome)
                 }
             }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                model.effects.collect(::runEffect)
+            }
+        }
+        if (savedInstanceState == null) handleIncoming(intent)
     }
 
-    private fun setupShortcuts() {
-        val syncIntent = Intent(this, MainActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = "universalinstaller://sync".toUri()
-        }
-        val syncShortcut = ShortcutInfoCompat.Builder(this, "shortcut_sync")
-            .setShortLabel(getString(R.string.setting_section_sync))
-            .setIcon(IconCompat.createWithResource(this, R.drawable.ic_shortcut_sync))
-            .setIntent(syncIntent)
-            .build()
+    override fun onResume() {
+        super.onResume()
+        model.onForeground()
+    }
 
-        val tvIntent = Intent(this, MainActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = "universalinstaller://send_tv".toUri()
-        }
-        val tvShortcut = ShortcutInfoCompat.Builder(this, "shortcut_send_tv")
-            .setShortLabel(getString(R.string.tv_sync_screen_title))
-            .setIcon(IconCompat.createWithResource(this, R.drawable.ic_shortcut_tv))
-            .setIntent(tvIntent)
-            .build()
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && Build.VERSION.SDK_INT < 30) ViewCompat.requestApplyInsets(window.decorView)
+    }
 
-        val uninstallIntent = Intent(this, MainActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = "universalinstaller://uninstall".toUri()
-        }
-        val uninstallShortcut = ShortcutInfoCompat.Builder(this, "shortcut_uninstall")
-            .setShortLabel(getString(R.string.screen_title_uninstall))
-            .setIcon(IconCompat.createWithResource(this, R.drawable.ic_delete))
-            .setIntent(uninstallIntent)
-            .build()
-
-        ShortcutManagerCompat.addDynamicShortcuts(this, listOf(syncShortcut, tvShortcut, uninstallShortcut))
+    override fun onPause() {
+        model.onBackground()
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
+        handleIncoming(intent)
     }
+
+    // Read a typed content URI and require Android's read grant. No inbound intent is relaunched.
+    private fun handleIncoming(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW && intent.action != Intent.ACTION_SEND) return
+        val uri = try {
+            when (intent.action) {
+                Intent.ACTION_VIEW -> intent.data
+                Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?: intent.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri
+                else -> null
+            }
+        } catch (_: RuntimeException) {
+            null
+        }
+        finishWelcome()
+        if (uri != null && uri.scheme == ContentResolver.SCHEME_CONTENT &&
+            intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 &&
+            checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+        ) {
+            model.document(uri, intent.flags)
+        } else model.inaccessibleHandoff()
+    }
+
+    private fun finishWelcome(action: ProductAction? = null) {
+        if (!welcomeSeen) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean(WELCOME_SEEN, true).apply()
+            welcomeSeen = true
+        }
+        action?.let(model::action)
+    }
+
+    private fun runEffect(effect: ProductEffect) {
+        try {
+            when (effect) {
+                ProductEffect.ChooseDocument -> chooseDocument.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                })
+                ProductEffect.ChooseFolder -> chooseFolder.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                })
+                ProductEffect.InstallSettings -> if (Build.VERSION.SDK_INT >= 26) {
+                    installSettings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
+                }
+                ProductEffect.SecuritySettings -> startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                ProductEffect.LeaveInstaller -> moveTaskToBack(true)
+                is ProductEffect.Share -> shareFile(effect.file)
+                is ProductEffect.Export -> {
+                    model.beginExport(effect.file)
+                    createDocument.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = mimeType(effect.file.format)
+                        putExtra(Intent.EXTRA_TITLE, effect.file.filename)
+                    })
+                }
+                is ProductEffect.OpenLink -> if (effect.uri.scheme in setOf("https", "mailto")) {
+                    startActivity(Intent(Intent.ACTION_VIEW, effect.uri))
+                }
+                is ProductEffect.OpenApp -> openApp(effect.packageName, effect.activityName)
+                is ProductEffect.CopyDiagnostic -> getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText(getString(R.string.product_diagnostic_label), effect.diagnostic))
+            }
+        } catch (_: ActivityNotFoundException) {
+            showMessage(R.string.product_action_unavailable)
+        } catch (_: SecurityException) {
+            showMessage(R.string.product_action_unavailable)
+        } catch (_: IntentSender.SendIntentException) {
+            showMessage(R.string.product_action_unavailable)
+        }
+    }
+
+    private fun shareFile(file: SelectedFile) {
+        val uri = Uri.parse(file.uri)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType(file.format)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newUri(contentResolver, getString(R.string.product_selected_file), uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(send, getString(R.string.product_share_chooser)).apply {
+            putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(componentName))
+        })
+    }
+
+    private fun openApp(packageName: String, activityName: String?) {
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+        if (launch != null) {
+            startActivity(launch)
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            startIntentSender(packageManager.getLaunchIntentSenderForPackage(packageName), null, 0, 0, 0)
+        } else if (activityName != null) {
+            // API 30–32 can hide the target from queries. Launch the reviewed front-door component.
+            startActivity(Intent(Intent.ACTION_MAIN).apply {
+                setClassName(packageName, activityName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            })
+        }
+    }
+
+    private fun showMessage(message: Int) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+
+    private companion object {
+        const val WELCOME_SEEN = "welcome_seen"
+    }
+}
+
+private fun mimeType(format: String): String = when (format) {
+    "APK" -> "application/vnd.android.package-archive"
+    "XAPK" -> "application/xapk-package-archive"
+    "APKS" -> "application/apks"
+    "APKM" -> "application/vnd.apkm"
+    else -> "application/octet-stream"
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="product_action_unavailable">This action is unavailable on your device or the file can’t be opened.</string>
+    <string name="product_diagnostic_label">Installer diagnostic</string>
+    <string name="product_selected_file">Selected app file</string>
+    <string name="product_share_chooser">Share app file</string>
+</resources>

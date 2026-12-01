@@ -1,0 +1,37 @@
+<resources>
+    <string name="library_search">Search files</string>
+    <string name="library_clear_search">Clear search</string>
+    <string name="library_sort_description">Sort files, %1$s</string>
+    <string name="library_empty_files">Files you review will appear here.</string>
+    <string name="library_empty_history">Your installation results will appear here.</string>
+    <string name="library_no_recent_files">No recent files</string>
+    <string name="library_no_installation_records">No installation records</string>
+    <string name="library_history_options">History options</string>
+    <string name="library_review_again">Review again</string>
+    <string name="library_find_file">Find file</string>
+    <string name="library_dismiss">Dismiss message</string>
+    <string name="library_full_selection_date">Selected %1$s</string>
+    <string name="library_file_summary">%1$s · %2$s · %3$s</string>
+    <string name="library_settings_about">About</string>
+    <string name="library_theme_system">System</string>
+    <string name="library_external_link">Opens another app</string>
+    <string name="library_help_permission_title">How do I allow installation?</string>
+    <string name="library_help_access_title">Why can’t I reopen a file?</string>
+    <string name="library_help_access">If the file moved or access expired, tap “Choose a file” and select it again. For a cloud file, check that it opens in your storage app first.</string>
+    <string name="library_help_picker_title">What if my file manager doesn’t show PureApps?</string>
+    <string name="library_help_picker">Open PureApps and tap “Choose a file”. Some file managers treat XAPK and other package formats as ordinary ZIP archives.</string>
+    <string name="library_help_history_title">What happens when I clear my list?</string>
+    <string name="library_help_history">Files and History are stored on this device. Removing a file from Files clears its shortcut. Clearing History removes installation records. Your original files and installed apps stay where they are.</string>
+    <string name="library_license_components">Components</string>
+    <string name="library_license_texts">License texts</string>
+    <string name="library_license_product_names" translatable="false">PureApps Installer · Universal Installer</string>
+    <string name="library_license_product">Based on Universal Installer by Nguyen Quang Minh and contributors. Distributed under GNU GPL v3.</string>
+    <string name="library_license_ackpine" translatable="false">Ackpine · Ackpine Compress</string>
+    <string name="library_license_ackpine_detail">Installation sessions and package processing by Ilya Fomichev, Ackpine contributors and Apache Commons Compress contributors. Apache License 2.0.</string>
+    <string name="library_license_android" translatable="false">AndroidX · Material · apksig</string>
+    <string name="library_license_android_detail">Android interface libraries and signature verification from the Android Open Source Project. Apache License 2.0.</string>
+    <string name="library_license_kotlin" translatable="false">Kotlin · Coroutines · Serialization · Guava</string>
+    <string name="library_license_kotlin_detail">Language runtime and supporting libraries. Apache License 2.0.</string>
+    <string name="library_license_gpl" translatable="false">GNU General Public License v3</string>
+    <string name="library_license_apache" translatable="false">Apache License 2.0</string>
+</resources>

@@ -1,0 +1,24 @@
+<resources>
+    <string name="picker_folder_fallback">Selected folder</string>
+    <string name="picker_refresh">Refresh folder</string>
+    <string name="picker_search">Search by name or format</string>
+    <string name="picker_loading">Reading folder…</string>
+    <string name="picker_empty">No package files found</string>
+    <string name="picker_empty_detail">Only files directly inside the selected folder are listed.</string>
+    <string name="picker_failed">Couldn’t read this folder</string>
+    <string name="picker_failed_detail">The folder may have moved, or the files app may be unavailable.</string>
+    <string name="picker_incomplete">Showing part of this folder. You can pick any file in Android.</string>
+    <string name="picker_size_unknown">Size unavailable</string>
+    <string name="picker_partial_empty">No match in the files shown. Choose the file directly in Android.</string>
+    <string name="picker_switch_folder">Change folder</string>
+    <string name="picker_folder_action">%1$s, change folder</string>
+    <string name="library_show_filename">View full filename</string>
+    <plurals name="library_matching_files">
+        <item quantity="one">%1$d matching file</item>
+        <item quantity="other">%1$d matching files</item>
+    </plurals>
+    <plurals name="folder_files_shown">
+        <item quantity="one">%1$d file shown</item>
+        <item quantity="other">%1$d files shown</item>
+    </plurals>
+</resources>

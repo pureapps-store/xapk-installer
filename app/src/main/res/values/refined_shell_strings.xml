@@ -1,0 +1,5 @@
+<resources>
+    <string name="refined_welcome">Install from a file</string>
+    <string name="refined_intro">Choose an app file. Review its details, then confirm in Android.</string>
+    <string name="refined_browse_folder">Browse a folder</string>
+</resources>

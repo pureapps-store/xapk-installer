@@ -1,0 +1,7 @@
+<resources>
+    <string name="decision_permission_title">السماح بطلبات التثبيت</string>
+    <string name="decision_assets_detail">قد لا يفتح التطبيق بدون هذه الملفات.</string>
+    <string name="decision_source">من %1$s</string>
+    <string name="decision_help_pick">اضغط على «تصفّح مجلدًا» واسمح بالوصول إلى المجلد الذي تختاره. يعرض PureApps ملفات التطبيقات الموجودة فيه مباشرة. لرؤية ملفات مجلد فرعي، اختر ذلك المجلد.</string>
+    <string name="decision_help_legacy">إذا منع Android التثبيت، فاضغط على «فتح إعدادات الأمان». في Android 7، يسري إعداد «مصادر غير معروفة» على الجهاز كله. إذا فعّلته، فعُد إلى PureApps وراجع الملف مجددًا.</string>
+</resources>

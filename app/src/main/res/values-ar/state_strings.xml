@@ -1,0 +1,7 @@
+<resources>
+    <string name="state_exported">حُفظت نسخة باسم %1$s.</string>
+    <string name="state_export_failed">تعذّر إكمال تصدير %1$s. تحقّق من الملف ومكان الحفظ ثم حاول تصديره مجددًا.</string>
+    <string name="state_removed">أُزيل %1$s من قائمتك فقط.</string>
+    <string name="state_no_active_install">لا يبلغ Android عن أي عملية تثبيت جارية.</string>
+    <string name="state_selected_apks">ملفات APK المحددة (%1$d)</string>
+</resources>

@@ -1,0 +1,137 @@
+package app.pwhs.universalinstaller.presentation.product
+
+import android.os.Build
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import app.pwhs.universalinstaller.R
+import java.text.NumberFormat
+
+private val steps = listOf(R.string.help_step_choose, R.string.help_step_review, R.string.help_step_confirm)
+
+private val sections = listOf(
+    R.string.help_section_packages to listOf(
+        R.string.product_help_formats_title to R.string.product_help_formats,
+        R.string.help_splits_title to R.string.help_splits,
+        R.string.picker_help_title to R.string.decision_help_pick,
+    ),
+    R.string.help_section_installation to listOf(
+        R.string.library_help_permission_title to if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            R.string.help_permission_modern
+        } else R.string.decision_help_legacy,
+        R.string.product_help_assets_title to R.string.product_help_assets,
+        R.string.help_rejected_title to R.string.help_rejected,
+    ),
+    R.string.help_section_library to listOf(
+        R.string.library_help_access_title to R.string.library_help_access,
+        R.string.library_help_picker_title to R.string.library_help_picker,
+        R.string.library_help_history_title to R.string.library_help_history,
+    ),
+)
+
+@Composable
+internal fun ProductHelp() {
+    var expanded by rememberSaveable { mutableIntStateOf(0) }
+    val scroll = rememberScrollState()
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val wide = maxWidth >= 840.dp && LocalDensity.current.fontScale < 1.5f
+        val body = Modifier.widthIn(max = if (wide) 1080.dp else 600.dp).fillMaxWidth()
+            .verticalScroll(scroll).padding(horizontal = 20.dp, vertical = if (wide) 32.dp else 20.dp)
+        val toggle: (Int) -> Unit = { expanded = if (expanded == it) 0 else it }
+        if (wide) {
+            Row(body, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+                QuickStart(Modifier.weight(0.85f))
+                Questions(expanded, toggle, Modifier.weight(1.15f))
+            }
+        } else {
+            Column(body, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                QuickStart(Modifier.fillMaxWidth())
+                Questions(expanded, toggle, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickStart(modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val locale = LocalConfiguration.current.locales[0]
+    val numbers = remember(locale) { NumberFormat.getIntegerInstance(locale) }
+    Surface(modifier, shape = MaterialTheme.shapes.large, color = colors.primaryContainer,
+        contentColor = colors.onPrimaryContainer) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.help_quick_title), Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleLarge)
+            steps.forEachIndexed { index, step ->
+                Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(numbers.format(index + 1), Modifier.widthIn(min = 20.dp).alignByBaseline(),
+                        style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(step), Modifier.weight(1f).alignByBaseline(),
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Questions(expanded: Int, onToggle: (Int) -> Unit, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        sections.forEach { (section, questions) ->
+            Column {
+                Text(stringResource(section), Modifier.padding(bottom = 6.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge)
+                questions.forEach { (question, answer) ->
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HelpQuestion(question, answer, expanded == question, onToggle)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HelpQuestion(@StringRes question: Int, @StringRes answer: Int, expanded: Boolean, onToggle: (Int) -> Unit) {
+    val requester = remember { BringIntoViewRequester() }
+    var revealOnOpen by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().bringIntoViewRequester(requester)) {
+        DisclosureButton(question, expanded, onToggle = {
+            revealOnOpen = !expanded
+            onToggle(question)
+        })
+        if (expanded) {
+            Text(stringResource(answer), Modifier.padding(bottom = 16.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            LaunchedEffect(Unit) {
+                if (revealOnOpen) {
+                    requester.bringIntoView()
+                    revealOnOpen = false
+                }
+            }
+        }
+    }
+}

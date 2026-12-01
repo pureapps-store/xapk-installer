@@ -1,3 +1,0 @@
-• Capped the max font scale to prevent UI breakage with large system fonts.
-• Restored the installation confirmation dialog and fixed the auto-install bug (Fixes #53, #54).
-• General stability improvements.

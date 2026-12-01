@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Audit an AGP merged manifest, apkanalyzer XML or bundletool manifest dump."""
+import argparse
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+LAUNCHER = "app.pwhs.universalinstaller.MainActivity"
+INSTALL_RECEIVER = "ru.solrudev.ackpine.impl.installer.receiver.PackageInstallerStatusReceiver"
+INSTALL_CONFIRMATION = (
+    "ru.solrudev.ackpine.impl.installer.activity.SessionBasedInstallConfirmationActivity"
+)
+PRIVATE_COMPONENTS = {
+    ("activity", INSTALL_CONFIRMATION),
+    ("receiver", INSTALL_RECEIVER),
+    ("provider", "androidx.startup.InitializationProvider"),
+    ("service", "androidx.room.MultiInstanceInvalidationService"),
+}
+def android(name):
+    return ANDROID + name
+
+
+def audit(root, expected_package, expected_min_sdk=24):
+    problems = []
+    package = root.get("package")
+    if not package or (expected_package and package != expected_package):
+        problems.append(f"unexpected package: {package!r}")
+
+    sdk = root.find("uses-sdk")
+    if sdk is None or sdk.get(android("minSdkVersion")) != str(expected_min_sdk):
+        problems.append(f"minimum SDK differs from {expected_min_sdk}")
+    if sdk is None or int(sdk.get(android("targetSdkVersion"), "0")) < 36:
+        problems.append("target SDK is below 36")
+
+    private_permission = f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+    install_permission = "android.permission.REQUEST_INSTALL_PACKAGES"
+    allowed = {install_permission, private_permission}
+    permissions = {
+        element.get(android("name"))
+        for element in root
+        if element.tag.startswith("uses-permission")
+    }
+    if install_permission not in permissions or not permissions <= allowed:
+        problems.append(f"unexpected permissions: {sorted(permissions - allowed)}")
+    for permission in root.findall("permission"):
+        if (permission.get(android("name")) != private_permission or
+                permission.get(android("protectionLevel")) not in {"signature", "0x00000002", "0x2"}):
+            problems.append("unexpected custom permission declaration")
+    for feature in root.findall("uses-feature"):
+        if feature.get(android("required"), "true") != "false":
+            problems.append(f"required device feature: {feature.get(android('name'))}")
+
+    if root.find("queries") is not None:
+        problems.append("package visibility queries require explicit review")
+
+    app = root.find("application")
+    if app is None:
+        return problems + ["no application element"]
+    if app.get(android("allowBackup")) != "false":
+        problems.append("backup enabled")
+    if app.get(android("usesCleartextTraffic")) != "false":
+        problems.append("cleartext traffic allowed")
+
+    seen = set()
+    for component in app:
+        if component.tag not in {"activity", "activity-alias", "service", "receiver", "provider"}:
+            continue
+        name = component.get(android("name"))
+        key = (component.tag, name)
+        seen.add(key)
+        if key == ("activity", LAUNCHER):
+            if component.get(android("exported")) != "true":
+                problems.append("launcher is not exported")
+        elif key not in PRIVATE_COMPONENTS or component.get(android("exported")) != "false":
+            problems.append(f"unexpected component: {key}")
+        if component.tag == "provider" and component.get(android("authorities")) != f"{package}.androidx-startup":
+            problems.append("unexpected provider authority")
+    for required in {("activity", LAUNCHER), ("activity", INSTALL_CONFIRMATION), ("receiver", INSTALL_RECEIVER)}:
+        if required not in seen:
+            problems.append(f"missing component: {required}")
+
+    entry = next((node for node in app.findall("activity") if node.get(android("name")) == LAUNCHER), None)
+    if entry is not None:
+        allowed_actions = {"android.intent.action.MAIN", "android.intent.action.VIEW", "android.intent.action.SEND"}
+        package_mimes = {
+            "application/vnd.android.package-archive", "application/xapk-package-archive",
+            "application/x-xapk", "application/apks", "application/vnd.apkm",
+        }
+        for intent_filter in entry.findall("intent-filter"):
+            actions = {action.get(android("name")) for action in intent_filter.findall("action")}
+            if len(actions) != 1 or not actions <= allowed_actions:
+                problems.append(f"unexpected entry action: {actions}")
+            for data in intent_filter.findall("data"):
+                scheme = data.get(android("scheme"))
+                mime = data.get(android("mimeType"))
+                if scheme not in {None, "content"} or mime not in {None, *package_mimes}:
+                    problems.append("entry exposes a non-package MIME or a non-content scheme")
+    return problems
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--package")
+    parser.add_argument("--min-sdk", type=int, default=24, help="expected minimum SDK for the inspected variant")
+    args = parser.parse_args()
+    problems = audit(ET.parse(args.manifest).getroot(), args.package, args.min_sdk)
+    if problems:
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        return 1
+    print(f"Manifest allowlist passed for {args.manifest}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,41 @@
+name: Verify Android installer
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned SDK packages
+        run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+      - name: Check wrapper and verify debug build
+        run: |
+          printf '%s  %s\n' b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13 gradle/wrapper/gradle-wrapper.jar | sha256sum -c -
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug :core:lintDebug
+      - name: Audit manifest and build synthetic fixtures
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print app/build/outputs/apk/debug/app-debug.apk > app/build/outputs/apk/debug/AndroidManifest.audit.xml
+          python3 scripts/check-product-manifest.py app/build/outputs/apk/debug/AndroidManifest.audit.xml --package com.example.installer.debug
+          python3 scripts/generate-install-fixtures.py build/qa-fixtures --platform android-37.0 --build-tools 36.0.0
+          (cd build/qa-fixtures && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: installer-verification
+          path: |
+            app/build/outputs/apk/debug/AndroidManifest.audit.xml
+            app/build/reports/
+            core/build/reports/

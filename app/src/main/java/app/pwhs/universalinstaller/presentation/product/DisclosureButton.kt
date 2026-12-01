@@ -1,0 +1,53 @@
+package app.pwhs.universalinstaller.presentation.product
+
+import androidx.annotation.StringRes
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import app.pwhs.universalinstaller.R
+
+@Composable
+internal fun DisclosureButton(
+    @StringRes label: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    labelStyle: TextStyle = MaterialTheme.typography.titleMedium,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    val state = stringResource(if (expanded) R.string.flow_expanded else R.string.flow_collapsed)
+    val angle = animateFloatAsState(if (expanded) 180f else 0f, tween(160), label = "Disclosure chevron")
+    Row(
+        Modifier.fillMaxWidth().productFocusRing().clickable(role = Role.Button, onClick = onToggle)
+            .semantics { stateDescription = state }.heightIn(min = 56.dp).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leading?.invoke()
+        Text(stringResource(label), Modifier.weight(1f), style = labelStyle)
+        Icon(
+            Icons.Outlined.KeyboardArrowDown, null, Modifier.size(20.dp).graphicsLayer { rotationZ = angle.value },
+            tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

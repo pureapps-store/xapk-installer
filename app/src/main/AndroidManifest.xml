@@ -1,532 +1,79 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <!-- Ackpine's notification helper is used only by deferred confirmation. The product
+         uses immediate confirmation and excludes that permission and its receiver. -->
 
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Shizuku & Shevery Privileged API permissions -->
-    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
-    <uses-permission android:name="com.hamondev.shevery.permission.PRIVILEGED_API" />
+    <!-- Ackpine also implements uninstallation, deferred prompts and legacy file sharing. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        tools:node="remove" tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        tools:node="remove" tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.VIBRATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP" tools:node="remove" />
 
-    <uses-feature
-        android:name="android.hardware.camera"
-        android:required="false" />
-    <uses-feature
-        android:name="android.hardware.camera.autofocus"
-        android:required="false" />
-    <uses-feature
-        android:name="android.hardware.wifi"
-        android:required="false" />
-    <uses-feature
-        android:name="android.hardware.touchscreen"
-        android:required="false" />
-    <uses-feature
-        android:name="android.hardware.screen.portrait"
-        android:required="false" />
-    <uses-feature
-        android:name="android.hardware.screen.landscape"
-        android:required="false" />
-
-    <!-- Foreground worker for OBB copy (long-running, shown as notification). -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-
-    <!-- Find automatic: scan external storage for packages -->
-    <uses-permission
-        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
-        tools:ignore="ScopedStorage" />
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29" />
-
-    <!-- OBB copy on pre-Android 11 needs WRITE access. Scoped storage handles ≥30. -->
-    <uses-permission
-        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29" />
-
-    <!-- Used for the "Sort by last used" option in the Uninstall screen. Not runtime-
-         granted — user opens system Usage Access settings from a hint inside the app. -->
-    <uses-permission
-        android:name="android.permission.PACKAGE_USAGE_STATS"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"
-        tools:node="remove" />
-    <uses-permission
-        android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP"
-        tools:node="remove" />
-
-    <!-- ackpine's Dhizuku plugin declares minSdk 26. Overriding beats raising the app's own
-         minSdk 24: that would drop Android 7.x users for a backend they could never use anyway,
-         since Dhizuku itself needs API 26. Every entry point is gated on Build.VERSION — see
-         DhizukuCompat.isSupported. -->
-    <uses-sdk tools:overrideLibrary="ru.solrudev.ackpine.dhizuku, ru.solrudev.ackpine.dhizuku.ktx, com.rosan.dhizuku.api" />
-
-    <!-- Require QUERY_ALL_PACKAGES to see background services without launcher intents -->
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-
-    <queries>
-        <!-- Khai báo package của Universal Anti-Split -->
-        <package android:name="app.pwhs.universalantisplit" />
-        <package android:name="moe.shizuku.privileged.api" />
-        <package android:name="com.hamondev.shevery" />
-        <package android:name="eu.darken.porter" />
-        <intent>
-            <action android:name="app.pwhs.universalinstaller.action.MERGE_SPLIT" />
-        </intent>
-        <intent>
-            <action android:name="moe.shizuku.manager.action.REQUEST_PERMISSION" />
-        </intent>
-    </queries>
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <application
-        android:name=".App"
-        android:allowBackup="true"
-        android:usesCleartextTraffic="true"
-        android:dataExtractionRules="@xml/data_extraction_rules"
-        android:fullBackupContent="@xml/backup_rules"
-        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/product_data_extraction"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/product_launcher"
         android:label="@string/app_name"
-        android:localeConfig="@xml/locales_config"
-        android:requestLegacyExternalStorage="true"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:roundIcon="@mipmap/product_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.UniversalInstaller">
-        <!-- Launcher entry. SplashActivity owns the cold-start splash and decides whether
-             to show onboarding before handing control to MainActivity. File-open intents
-             land directly in DialogInstallActivity below so external installs never flash
-             through the launcher activity. -->
+        android:theme="@style/Theme.PureAppsInstaller"
+        android:usesCleartextTraffic="false">
+
         <activity
-            android:name=".presentation.splash.SplashActivity"
+            android:name=".MainActivity"
             android:exported="true"
-            android:label="@string/app_name"
-            android:theme="@style/Theme.UniversalInstaller.Splash">
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
-
-        <!-- Deep-link target for shortcuts (universalinstaller://sync, ://uninstall) and
-             post-splash hand-off from SplashActivity. Kept on the Splash theme so cold
-             launches via shortcuts still get a polished system splash. -->
-        <activity
-            android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:theme="@style/Theme.UniversalInstaller.Splash" />
-
-        <activity
-            android:name=".presentation.install.InstallActivity"
-            android:autoRemoveFromRecents="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-
-        <!-- Dialog-style install entry point. Owns every file-open / share intent filter so
-             external apps land here directly without a router-activity hop. singleInstance
-             + excludeFromRecents keep the dialog isolated from the launcher task; the
-             translucent theme lets the calling app remain visible behind the scrim. -->
-        <activity
-            android:name=".presentation.install.DialogInstallActivity"
-            android:autoRemoveFromRecents="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:excludeFromRecents="true"
-            android:exported="true"
-            android:label="@string/installer_dialog_label"
-            android:launchMode="singleInstance"
-            android:noHistory="true"
-            android:taskAffinity=""
-            android:theme="@style/Theme.UniversalInstaller.Dialog">
-
-            <!-- Package files opened with explicit package MIME types -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.intent.action.INSTALL_PACKAGE" />
-
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
                 <data android:scheme="content" />
-                <data android:scheme="file" />
-
                 <data android:mimeType="application/vnd.android.package-archive" />
-                <data android:mimeType="application/vnd.apkm" />
                 <data android:mimeType="application/xapk-package-archive" />
                 <data android:mimeType="application/x-xapk" />
                 <data android:mimeType="application/apks" />
-            </intent-filter>
-
-            <!-- Archive files opened with explicit zip MIME types (including network drives, SMB, and content providers) -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.intent.action.INSTALL_PACKAGE" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-
-                <data android:mimeType="application/zip" />
-                <data android:mimeType="application/x-zip-compressed" />
-                <data android:mimeType="application/x-zip" />
-            </intent-filter>
-
-            <!-- Package and split archive files with generic MIME types, restricted by extension -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.intent.action.INSTALL_PACKAGE" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-
-                <data android:mimeType="application/octet-stream" />
-
-                <data android:pathSuffix=".apk" />
-                <data android:pathSuffix=".APK" />
-                <data android:pathSuffix=".apks" />
-                <data android:pathSuffix=".APKS" />
-                <data android:pathSuffix=".xapk" />
-                <data android:pathSuffix=".XAPK" />
-                <data android:pathSuffix=".apkm" />
-                <data android:pathSuffix=".APKM" />
-                <data android:pathSuffix=".zip" />
-                <data android:pathSuffix=".ZIP" />
-                <data android:pathPattern=".*\\.apk" />
-                <data android:pathPattern=".*\\.APK" />
-                <data android:pathPattern=".*\\.apks" />
-                <data android:pathPattern=".*\\.APKS" />
-                <data android:pathPattern=".*\\.xapk" />
-                <data android:pathPattern=".*\\.XAPK" />
-                <data android:pathPattern=".*\\.apkm" />
-                <data android:pathPattern=".*\\.APKM" />
-                <data android:pathPattern=".*\\.zip" />
-                <data android:pathPattern=".*\\.ZIP" />
-            </intent-filter>
-
-            <!-- Package files opened by extension without explicit MIME type -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-
-                <data android:pathSuffix=".apk" />
-                <data android:pathSuffix=".APK" />
-                <data android:pathSuffix=".apks" />
-                <data android:pathSuffix=".APKS" />
-                <data android:pathSuffix=".xapk" />
-                <data android:pathSuffix=".XAPK" />
-                <data android:pathSuffix=".apkm" />
-                <data android:pathSuffix=".APKM" />
-                <data android:pathSuffix=".zip" />
-                <data android:pathSuffix=".ZIP" />
-                <data android:pathPattern=".*\\.apk" />
-                <data android:pathPattern=".*\\.APK" />
-                <data android:pathPattern=".*\\.apks" />
-                <data android:pathPattern=".*\\.APKS" />
-                <data android:pathPattern=".*\\.xapk" />
-                <data android:pathPattern=".*\\.XAPK" />
-                <data android:pathPattern=".*\\.apkm" />
-                <data android:pathPattern=".*\\.APKM" />
-                <data android:pathPattern=".*\\.zip" />
-                <data android:pathPattern=".*\\.ZIP" />
-            </intent-filter>
-
-            <!-- Web / URL direct install intent filter for package links. -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="http" />
-                <data android:scheme="https" />
-                <data android:host="*" />
-                <data android:pathSuffix=".apk" />
-                <data android:pathSuffix=".APK" />
-                <data android:pathSuffix=".xapk" />
-                <data android:pathSuffix=".XAPK" />
-                <data android:pathSuffix=".apks" />
-                <data android:pathSuffix=".APKS" />
-                <data android:pathSuffix=".apkm" />
-                <data android:pathSuffix=".APKM" />
-                <data android:pathSuffix=".zip" />
-                <data android:pathSuffix=".ZIP" />
-                <data android:pathPattern=".*\\.apk" />
-                <data android:pathPattern=".*\\.APK" />
-                <data android:pathPattern=".*\\.xapk" />
-                <data android:pathPattern=".*\\.XAPK" />
-                <data android:pathPattern=".*\\.apks" />
-                <data android:pathPattern=".*\\.APKS" />
-                <data android:pathPattern=".*\\.apkm" />
-                <data android:pathPattern=".*\\.APKM" />
-                <data android:pathPattern=".*\\.zip" />
-                <data android:pathPattern=".*\\.ZIP" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="http" />
-                <data android:scheme="https" />
-                <data android:host="*" />
-                <data android:mimeType="application/vnd.android.package-archive" />
                 <data android:mimeType="application/vnd.apkm" />
-                <data android:mimeType="application/xapk-package-archive" />
-                <data android:mimeType="application/x-xapk" />
-                <data android:mimeType="application/apks" />
             </intent-filter>
-
-            <!-- Share intents from file managers and other apps for package formats only. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-
                 <category android:name="android.intent.category.DEFAULT" />
-
                 <data android:mimeType="application/vnd.android.package-archive" />
-                <data android:mimeType="application/vnd.apkm" />
                 <data android:mimeType="application/xapk-package-archive" />
                 <data android:mimeType="application/x-xapk" />
                 <data android:mimeType="application/apks" />
-                <data android:mimeType="application/zip" />
-                <data android:mimeType="application/x-zip-compressed" />
-                <data android:mimeType="application/x-zip" />
+                <data android:mimeType="application/vnd.apkm" />
             </intent-filter>
         </activity>
-        <activity
-            android:name=".presentation.manage.uninstall.DialogUninstallActivity"
-            android:autoRemoveFromRecents="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:excludeFromRecents="true"
-            android:exported="true"
-            android:label="@string/uninstaller_dialog_label"
-            android:launchMode="singleInstance"
-            android:noHistory="true"
-            android:taskAffinity=""
-            android:theme="@style/Theme.UniversalInstaller.Dialog">
 
-            <!-- Concise intent filter for uninstallation requests:
-                 Handles standard ACTION_UNINSTALL_PACKAGE and ACTION_DELETE with package: URI
-                 as well as ACTION_UNINSTALL_PACKAGE with package name extra. -->
-            <intent-filter android:priority="999">
-                <action android:name="android.intent.action.UNINSTALL_PACKAGE" />
-                <action android:name="android.intent.action.DELETE" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="package" />
-            </intent-filter>
-            <intent-filter android:priority="999">
-                <action android:name="android.intent.action.UNINSTALL_PACKAGE" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
-        <activity
-            android:name=".presentation.manage.ManageActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.stats.StatsActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.manage.BackupsActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.manage.permissions.AppPermissionsActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.sync.SyncActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.sync.SendToTvActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="true"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.setting.SettingActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.download.DownloadHistoryActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.manage.logs.UninstallLogsActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.setting.language.LanguageActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.setting.profile.ProfileActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.setting.profile.edit.ProfileEditActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.setting.about.AboutActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.setting.diagnostics.DiagnosticsActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.setting.help.HelpActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.setting.blacklist.BlacklistActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-        <activity
-            android:name=".presentation.install.controller.MicroGInstallActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <activity
-            android:name=".presentation.setting.autoapprove.AutoApproveActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:theme="@style/Theme.UniversalInstaller" />
-
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku;${applicationId}.shevery"
-            android:enabled="true"
-            android:exported="true"
-            android:multiprocess="false"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
-
-        <!-- WorkManager foreground service type for Android 14+. Overrides the library's
-             default declaration so our ObbCopyWorker can run as a DATA_SYNC foreground. -->
-        <service
-            android:name="androidx.work.impl.foreground.SystemForegroundService"
-            android:foregroundServiceType="dataSync"
-            tools:node="merge" />
-
-        <service
-            android:name=".presentation.sync.SyncService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <service
-            android:name=".presentation.install.wear.WearTransferService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <service
-            android:name=".presentation.install.service.InstallProgressService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <service
-            android:name=".presentation.sync.SyncTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_qs_sync"
-            android:label="@string/qs_tile_sync_label"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
-
-        <activity
-            android:name=".presentation.setting.theme.ThemeActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:launchMode="singleTop" />
-        <activity
-            android:name=".presentation.setting.installui.InstallUiActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:launchMode="singleTop" />
-        <activity
-            android:name=".presentation.setting.installer.InstallerSettingsActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:launchMode="singleTop" />
-        <activity
-            android:name=".presentation.setting.security.SecurityActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:launchMode="singleTop" />
-        <activity
-            android:name=".presentation.setting.virustotal.VirusTotalSettingActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
-            android:exported="false"
-            android:launchMode="singleTop" />
-        <!-- Answers the Cancel action on an install-prompt notification without opening a
-             window. Reachable only through our own PendingIntents. -->
-        <receiver
-            android:name=".presentation.install.InstallActionReceiver"
-            android:exported="false" />
-
-        <!-- Android 16+ AppFunctions service exposing app capabilities to on-device AI agents. -->
-        <service
-            android:name="app.pwhs.universalinstaller.appfunctions.UniversalInstallerAppFunctionService"
-            android:exported="true"
-            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE"
-            tools:targetApi="36">
-            <property
-                android:name="android.app.appfunctions.schema"
-                android:value="app_functions_schema.xsd" />
-            <property
-                android:name="android.app.appfunctions.v2"
-                android:value="universal_installer_app_function_service.xml" />
-            <intent-filter>
-                <action android:name="android.app.appfunctions.AppFunctionService" />
-            </intent-filter>
-        </service>
-
-        <property
-            android:name="android.app.appfunctions.app_metadata"
-            android:resource="@xml/app_metadata" />
-
+        <activity android:name="ru.solrudev.ackpine.impl.installer.activity.IntentBasedInstallActivity"
+            tools:node="remove" />
+        <activity android:name="ru.solrudev.ackpine.impl.uninstaller.activity.IntentBasedUninstallActivity"
+            tools:node="remove" />
+        <activity android:name="ru.solrudev.ackpine.impl.uninstaller.activity.PackageInstallerBasedUninstallActivity"
+            tools:node="remove" />
+        <receiver android:name="ru.solrudev.ackpine.impl.uninstaller.UninstallStatusReceiver"
+            tools:node="remove" />
+        <receiver android:name="ru.solrudev.ackpine.impl.helpers.NotificationDismissalReceiver"
+            tools:node="remove" tools:targetApi="35" />
+        <provider android:name="ru.solrudev.ackpine.AckpineFileProvider"
+            android:authorities="${applicationId}.AckpineFileProvider" tools:node="remove" tools:ignore="MissingClass" />
+        <provider android:name="ru.solrudev.ackpine.ZippedFileProvider"
+            android:authorities="${applicationId}.ZippedFileProvider" tools:node="remove" />
+        <receiver android:name="androidx.profileinstaller.ProfileInstallReceiver"
+            tools:node="remove" tools:ignore="MissingClass" />
     </application>
-
 </manifest>

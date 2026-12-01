@@ -1,0 +1,5 @@
+<resources>
+    <string name="refined_welcome">التثبيت من ملف</string>
+    <string name="refined_intro">اختر ملف التطبيق وراجع تفاصيله، ثم أكّد التثبيت في أندرويد.</string>
+    <string name="refined_browse_folder">تصفّح مجلدًا</string>
+</resources>

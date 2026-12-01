@@ -1,0 +1,31 @@
+<resources>
+    <string name="library_search">البحث في الملفات</string>
+    <string name="library_clear_search">مسح البحث</string>
+    <string name="library_sort_description">ترتيب الملفات، %1$s</string>
+    <string name="library_empty_files">ستظهر هنا الملفات التي تراجعها.</string>
+    <string name="library_empty_history">ستظهر هنا نتائج عمليات التثبيت.</string>
+    <string name="library_no_recent_files">لا توجد ملفات حديثة</string>
+    <string name="library_no_installation_records">لا توجد سجلات تثبيت</string>
+    <string name="library_history_options">خيارات السجل</string>
+    <string name="library_review_again">مراجعة الملف مجددًا</string>
+    <string name="library_find_file">تحديد موقع الملف</string>
+    <string name="library_dismiss">إغلاق الرسالة</string>
+    <string name="library_full_selection_date">تاريخ الاختيار: %1$s</string>
+    <string name="library_file_summary">%1$s · %2$s · %3$s</string>
+    <string name="library_settings_about">عن التطبيق</string>
+    <string name="library_theme_system">حسب النظام</string>
+    <string name="library_external_link">يفتح تطبيقًا آخر</string>
+    <string name="library_help_permission_title">كيف أسمح بالتثبيت؟</string>
+    <string name="library_help_access_title">لماذا يتعذّر فتح الملف مجددًا؟</string>
+    <string name="library_help_access">إذا تغيّر مكان الملف أو انتهى إذن الوصول، فاضغط على «اختيار ملف» وحدّده من جديد. إذا كان الملف في التخزين السحابي، فتأكد أولًا من أنه يفتح في تطبيق التخزين.</string>
+    <string name="library_help_picker_title">ماذا أفعل إذا لم يظهر PureApps في مدير الملفات؟</string>
+    <string name="library_help_picker">افتح PureApps واضغط على «اختيار ملف». تتعامل بعض تطبيقات إدارة الملفات مع XAPK وتنسيقات الحزم الأخرى على أنها أرشيفات ZIP عادية.</string>
+    <string name="library_help_history_title">ماذا يحدث عند مسح قائمتي؟</string>
+    <string name="library_help_history">تُحفظ قائمتا «الملفات» و«السجل» على جهازك. تؤدي إزالة ملف من القائمة إلى حذف اختصاره، بينما يزيل مسح السجل نتائج التثبيت. تبقى ملفاتك الأصلية وتطبيقاتك المثبّتة في مكانها.</string>
+    <string name="library_license_components">المكوّنات</string>
+    <string name="library_license_texts">نصوص التراخيص</string>
+    <string name="library_license_product">مبني على Universal Installer من تطوير Nguyen Quang Minh والمساهمين. يُوزَّع بموجب رخصة GNU GPL، الإصدار الثالث.</string>
+    <string name="library_license_ackpine_detail">جلسات التثبيت ومعالجة الحزم من تطوير Ilya Fomichev والمساهمين في Ackpine وApache Commons Compress. ترخيص Apache 2.0.</string>
+    <string name="library_license_android_detail">مكتبات واجهة Android والتحقق من التوقيعات من مشروع Android مفتوح المصدر. ترخيص Apache 2.0.</string>
+    <string name="library_license_kotlin_detail">بيئة تشغيل اللغة والمكتبات المساندة. ترخيص Apache 2.0.</string>
+</resources>

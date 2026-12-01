@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- Ackpine's deferred notification helper is unreachable with immediate confirmation. -->
+    <issue id="NotificationPermission">
+        <ignore regexp="usage from ru\.solrudev\.ackpine\.impl\.helpers\.NotificationsKt\)" />
+    </issue>
+</lint>

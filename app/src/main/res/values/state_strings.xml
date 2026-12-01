@@ -1,0 +1,7 @@
+<resources>
+    <string name="state_exported">Saved a copy as %1$s.</string>
+    <string name="state_export_failed">Couldn’t finish exporting %1$s. Check the file and destination, then try exporting again.</string>
+    <string name="state_removed">Removed %1$s from your list only.</string>
+    <string name="state_no_active_install">Android reports no installation in progress.</string>
+    <string name="state_selected_apks">%1$d APK files selected</string>
+</resources>

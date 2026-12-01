@@ -1,0 +1,14 @@
+<resources>
+    <string name="help_quick_title">How do I install an app?</string>
+    <string name="help_step_choose">Tap “Choose a file” and pick an app file from a source you trust.</string>
+    <string name="help_step_review">Check the app name and version, then continue to Android.</string>
+    <string name="help_step_confirm">In the Android prompt, tap Install or Update to confirm.</string>
+    <string name="help_section_packages">Package files</string>
+    <string name="help_splits_title">How do I install several APKs for one app?</string>
+    <string name="help_splits">Tap “Choose a file” and touch and hold the base APK. Select its matching parts from the same release, then open them together.</string>
+    <string name="help_section_installation">Installation</string>
+    <string name="help_permission_modern">When prompted, tap “Open Android settings”. Turn on “Allow from this source” for PureApps Installer, then return to review the file.</string>
+    <string name="help_rejected_title">Why did the installation fail?</string>
+    <string name="help_rejected">Follow the reason shown on the result screen. For a signature mismatch, get the update from the original source. If you contact the publisher, include the code under “Technical details” when available.</string>
+    <string name="help_section_library">Files and history</string>
+</resources>

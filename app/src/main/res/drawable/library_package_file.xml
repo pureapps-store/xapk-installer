@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp" android:height="36dp"
+    android:viewportWidth="32" android:viewportHeight="36">
+    <!-- A flat sheet with a folded corner and one registration line. -->
+    <path android:fillColor="#FF000000" android:fillAlpha=".08"
+        android:pathData="M7,3.5h11l8,8v17.75a3.25,3.25 0,0 1,-3.25 3.25H7a3.25,3.25 0,0 1,-3.25 -3.25V6.75A3.25,3.25 0,0 1,7 3.5Z" />
+    <path android:fillColor="#FF000000" android:fillAlpha=".2"
+        android:pathData="M18,3.5v5.75a2.25,2.25 0,0 0,2.25 2.25H26Z" />
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#FF000000"
+        android:strokeWidth="1.55" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M7,3.5h11l8,8v17.75a3.25,3.25 0,0 1,-3.25 3.25H7a3.25,3.25 0,0 1,-3.25 -3.25V6.75A3.25,3.25 0,0 1,7 3.5ZM18,3.5v5.75a2.25,2.25 0,0 0,2.25 2.25H26M9,25.5h8" />
+</vector>

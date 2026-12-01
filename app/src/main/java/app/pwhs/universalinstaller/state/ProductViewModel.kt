@@ -1,0 +1,1135 @@
+package app.pwhs.universalinstaller.state
+
+import android.app.Application
+import android.content.ContentResolver
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.text.BidiFormatter
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import app.pwhs.core.install.InstallHandle
+import app.pwhs.core.install.InstallProblem
+import app.pwhs.core.install.InstallStatus
+import app.pwhs.core.install.InstallUpdate
+import app.pwhs.core.install.InstalledRelation
+import app.pwhs.core.install.MAX_SELECTED_APKS
+import app.pwhs.core.install.PackageInspectionException
+import app.pwhs.core.install.PackageInspector
+import app.pwhs.core.install.PackagePlan
+import app.pwhs.core.install.PackageProblem
+import app.pwhs.core.install.SystemInstallGateway
+import app.pwhs.core.install.safeDisplayFileName
+import app.pwhs.universalinstaller.BuildConfig
+import app.pwhs.universalinstaller.R
+import android.provider.DocumentsContract
+import app.pwhs.universalinstaller.presentation.product.ProductAction
+import app.pwhs.universalinstaller.presentation.product.ProductAssets
+import app.pwhs.universalinstaller.presentation.product.ProductFile
+import app.pwhs.universalinstaller.presentation.product.ProductHistoryEntry
+import app.pwhs.universalinstaller.presentation.product.ProductLink
+import app.pwhs.universalinstaller.presentation.product.ProductOutcome
+import app.pwhs.universalinstaller.presentation.product.ProductPage
+import app.pwhs.universalinstaller.presentation.product.ProductPhase
+import app.pwhs.universalinstaller.presentation.product.ProductProblem
+import app.pwhs.universalinstaller.presentation.product.ProductRelation
+import app.pwhs.universalinstaller.presentation.product.ProductResult
+import app.pwhs.universalinstaller.presentation.product.ProductReview
+import app.pwhs.universalinstaller.presentation.product.ProductTab
+import app.pwhs.universalinstaller.presentation.product.ProductTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.UUID
+
+internal sealed interface ProductEffect {
+    data object ChooseDocument : ProductEffect
+    data object ChooseFolder : ProductEffect
+    data object InstallSettings : ProductEffect
+    data object SecuritySettings : ProductEffect
+    data object LeaveInstaller : ProductEffect
+    data class Share(val file: SelectedFile) : ProductEffect
+    data class Export(val file: SelectedFile) : ProductEffect
+    data class OpenLink(val uri: Uri) : ProductEffect
+    data class OpenApp(val packageName: String, val activityName: String?) : ProductEffect
+    data class CopyDiagnostic(val diagnostic: String) : ProductEffect
+}
+
+internal class ProductViewModel(
+    private val app: Application,
+    private val savedState: SavedStateHandle,
+) : AndroidViewModel(app) {
+    private enum class Destination { Home, Files, History, Settings, Help, Licenses }
+
+    private val inspector = PackageInspector(app)
+    private val gateway = SystemInstallGateway(app)
+    private val journal = InstallerJournal(app)
+    private val resolver = app.contentResolver
+
+    private val mutablePage = MutableStateFlow<ProductPage>(ProductPage.Home())
+    val page = mutablePage.asStateFlow()
+    private val picker = PackagePickerSession(resolver, viewModelScope)
+    val pickerPage = picker.page
+    private val mutableTheme = MutableStateFlow(ProductTheme.System)
+    val theme = mutableTheme.asStateFlow()
+    private val pendingEffects = Channel<ProductEffect>(Channel.BUFFERED)
+    val effects = pendingEffects.receiveAsFlow()
+
+    private val links = listOfNotNull(
+        ProductLink.Website to Uri.parse("https://pureapps.com/"),
+        app.getString(R.string.product_privacy_url).takeIf(String::isNotBlank)
+            ?.let { ProductLink.Privacy to Uri.parse(it) },
+        app.getString(R.string.product_source_url).takeIf(String::isNotBlank)
+            ?.let { ProductLink.Source to Uri.parse(it) },
+        app.getString(R.string.product_support_email).takeIf(String::isNotBlank)
+            ?.let { ProductLink.Support to Uri.fromParts("mailto", it, null) },
+    ).toMap()
+
+    private var snapshot = JournalState()
+    private var ready = false
+    private var busy = false
+    private var unknownSession = false
+    private val temporaryReadGrants = mutableSetOf<String>()
+    private var persistedReadGrants = emptySet<String>()
+    private val route = savedState.get<ArrayList<String>>(ROUTE)?.mapNotNull { name ->
+        Destination.entries.find { it.name == name }
+    }?.takeIf { it.firstOrNull() == Destination.Home }?.toMutableList() ?: mutableListOf(Destination.Home)
+    private val destination get() = route.last()
+    private var work: Job? = null
+    private var sessionObserver: Job? = null
+    private var plan: PackagePlan? = null
+    private var latestSources = emptyList<Uri>()
+    private val latestSource get() = latestSources.singleOrNull()
+    private var latestFileName: String? = null
+    private var latestRecord: HistoryRecord? = null
+    private var returnToFolder = false
+    private var handle: InstallHandle? = null
+    private var installStatus: InstallStatus? = null
+    private var driveSession = false
+    private var confirmationInFlight = false
+    private var leftForConfirmation = false
+    private var allowResume = false
+    private var rechecking = false
+    private var creatingSession = false
+    private var progress: Float? = null
+    private var lastDiagnostic: String? = null
+
+    private val knownDocumentProviders = mutableMapOf<String, Boolean>()
+
+    private val startup = viewModelScope.launch {
+        attempt {
+            snapshot = journal.read()
+            mutableTheme.value = runCatching { ProductTheme.valueOf(snapshot.theme) }.getOrDefault(ProductTheme.System)
+            refreshGrants()
+            snapshot = journal.edit { state ->
+                val merged = state.consolidateFiles(::documentKey, persistedReadGrants)
+                merged.copy(files = merged.files.map { file ->
+                    if (file.sourceLabel != null) file else file.copy(sourceLabel = documentSourceLabel(Uri.parse(file.uri)))
+                })
+            }
+            reconcileReadGrants()
+            restoreSession()
+            ready = true
+            val activeId = snapshot.active?.id?.let(UUID::fromString)
+            val keep = listOfNotNull(activeId, plan?.operationId).toSet()
+            if (!unknownSession) inspector.prune(keep)
+        }
+    }
+
+    fun document(uri: Uri?, flags: Int, fromPicker: Boolean = false) =
+        documents(listOfNotNull(uri), flags, fromPicker)
+
+    fun documents(sources: List<Uri>, flags: Int, fromPicker: Boolean = false) {
+        val relink = if (fromPicker) savedState.remove<String>(RELINK_FILE) else null
+        if (sources.isEmpty()) return
+        if (sources.size > MAX_SELECTED_APKS) {
+            selectionTooLarge()
+            return
+        }
+        if (sources.any { it.scheme != ContentResolver.SCHEME_CONTENT || it.authority.isNullOrBlank() ||
+                it.authority?.startsWith(BuildConfig.APPLICATION_ID) == true } ||
+            flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 || !sources.all(::hasReadGrant)
+        ) {
+            inaccessibleHandoff(fromPicker)
+            return
+        }
+        viewModelScope.launch {
+            startup.join()
+            if (!ready || busy || snapshot.active != null || unknownSession) return@launch
+            returnToFolder = fromPicker && pickerPage.value != null
+            picker.close()
+            if (sources.size == 1) temporaryReadGrants.add(sources.single().toString())
+            inspect(sources, flags, relink)
+        }
+    }
+
+    fun folderSelected(tree: Uri?, flags: Int) {
+        viewModelScope.launch {
+            startup.join()
+            val requested = savedState.remove<Boolean>(TREE_REQUESTED) == true
+            if (!requested || tree == null || busy || unknownSession || snapshot.active != null) return@launch
+            if (tree.scheme != ContentResolver.SCHEME_CONTENT || tree.authority.isNullOrBlank() ||
+                tree.authority?.startsWith(BuildConfig.APPLICATION_ID) == true || !DocumentsContract.isTreeUri(tree) ||
+                flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 ||
+                app.checkUriPermission(tree, android.os.Process.myPid(), android.os.Process.myUid(),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED
+            ) {
+                picker.enter(null)
+                return@launch
+            }
+            picker.enter(tree)
+        }
+    }
+
+    fun inaccessibleHandoff(fromPicker: Boolean = false) {
+        if (fromPicker) rejectSelection(ProductProblem.Unreadable, "picker_read_grant_unavailable")
+        else rejectSelection(ProductProblem.SharedFileUnavailable, "share_read_grant_unavailable")
+    }
+
+    fun selectionTooLarge() = rejectSelection(PackageProblem.TOO_LARGE.toProduct(), "inspect_too_many_apks")
+
+    private fun rejectSelection(problem: ProductProblem, diagnostic: String) {
+        viewModelScope.launch {
+            startup.join()
+            if (!ready || busy || snapshot.active != null || unknownSession) return@launch
+            returnToFolder = false
+            picker.close()
+            val oldPlan = plan
+            plan = null
+            clearReview()
+            latestRecord = null
+            latestSources = emptyList()
+            latestFileName = null
+            showFailure(problem, diagnostic, retry = false, reviewFailure = true)
+            oldPlan?.let { unconditionallyDiscard(it.operationId) }
+        }
+    }
+
+    fun installSettingsReturned() {
+        recordInstallSettingsReturn()
+        if (mutablePage.value is ProductPage.Review) plan?.let(::showReview)
+    }
+
+    private fun recordInstallSettingsReturn() {
+        val file = savedState.remove<String>(PENDING_INSTALL_SETTINGS) ?: return
+        savedState[RETURNED_INSTALL_SETTINGS] = file
+        savedState[SETTINGS_RETURN_COUNT] = (savedState.get<Int>(SETTINGS_RETURN_COUNT) ?: 0) + 1
+    }
+
+    fun onBackground() {
+        if (snapshot.active != null) leftForConfirmation = true
+    }
+
+    fun onForeground() {
+        viewModelScope.launch {
+            startup.join()
+            if (!ready) return@launch
+            recordInstallSettingsReturn()
+            refreshGrants()
+            when (mutablePage.value) {
+                is ProductPage.Review -> plan?.let(::showReview)
+                is ProductPage.Progress -> if (leftForConfirmation && !unknownSession) {
+                    leftForConfirmation = false
+                    allowResume = true
+                    showProgress()
+                }
+                is ProductPage.Home, is ProductPage.Files, is ProductPage.History -> showDestination()
+                else -> Unit
+            }
+        }
+    }
+
+    fun action(action: ProductAction) {
+        if (!ready && action !in setOf(ProductAction.Back, ProductAction.ChooseFile, ProductAction.ChooseFolder, ProductAction.ShowFiles, ProductAction.ShowHelp)) return
+        when (action) {
+            ProductAction.ChooseFile -> viewModelScope.launch {
+                startup.join()
+                if (ready && !busy && snapshot.active == null && !unknownSession) {
+                    val unreadable = (mutablePage.value as? ProductPage.Result)?.result?.problem == ProductProblem.Unreadable
+                    chooseDocument(if (unreadable) snapshot.files.find { it.uri == latestSource?.toString() }?.id else null)
+                }
+            }
+            ProductAction.ChooseFolder, ProductAction.ChangeFolder -> viewModelScope.launch {
+                startup.join()
+                if (ready && !busy && snapshot.active == null && !unknownSession) {
+                    if (action == ProductAction.ChooseFolder && picker.hasTree) picker.open() else chooseFolder()
+                }
+            }
+            ProductAction.RefreshFolder -> if (pickerPage.value != null) {
+                if (picker.hasTree) picker.refresh() else chooseFolder()
+            }
+            is ProductAction.ChooseFolderFile -> picker.selectedUri(action.documentId)?.let { uri ->
+                // Use this selected child's temporary read access. Never persist a tree grant.
+                val label = pickerPage.value?.folder?.label
+                returnToFolder = true
+                picker.close()
+                temporaryReadGrants.add(uri.toString())
+                inspect(uri, sourceLabel = label)
+            }
+            ProductAction.Back -> if (pickerPage.value != null) picker.close() else back()
+            ProductAction.Done -> back()
+            is ProductAction.SelectTab -> selectTab(action.tab)
+            ProductAction.ShowFiles -> viewModelScope.launch {
+                startup.join()
+                if (ready) navigate(Destination.Files)
+            }
+            ProductAction.ShowHistory -> navigate(Destination.History)
+            ProductAction.ShowSettings -> navigate(Destination.Settings)
+            ProductAction.ShowHelp -> viewModelScope.launch {
+                startup.join()
+                // A restored install can replace the initial Home page while the journal loads.
+                if (ready && (mutablePage.value is ProductPage.Home || mutablePage.value is ProductPage.Settings)) {
+                    navigate(Destination.Help)
+                }
+            }
+            ProductAction.ShowLicenses -> navigate(Destination.Licenses)
+            is ProductAction.OpenFile -> openFile(action.id)
+            is ProductAction.ShareFile -> withFile(action.id) { emit(ProductEffect.Share(it)) }
+            is ProductAction.ExportFile -> withFile(action.id) { emit(ProductEffect.Export(it)) }
+            is ProductAction.RemoveFile -> removeFile(action.id)
+            is ProductAction.Retry -> retry(action.historyId)
+            ProductAction.Install -> startInstall(acceptIncompleteData = false)
+            ProductAction.InstallWithoutData -> startInstall(acceptIncompleteData = true)
+            ProductAction.OpenInstallSettings -> if ((mutablePage.value as? ProductPage.Review)?.permissionNeeded == true) {
+                savedState.get<String>(REVIEW_FILE)?.let { file ->
+                    savedState[PENDING_INSTALL_SETTINGS] = file
+                    emit(ProductEffect.InstallSettings)
+                }
+            }
+            ProductAction.OpenSecuritySettings -> if (Build.VERSION.SDK_INT < 26 &&
+                (mutablePage.value as? ProductPage.Result)?.result?.problem == ProductProblem.LegacyBlocked
+            ) emit(ProductEffect.SecuritySettings)
+            is ProductAction.OpenHistorySecuritySettings -> if (Build.VERSION.SDK_INT < 26 &&
+                mutablePage.value is ProductPage.History && snapshot.history.any {
+                    it.operation.id == action.historyId && it.failureProblem == ProductProblem.LegacyBlocked.name
+                }
+            ) emit(ProductEffect.SecuritySettings)
+            ProductAction.LeaveInstaller -> if (unknownSession) emit(ProductEffect.LeaveInstaller)
+            ProductAction.ResumeConfirmation -> resumeSession()
+            ProductAction.Cancel -> cancel()
+            ProductAction.OpenInstalledApp -> latestRecord?.takeIf { it.outcome == Outcome.Installed }
+                ?.operation?.let { emit(ProductEffect.OpenApp(it.packageName, it.launchActivity)) }
+            ProductAction.ClearHistory -> changeJournal(transform = { it.copy(history = emptyList()) })
+            is ProductAction.SetTheme -> changeJournal(transform = { it.copy(theme = action.mode.name) })
+            is ProductAction.OpenLink -> links[action.link]?.let { emit(ProductEffect.OpenLink(it)) }
+            ProductAction.CopyDiagnostic -> lastDiagnostic?.let { emit(ProductEffect.CopyDiagnostic(it)) }
+            ProductAction.DismissFeedback -> {
+                savedState.remove<String>(FEEDBACK)
+                refreshLibrary()
+            }
+        }
+    }
+
+    private fun chooseFolder() {
+        savedState[TREE_REQUESTED] = true
+        emit(ProductEffect.ChooseFolder)
+    }
+
+    private fun chooseDocument(relinkFileId: String? = null) {
+        savedState[RELINK_FILE] = relinkFileId
+        emit(ProductEffect.ChooseDocument)
+    }
+
+    fun beginExport(file: SelectedFile) {
+        savedState[EXPORT_FILE] = file.id
+    }
+
+    fun exportResult(destination: Uri?) {
+        val id = savedState.remove<String>(EXPORT_FILE)
+        if (destination == null || id == null) return
+        viewModelScope.launch {
+            startup.join()
+            val file = snapshot.files.firstOrNull { it.id == id } ?: return@launch
+            export(file, destination)
+        }
+    }
+
+    private fun export(file: SelectedFile, destination: Uri) {
+        if (destination.scheme != ContentResolver.SCHEME_CONTENT) return
+        viewModelScope.launch {
+            try {
+                val outputName = withContext(Dispatchers.IO) {
+                    val source = Uri.parse(file.uri)
+                    require(documentKey(source.toString()) != documentKey(destination.toString()))
+                    resolver.openInputStream(source)?.use { input ->
+                        resolver.openOutputStream(destination, "wt")?.use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var total = 0L
+                            while (true) {
+                                ensureActive()
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                if (total > file.bytes) throw IOException("Selected file changed")
+                                output.write(buffer, 0, count)
+                            }
+                            if (total != file.bytes) throw IOException("Selected file changed")
+                        } ?: throw IOException("Destination unavailable")
+                    } ?: throw IOException("Source unavailable")
+                    val name = runCatching {
+                        resolver.query(destination, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                            if (it.moveToFirst()) it.getString(0) else null
+                        }
+                    }.getOrNull()
+                    safeDisplayFileName(name) ?: file.filename
+                }
+                setFeedback(R.string.state_exported, outputName)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                setFeedback(R.string.state_export_failed, file.filename)
+            }
+        }
+    }
+
+    private fun inspect(
+        uri: Uri, flags: Int = 0, relinkFileId: String? = null, sourceLabel: String? = null,
+        restoringReview: Boolean = false,
+    ) = inspect(listOf(uri), flags, relinkFileId, sourceLabel, restoringReview)
+
+    private fun inspect(
+        sources: List<Uri>, flags: Int = 0, relinkFileId: String? = null, sourceLabel: String? = null,
+        restoringReview: Boolean = false,
+    ) {
+        if (busy || snapshot.active != null || unknownSession) return
+        busy = true
+        latestSources = sources
+        val uri = sources.singleOrNull()
+        val key = uri?.let { documentKey(it.toString()) }
+        val previous = if (key == null) null else snapshot.files.firstOrNull { documentKey(it.uri) == key }
+        if (!restoringReview) {
+            savedState.remove<String>(PENDING_INSTALL_SETTINGS)
+            savedState.remove<String>(RETURNED_INSTALL_SETTINGS)
+            savedState.remove<Int>(SETTINGS_RETURN_COUNT)
+        }
+        latestFileName = if (uri == null) app.getString(R.string.state_selected_apks, sources.size) else previous?.filename
+        latestRecord = null
+        lastDiagnostic = null
+        mutablePage.value = ProductPage.Reading(latestFileName)
+        work = viewModelScope.launch {
+            val oldPlan = plan
+            plan = null
+            if (!restoringReview) clearReview()
+            var staged: PackagePlan? = null
+            try {
+                oldPlan?.let { inspector.discard(it.operationId) }
+                val inspected = inspector.inspect(sources) { name ->
+                    if (uri != null) viewModelScope.launch {
+                        if (latestSource == uri && mutablePage.value is ProductPage.Reading) {
+                            latestFileName = name
+                            mutablePage.value = ProductPage.Reading(name)
+                        }
+                    }
+                }
+                staged = inspected
+                if (uri == null) {
+                    // A loose split set is a single installation, with no single document to share or export.
+                    // Keep only a bounded reference list for review/Settings recreation in this task.
+                    val references = ArrayList(sources.map(Uri::toString))
+                    savedState[REVIEW_FILE] = GROUP_REVIEW
+                    if (references.sumOf(String::length) <= MAX_SAVED_URI_CHARS) savedState[REVIEW_SET] = references
+                    plan = inspected
+                    staged = null
+                    showReview(inspected)
+                    return@launch
+                }
+                latestFileName = inspected.filename
+                takeReadGrant(uri, flags)
+                val item = SelectedFile(
+                    previous?.id ?: UUID.randomUUID().toString(),
+                    if (previous != null && previous.uri in persistedReadGrants && uri.toString() !in persistedReadGrants)
+                        previous.uri else uri.toString(),
+                    inspected.filename, inspected.format.name, inspected.sourceBytes, System.currentTimeMillis(),
+                    sourceLabel = documentSourceLabel(uri, sourceLabel ?: previous?.sourceLabel),
+                )
+                val old = snapshot.files
+                snapshot = journal.edit { state ->
+                    // A reselected different document gets a new ID; its predecessor's history stays separate.
+                    val remaining = state.files.filterNot { it.id == item.id || it.id == relinkFileId }
+                    state.copy(files = (listOf(item) + remaining).take(JournalState.MAX_FILES))
+                }
+                val retainedUris = snapshot.files.mapTo(mutableSetOf(), SelectedFile::uri)
+                old.filterNot { it.uri in retainedUris }.forEach { releaseReadGrant(it.uri) }
+                plan = inspected
+                savedState[REVIEW_FILE] = item.id
+                staged = null
+                showReview(inspected)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: PackageInspectionException) {
+                if (failure.problem == PackageProblem.UNREADABLE && previous != null && !previous.needsReselection) {
+                    attempt {
+                        snapshot = journal.edit { state ->
+                            state.copy(files = state.files.map { if (it.id == previous.id) it.copy(needsReselection = true) else it })
+                        }
+                    }
+                }
+                showFailure(failure.problem.toProduct(), failure.diagnostic, retry = sources.all(::hasReadGrant), reviewFailure = true)
+            } catch (_: Exception) {
+                showFailure(ProductProblem.Unknown, "inspect_unavailable", retry = sources.all(::hasReadGrant), reviewFailure = true)
+            } finally {
+                busy = false
+                staged?.let { unconditionallyDiscard(it.operationId) }
+            }
+        }
+    }
+
+    private fun showReview(inspected: PackagePlan) {
+        val problem = when {
+            inspected.packageName == BuildConfig.APPLICATION_ID -> ProductProblem.RestrictedUpdate
+            inspected.installedRelation == InstalledRelation.SIGNATURE_CONFLICT -> ProductProblem.SignatureConflict
+            inspected.installedRelation == InstalledRelation.DOWNGRADE -> ProductProblem.Downgrade
+            else -> null
+        }
+        val needsPermission = !canInstall()
+        val fileId = savedState.get<String>(REVIEW_FILE)
+        val returned = fileId != null && fileId == savedState.get<String>(RETURNED_INSTALL_SETTINGS)
+        mutablePage.value = ProductPage.Review(
+            packageReview = ProductReview(
+                appLabel = inspected.label, fileName = latestFileName ?: inspected.filename, packageName = inspected.packageName,
+                format = inspected.format.name.replace('_', ' '), sizeBytes = inspected.sourceBytes,
+                version = inspected.versionName ?: inspected.versionCode.toString(), minSdk = inspected.minSdk,
+                splitCount = (inspected.apkFiles.size - 1).coerceAtLeast(0),
+                signerFingerprints = inspected.signerFingerprints,
+                sourceLabel = snapshot.files.find { it.id == fileId }?.sourceLabel,
+                relation = if (inspected.installedRelation in setOf(InstalledRelation.UPDATE, InstalledRelation.REINSTALL)) {
+                    ProductRelation.Update
+                } else ProductRelation.Unknown,
+                problem = problem,
+                assets = if (inspected.obbCount > 0) ProductAssets.Unsupported else ProductAssets.None,
+            ),
+            permissionNeeded = needsPermission,
+            settingsReturnCount = if (returned) savedState.get<Int>(SETTINGS_RETURN_COUNT) ?: 0 else 0,
+            permissionJustGranted = !needsPermission && returned,
+        )
+    }
+
+    private fun startInstall(acceptIncompleteData: Boolean) {
+        val review = mutablePage.value as? ProductPage.Review ?: return
+        val current = plan ?: return
+        if (busy || snapshot.active != null || unknownSession || review.packageReview.problem != null) return
+        if (current.obbCount > 0 && !acceptIncompleteData) return
+        if (!canInstall()) {
+            showReview(current)
+            return
+        }
+
+        busy = true
+        progress = null
+        mutablePage.value = ProductPage.Progress(current.label, ProductPhase.Preparing, canCancel = true)
+        work = viewModelScope.launch {
+            var created: InstallHandle? = null
+            try {
+                inspector.verify(current)
+                if (!gateway.clearUnstartedAndCheck()) {
+                    unknownSession = true
+                    showUnavailable()
+                    return@launch
+                }
+                if (!canInstall()) {
+                    showReview(current)
+                    return@launch
+                }
+                val operation = Operation(
+                    id = current.operationId.toString(),
+                    fileId = savedState.get<String>(REVIEW_FILE)?.takeUnless { it == GROUP_REVIEW },
+                    label = current.label, packageName = current.packageName,
+                    selectedSplits = current.apkFiles.map { it.name }, expansionRequired = current.obbCount > 0,
+                    startedAt = System.currentTimeMillis(), launchActivity = current.launchActivity,
+                    fileName = review.packageReview.fileName, version = current.versionName ?: current.versionCode.toString(),
+                )
+                // Journal first, bind the ID second, and only then let Ackpine launch.
+                creatingSession = true
+                mutablePage.value = ProductPage.Progress(current.label, ProductPhase.Preparing)
+                snapshot = journal.edit { it.begin(operation) }
+                clearReview()
+                val session = gateway.create(current.apkFiles, current.label)
+                created = session
+                snapshot = journal.edit { it.bind(operation.id, session.id.toString()) }
+                plan = null
+                watch(session, start = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: PackageInspectionException) {
+                showFailure(failure.problem.toProduct(), "verify_${failure.problem.name.lowercase()}", retry = true)
+            } catch (_: Exception) {
+                created?.cancelPreparation()
+                if (snapshot.active == null) showFailure(ProductProblem.Unknown, "install_initialization", retry = true)
+                else restoreSession()
+            } finally {
+                creatingSession = false
+                busy = false
+            }
+        }
+    }
+
+    private suspend fun restoreSession() {
+        val active = snapshot.active
+        if (active == null) {
+            unknownSession = !gateway.clearUnstartedAndCheck()
+            if (unknownSession) {
+                showUnavailable()
+            } else {
+                showDestination()
+                val reviewId = savedState.get<String>(REVIEW_FILE)
+                val file = snapshot.files.firstOrNull { it.id == reviewId && fileAvailable(it) }
+                if (reviewId == GROUP_REVIEW) {
+                    val group = savedState.get<ArrayList<String>>(REVIEW_SET)?.map(Uri::parse).orEmpty()
+                    if (group.size in 2..MAX_SELECTED_APKS && group.all(::hasReadGrant)) {
+                        inspect(group, restoringReview = true)
+                    } else {
+                        clearReview()
+                        showFailure(ProductProblem.Unreadable, "split_set_reselect", retry = false, reviewFailure = true)
+                    }
+                } else if (file != null) inspect(Uri.parse(file.uri), restoringReview = true)
+            }
+            return
+        }
+
+        val session = active.sessionId?.let { gateway.find(UUID.fromString(it)) }
+        if (session != null) {
+            unknownSession = false
+            watch(session, start = false)
+        } else if (gateway.clearUnstartedAndCheck()) {
+            finish(active, Outcome.Unknown, ProductProblem.Unknown, "session_unavailable")
+        } else {
+            unknownSession = true
+            showUnavailable()
+        }
+    }
+
+    private fun watch(session: InstallHandle, start: Boolean) {
+        sessionObserver?.cancel()
+        handle = session
+        driveSession = start
+        allowResume = !start
+        leftForConfirmation = false
+        confirmationInFlight = false
+        installStatus = null
+        progress = null
+        showProgress()
+        sessionObserver = viewModelScope.launch {
+            attempt {
+                coroutineScope {
+                    val progressJob = launch {
+                        session.progress.collect { amount ->
+                            progress = amount.takeIf { it > 0f }
+                            if (installStatus == InstallStatus.Preparing) showProgress()
+                        }
+                    }
+                    try {
+                        session.updates.collect { update -> onInstallUpdate(session, update) }
+                    } finally {
+                        progressJob.cancel()
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun onInstallUpdate(session: InstallHandle, update: InstallUpdate) {
+        val operation = snapshot.active ?: return
+        if (operation.sessionId != session.id.toString()) return
+        installStatus = update.status
+        when (update.status) {
+            InstallStatus.Pending, InstallStatus.Preparing -> {
+                showProgress()
+                if (driveSession) session.prepare()
+            }
+            InstallStatus.ReadyForConfirmation -> {
+                showProgress()
+                if (driveSession) confirm(session)
+            }
+            InstallStatus.Committed -> {
+                driveSession = false
+                showProgress()
+            }
+            InstallStatus.Installed -> {
+                if (operation.expansionRequired) finish(operation, Outcome.Partial, ProductProblem.AssetBlocked, "expansion_unavailable")
+                else finish(operation, Outcome.Installed)
+            }
+            InstallStatus.Canceled -> finish(operation, Outcome.Canceled, code = "install_canceled")
+            InstallStatus.Failed -> {
+                val platformProblem = update.problem.toProduct()
+                val problem = if (platformProblem in setOf(ProductProblem.PlatformBlocked, ProductProblem.Unknown) &&
+                    legacySourcesBlocked()
+                ) ProductProblem.LegacyBlocked else platformProblem
+                finish(operation, Outcome.Failed, problem, update.diagnostic ?: "android_${update.problem?.name?.lowercase() ?: "failed"}")
+            }
+        }
+    }
+
+    private suspend fun confirm(session: InstallHandle) {
+        val operation = snapshot.active ?: return
+        if (confirmationInFlight || operation.sessionId != session.id.toString()) return
+        if (!canInstall()) {
+            driveSession = false
+            allowResume = true
+            showProgress()
+            return
+        }
+        confirmationInFlight = true
+        try {
+            snapshot = journal.edit { it.confirming(operation.id, session.id.toString()) }
+            session.confirm()
+        } finally {
+            confirmationInFlight = false
+        }
+    }
+
+    private fun showProgress() {
+        val operation = snapshot.active ?: return
+        val waiting = installStatus in setOf(InstallStatus.ReadyForConfirmation, InstallStatus.Committed) ||
+            operation.confirmationStarted
+        mutablePage.value = ProductPage.Progress(
+            appLabel = operation.label,
+            phase = when {
+                installStatus == InstallStatus.Committed -> ProductPhase.Installing
+                waiting -> ProductPhase.AwaitingConfirmation
+                else -> ProductPhase.Preparing
+            },
+            progress = if (waiting) null else progress,
+            canCancel = !waiting && !confirmationInFlight,
+            canResume = allowResume && !confirmationInFlight,
+        )
+    }
+
+    private fun resumeSession() {
+        viewModelScope.launch {
+            val page = mutablePage.value as? ProductPage.Progress ?: return@launch
+            if (!page.canResume || busy || confirmationInFlight || rechecking) return@launch
+            rechecking = true
+            if (page.phase == ProductPhase.StatusUnavailable) mutablePage.value = page.copy(rechecking = true)
+            try {
+                attempt {
+                    val session = handle
+                    if (unknownSession || session == null) {
+                        restoreSession()
+                        if (!unknownSession && snapshot.active == null && mutablePage.value !is ProductPage.Result) {
+                            savedState[FEEDBACK] = app.getString(R.string.state_no_active_install)
+                            refreshLibrary()
+                        }
+                        return@attempt
+                    }
+                    if (installStatus != InstallStatus.Committed && !canInstall()) {
+                        emit(ProductEffect.InstallSettings)
+                        return@attempt
+                    }
+                    driveSession = true
+                    allowResume = false
+                    when (installStatus) {
+                        InstallStatus.Pending, InstallStatus.Preparing, null -> session.prepare()
+                        InstallStatus.ReadyForConfirmation, InstallStatus.Committed -> confirm(session)
+                        else -> Unit
+                    }
+                    showProgress()
+                }
+            } finally {
+                rechecking = false
+                val current = mutablePage.value as? ProductPage.Progress
+                if (current?.phase == ProductPhase.StatusUnavailable) {
+                    mutablePage.value = current.copy(rechecking = false, recheckComplete = true)
+                }
+            }
+        }
+    }
+
+    private fun cancel() {
+        val current = mutablePage.value
+        if (current is ProductPage.Reading || (current is ProductPage.Progress && busy && !creatingSession && snapshot.active == null)) {
+            work?.cancel()
+            work = null
+            val pendingPlan = plan
+            plan = null
+            clearReview()
+            showDestination()
+            if (returnToFolder) picker.open()
+            returnToFolder = false
+            pendingPlan?.let { viewModelScope.launch { unconditionallyDiscard(it.operationId) } }
+            return
+        }
+        if (current is ProductPage.Progress && current.canCancel && !busy && !confirmationInFlight &&
+            snapshot.active?.confirmationStarted == false &&
+            installStatus in setOf(null, InstallStatus.Pending, InstallStatus.Preparing)
+        ) {
+            driveSession = false
+            handle?.cancelPreparation()
+        }
+    }
+
+    private suspend fun finish(operation: Operation, outcome: Outcome, problem: ProductProblem? = null, code: String? = null) {
+        val record = HistoryRecord(operation, System.currentTimeMillis(), outcome, code, problem?.name)
+        snapshot = journal.edit { it.complete(record) }
+        if (snapshot.active != null || snapshot.history.firstOrNull() != record) return
+        handle = null
+        driveSession = false
+        lastDiagnostic = code
+        latestRecord = record
+        val retryable = outcome == Outcome.Canceled || outcome == Outcome.Failed && problem?.canRetry == true
+        val retryGroup = operation.fileId == null && retryable &&
+            latestSources.size > 1 && latestSources.all(::hasReadGrant)
+        if (!retryGroup) latestSources = emptyList()
+        latestFileName = operation.fileName ?: snapshot.files.find { it.id == operation.fileId }?.filename
+        unknownSession = false
+        clearReview()
+        mutablePage.value = ProductPage.Result(
+            ProductResult(
+                outcome = outcome.toProduct(), appLabel = operation.label, problem = problem,
+                canRetry = retryGroup || retryable && availableFile(record) != null,
+                canOpenApp = outcome == Outcome.Installed && canLaunch(operation),
+                diagnostic = code, fileName = latestFileName,
+            ),
+        )
+        unconditionallyDiscard(UUID.fromString(operation.id))
+    }
+
+    private fun canLaunch(operation: Operation): Boolean =
+        operation.launchActivity != null || (Build.VERSION.SDK_INT >= 33 && operation.launchable) ||
+            app.packageManager.getLaunchIntentForPackage(operation.packageName) != null
+
+    private fun retry(historyId: String?) {
+        if (snapshot.active != null || unknownSession || busy) return
+        val record = if (historyId == null) latestRecord else snapshot.history.firstOrNull { it.operation.id == historyId }
+        val file = record?.let(::availableFile)
+        val sources = when {
+            file != null -> listOf(Uri.parse(file.uri))
+            historyId == null -> latestSources
+            else -> emptyList()
+        }
+        if (sources.isNotEmpty() && sources.all(::hasReadGrant)) inspect(sources) else chooseDocument()
+    }
+
+    private fun openFile(id: String) {
+        if (busy || snapshot.active != null || unknownSession) return
+        val file = snapshot.files.firstOrNull { it.id == id } ?: return
+        if (fileAvailable(file)) {
+            savedState.remove<String>(RELINK_FILE)
+            returnToFolder = pickerPage.value != null
+            picker.close()
+            inspect(Uri.parse(file.uri))
+        } else chooseDocument(file.id)
+    }
+
+    private fun withFile(id: String, block: (SelectedFile) -> Unit) {
+        if (busy || snapshot.active != null || unknownSession) return
+        val file = snapshot.files.firstOrNull { it.id == id } ?: return
+        if (fileAvailable(file)) block(file) else {
+            latestSources = listOf(Uri.parse(file.uri))
+            latestFileName = file.filename
+            latestRecord = null
+            showFailure(ProductProblem.Unreadable, "source_grant_unavailable", retry = false, reviewFailure = true)
+        }
+    }
+
+    private fun removeFile(id: String) {
+        if (busy || snapshot.active != null) return
+        val file = snapshot.files.firstOrNull { it.id == id } ?: return
+        changeJournal(
+            transform = { it.copy(files = it.files.filterNot { file -> file.id == id }) },
+            after = {
+                releaseReadGrant(file.uri)
+                setFeedback(R.string.state_removed, file.filename)
+            },
+        )
+    }
+
+    private fun back() {
+        when (mutablePage.value) {
+            is ProductPage.Reading -> cancel()
+            // The progress UI handles cancellable Back with the same confirmation as its cancel button.
+            is ProductPage.Progress -> if (unknownSession) emit(ProductEffect.LeaveInstaller)
+            is ProductPage.Review, is ProductPage.Result -> {
+                if (unknownSession || snapshot.active != null) return
+                val outcome = (mutablePage.value as? ProductPage.Result)?.result?.outcome
+                val resumeFolder = returnToFolder && outcome !in setOf(ProductOutcome.Installed, ProductOutcome.Partial)
+                returnToFolder = false
+                val toDiscard = plan
+                plan = null
+                latestRecord = null
+                latestSources = emptyList()
+                latestFileName = null
+                clearReview()
+                showDestination()
+                if (resumeFolder) picker.open()
+                if (toDiscard != null) viewModelScope.launch { unconditionallyDiscard(toDiscard.operationId) }
+            }
+            else -> {
+                if (route.size > 1) {
+                    route.removeAt(route.lastIndex)
+                    saveRoute()
+                }
+                showDestination()
+            }
+        }
+    }
+
+    private fun selectTab(tab: ProductTab) {
+        if (busy || snapshot.active != null || unknownSession) return
+        when (mutablePage.value) {
+            is ProductPage.Home, is ProductPage.Files, is ProductPage.History -> Unit
+            else -> return
+        }
+        val to = when (tab) {
+            ProductTab.Home -> Destination.Home
+            ProductTab.Files -> Destination.Files
+            ProductTab.History -> Destination.History
+        }
+        if (to == destination) return
+        route.clear()
+        route.add(Destination.Home)
+        if (to != Destination.Home) route.add(to)
+        saveRoute()
+        showDestination()
+    }
+
+    private fun navigate(to: Destination) {
+        if (busy || snapshot.active != null || unknownSession) return
+        if (to != destination) {
+            route.add(to)
+            saveRoute()
+        }
+        showDestination()
+    }
+
+    private fun libraryFiles() = snapshot.files.map {
+        ProductFile(it.id, it.filename, it.format, it.bytes, it.selectedAt, fileAvailable(it), it.sourceLabel)
+    }
+
+    private fun showDestination() {
+        val files = libraryFiles()
+        mutablePage.value = when (destination) {
+            Destination.Home -> ProductPage.Home(files.take(3), savedState[FEEDBACK])
+            Destination.Files -> ProductPage.Files(files, savedState[FEEDBACK])
+            Destination.History -> ProductPage.History(snapshot.history.map {
+                ProductHistoryEntry(
+                    it.operation.id, it.operation.label, it.endedAt, it.outcome.toProduct(), canRetry(it),
+                    it.operation.fileName ?: snapshot.files.find { file -> file.id == it.operation.fileId }?.filename,
+                    it.operation.version, ProductProblem.entries.find { problem -> problem.name == it.failureProblem },
+                )
+            })
+            Destination.Settings -> ProductPage.Settings(mutableTheme.value, BuildConfig.VERSION_NAME, links.keys)
+            Destination.Help -> ProductPage.Help
+            Destination.Licenses -> ProductPage.Licenses
+        }
+    }
+
+    private fun saveRoute() {
+        savedState[ROUTE] = ArrayList(route.map { it.name })
+    }
+
+    private fun setFeedback(message: Int, name: String) {
+        savedState[FEEDBACK] = app.getString(message, BidiFormatter.getInstance().unicodeWrap(name))
+        refreshLibrary()
+    }
+
+    private fun refreshLibrary() {
+        if (mutablePage.value is ProductPage.Files || mutablePage.value is ProductPage.Home) showDestination()
+    }
+
+    private fun changeJournal(transform: (JournalState) -> JournalState, after: () -> Unit = {}) {
+        if (busy || snapshot.active != null || unknownSession) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                attempt {
+                    snapshot = journal.edit(transform)
+                    after()
+                    mutableTheme.value = ProductTheme.valueOf(snapshot.theme)
+                    showDestination()
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun showUnavailable() {
+        lastDiagnostic = "session_recheck_required"
+        mutablePage.value = ProductPage.Progress(
+            snapshot.active?.label, ProductPhase.StatusUnavailable, canResume = true, rechecking = rechecking,
+        )
+    }
+
+    private fun showFailure(problem: ProductProblem, code: String, retry: Boolean, reviewFailure: Boolean = false) {
+        lastDiagnostic = code
+        mutablePage.value = ProductPage.Result(ProductResult(
+            ProductOutcome.Failed, problem = problem, canRetry = retry && problem.canRetry,
+            diagnostic = code, fileName = latestFileName, reviewFailure = reviewFailure,
+        ))
+    }
+
+    private suspend fun attempt(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (snapshot.active != null) {
+                unknownSession = true
+                showUnavailable()
+            } else {
+                showFailure(ProductProblem.Unknown, "local_state_unavailable", retry = false)
+            }
+        }
+    }
+
+    private suspend fun unconditionallyDiscard(id: UUID) = withContext(kotlinx.coroutines.NonCancellable) {
+        runCatching { inspector.discard(id) }
+        Unit
+    }
+
+    // Only normalize the two standard SAF document shapes from a registered document provider.
+    // Other content URIs, including provider-specific query flags, keep their exact identity.
+    private fun documentKey(raw: String): String {
+        val uri = Uri.parse(raw)
+        val authority = uri.authority ?: return raw
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.query != null || uri.fragment != null) return raw
+        val path = uri.pathSegments
+        if (path.size != 4 || path[0] != "tree" || path[2] != "document") return raw
+        val provider = synchronized(knownDocumentProviders) {
+            knownDocumentProviders.getOrPut(authority) { runCatching { DocumentsContract.isDocumentUri(app, uri) }.getOrDefault(false) }
+        }
+        return if (provider) DocumentsContract.buildDocumentUri(authority, DocumentsContract.getDocumentId(uri)).toString() else raw
+    }
+
+    private fun documentSourceLabel(uri: Uri, knownFolder: String? = null): String? = runCatching {
+        // The system external storage provider exposes a volume-relative directory. Other providers' IDs are opaque.
+        if (uri.authority == "com.android.externalstorage.documents" && DocumentsContract.isDocumentUri(app, uri)) {
+            val directory = DocumentsContract.getDocumentId(uri).substringAfter(':', "").substringBeforeLast('/', "")
+            safeDisplayFileName(directory)?.let { return@runCatching it }
+        }
+        knownFolder ?: uri.authority?.let { app.packageManager.resolveContentProvider(it, 0) }
+            ?.let { safeDisplayFileName(it.loadLabel(app.packageManager).toString()) }
+    }.getOrNull()
+
+    private fun refreshGrants() {
+        persistedReadGrants = resolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri.toString() }.toSet()
+    }
+
+    private fun reconcileReadGrants() {
+        refreshGrants()
+        val libraryUris = snapshot.files.mapTo(mutableSetOf(), SelectedFile::uri)
+        val orphanedUris = persistedReadGrants - libraryUris
+        // A process can die between a platform grant change and the corresponding journal write.
+        for (uri in orphanedUris) {
+            runCatching { resolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        if (orphanedUris.isNotEmpty()) refreshGrants()
+    }
+
+    private fun takeReadGrant(uri: Uri, flags: Int) {
+        if (flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION == 0) return
+        runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        refreshGrants()
+    }
+
+    private fun releaseReadGrant(raw: String) {
+        if (raw in persistedReadGrants) {
+            runCatching { resolver.releasePersistableUriPermission(Uri.parse(raw), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            refreshGrants()
+        }
+        temporaryReadGrants.remove(raw)
+    }
+
+    private fun hasReadGrant(uri: Uri): Boolean = app.checkUriPermission(
+        uri, android.os.Process.myPid(), android.os.Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION,
+    ) == PackageManager.PERMISSION_GRANTED
+
+    private fun isReadable(uri: Uri): Boolean = uri.toString() in persistedReadGrants ||
+        (uri.toString() in temporaryReadGrants && hasReadGrant(uri))
+
+    private fun clearReview() {
+        savedState.remove<String>(REVIEW_FILE)
+        savedState.remove<ArrayList<String>>(REVIEW_SET)
+    }
+
+    private fun canInstall(): Boolean = Build.VERSION.SDK_INT < 26 || app.packageManager.canRequestPackageInstalls()
+
+    private fun fileAvailable(file: SelectedFile) = !file.needsReselection && isReadable(Uri.parse(file.uri))
+
+    private fun availableFile(record: HistoryRecord) =
+        snapshot.files.find { it.id == record.operation.fileId && fileAvailable(it) }
+
+    private fun canRetry(record: HistoryRecord): Boolean {
+        if (availableFile(record) == null) return false
+        return when (record.outcome) {
+            Outcome.Canceled -> true
+            Outcome.Failed -> if (record.failureProblem != null) {
+                ProductProblem.entries.firstOrNull { it.name == record.failureProblem }?.canRetry == true
+            } else record.resultCode in setOf("android_storage", "android_timeout")
+            else -> false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun legacySourcesBlocked(): Boolean = Build.VERSION.SDK_INT < 26 &&
+        Settings.Secure.getInt(resolver, Settings.Secure.INSTALL_NON_MARKET_APPS, 1) == 0
+
+    private fun emit(effect: ProductEffect) { pendingEffects.trySend(effect) }
+
+    companion object {
+        private const val REVIEW_SET = "review_set_uris"
+        private const val GROUP_REVIEW = "selected_apk_set"
+        private const val MAX_SAVED_URI_CHARS = 32_768
+        private const val REVIEW_FILE = "review_file_id"
+        private const val PENDING_INSTALL_SETTINGS = "pending_install_settings_file"
+        private const val RETURNED_INSTALL_SETTINGS = "returned_install_settings_file"
+        private const val SETTINGS_RETURN_COUNT = "install_settings_return_count"
+        private const val EXPORT_FILE = "export_file_id"
+        private const val RELINK_FILE = "relink_file_id"
+        private const val FEEDBACK = "library_feedback"
+        private const val TREE_REQUESTED = "folder_request_pending"
+        private const val ROUTE = "navigation_route"
+    }
+}
+
+private fun PackageProblem.toProduct(): ProductProblem = when (this) {
+    PackageProblem.UNREADABLE -> ProductProblem.Unreadable
+    PackageProblem.TEMPORARY_READ -> ProductProblem.TemporaryRead
+    PackageProblem.INVALID -> ProductProblem.Invalid
+    PackageProblem.UNSUPPORTED -> ProductProblem.Unsupported
+    PackageProblem.TOO_LARGE -> ProductProblem.PackageTooLarge
+    PackageProblem.CHANGED -> ProductProblem.Changed
+    PackageProblem.STORAGE -> ProductProblem.Storage
+    PackageProblem.MISMATCHED_SPLITS -> ProductProblem.MismatchedSplits
+    PackageProblem.MISSING_SPLITS -> ProductProblem.MissingSplits
+    PackageProblem.INCOMPATIBLE_ABI -> ProductProblem.Incompatible
+    PackageProblem.INCOMPATIBLE_SDK -> ProductProblem.AndroidVersion
+    PackageProblem.SIGNATURE_CONFLICT -> ProductProblem.MixedSigners
+    PackageProblem.DOWNGRADE -> ProductProblem.Downgrade
+}
+
+private fun InstallProblem?.toProduct(): ProductProblem = when (this) {
+    InstallProblem.Blocked -> ProductProblem.PlatformBlocked
+    InstallProblem.Conflict -> ProductProblem.PackageConflict
+    InstallProblem.SignatureConflict -> ProductProblem.SignatureConflict
+    InstallProblem.Downgrade -> ProductProblem.Downgrade
+    InstallProblem.MissingSplits -> ProductProblem.MissingSplits
+    InstallProblem.AndroidVersion -> ProductProblem.AndroidVersion
+    InstallProblem.AbiMismatch -> ProductProblem.Incompatible
+    InstallProblem.Incompatible -> ProductProblem.DeviceIncompatible
+    InstallProblem.MissingSystemLibrary -> ProductProblem.MissingSystemLibrary
+    InstallProblem.TestOnly -> ProductProblem.TestOnly
+    InstallProblem.Invalid -> ProductProblem.AndroidRejected
+    InstallProblem.Storage -> ProductProblem.Storage
+    else -> ProductProblem.Unknown
+}
+
+private fun Outcome.toProduct(): ProductOutcome = ProductOutcome.valueOf(name)
+
+internal val ProductProblem.canRetry: Boolean
+    get() = this == ProductProblem.TemporaryRead || this == ProductProblem.Storage ||
+        this == ProductProblem.LegacyBlocked || this == ProductProblem.Unknown

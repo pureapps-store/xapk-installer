@@ -1,0 +1,169 @@
+package app.pwhs.core.install
+
+import com.android.apksig.internal.apk.AndroidBinXmlParser
+import java.nio.ByteBuffer
+
+internal const val APK_MANIFEST = "AndroidManifest.xml"
+private const val MANIFEST_BYTES = 2 * 1024 * 1024
+private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
+
+internal data class ApkMetadata(
+    val minSdk: Int?,
+    val targetSdk: Int?,
+    val splitRequired: Boolean,
+    val requiredSplitTypes: Set<String>,
+    val splitTypes: Set<String>,
+    val dependencies: Set<String>,
+    val nativeAbis: Set<String>,
+    val safeLabelResources: Boolean,
+    val launcherName: String? = null,
+)
+
+internal fun readApkMetadata(archive: PackageArchive): ApkMetadata {
+    val manifest = archive.entries.firstOrNull { it.name == APK_MANIFEST && !it.isDirectory }
+        ?: reject(PackageProblem.INVALID)
+    val parser = AndroidBinXmlParser(ByteBuffer.wrap(archive.read(manifest, MANIFEST_BYTES)))
+    var foundManifest = false
+    var inApplication = false
+    var applicationEnabled = true
+    var componentName: String? = null
+    var readingFilter = false
+    var mainAction = false
+    var frontDoorCategory = false
+    var launcherName: String? = null
+    var minSdk: Int? = 1
+    var targetSdk: Int? = 1
+    var splitRequired = false
+    var requiredTypes = emptySet<String>()
+    var providedTypes = emptySet<String>()
+    val features = mutableSetOf<String>()
+    while (parser.next() != AndroidBinXmlParser.EVENT_END_DOCUMENT) {
+        if (parser.eventType == AndroidBinXmlParser.EVENT_END_ELEMENT) {
+            when (parser.depth) {
+                2 -> inApplication = false
+                3 -> componentName = null
+                4 -> if (readingFilter) {
+                    if (launcherName == null && mainAction && frontDoorCategory) launcherName = componentName
+                    readingFilter = false
+                }
+            }
+        }
+        if (parser.eventType != AndroidBinXmlParser.EVENT_START_ELEMENT || parser.namespace.isNotEmpty()) continue
+        when {
+            parser.depth == 1 && parser.name == "manifest" -> {
+                foundManifest = true
+                requiredTypes = parser.splitTypes("requiredSplitTypes")
+                providedTypes = parser.splitTypes("splitTypes")
+                splitRequired = parser.attribute("isSplitRequired") == "true"
+            }
+            parser.depth == 2 && parser.name == "application" -> {
+                inApplication = true
+                applicationEnabled = parser.attribute("enabled") != "false"
+            }
+            parser.depth == 2 && parser.name == "uses-sdk" -> {
+                // Preview codenames cannot be compared as integer API levels.
+                val minimum = parser.attribute("minSdkVersion")
+                val target = parser.attribute("targetSdkVersion")
+                minSdk = if (minimum == null) 1 else minimum.toIntOrNull()
+                targetSdk = if (target == null) minSdk else target.toIntOrNull()
+            }
+            parser.depth == 2 && parser.name == "uses-split" -> {
+                features.add(parser.attribute("name")?.takeIf(String::isNotBlank) ?: reject(PackageProblem.INVALID))
+            }
+            inApplication && parser.depth == 3 && parser.name == "meta-data" -> {
+                if (parser.attribute("name") == "com.android.vending.splits.required" &&
+                    parser.attribute("value") == "true"
+                ) splitRequired = true
+            }
+            inApplication && parser.depth == 3 && parser.name in LAUNCH_COMPONENTS -> {
+                if (applicationEnabled && parser.attribute("enabled") != "false" &&
+                    parser.attribute("exported") != "false"
+                ) componentName = parser.attribute("name")
+            }
+            componentName != null && parser.depth == 4 && parser.name == "intent-filter" -> {
+                readingFilter = true
+                mainAction = false
+                frontDoorCategory = false
+            }
+            readingFilter && parser.depth == 5 && parser.name == "action" -> {
+                if (parser.attribute("name") == "android.intent.action.MAIN") mainAction = true
+            }
+            readingFilter && parser.depth == 5 && parser.name == "category" -> {
+                if (parser.attribute("name") in LAUNCH_CATEGORIES) frontDoorCategory = true
+            }
+        }
+    }
+    if (!foundManifest) reject(PackageProblem.INVALID)
+    val nativeAbis = archive.entries.asSequence().filter { it.name.startsWith("lib/") && it.name.endsWith(".so") }
+        .mapNotNull { entry -> entry.name.split('/').takeIf { it.size == 3 }?.get(1) }.toSet()
+    return ApkMetadata(
+        minSdk, targetSdk, splitRequired, requiredTypes, providedTypes, features, nativeAbis,
+        archive.entries.none { it.name == "resources.arsc" && it.size > 32 * MIB },
+        launcherName,
+    )
+}
+
+private val LAUNCH_COMPONENTS = setOf("activity", "activity-alias")
+private val LAUNCH_CATEGORIES = setOf("android.intent.category.LAUNCHER", "android.intent.category.INFO")
+
+internal fun launcherClassName(packageName: String, declaredName: String): String? {
+    val fullName = when {
+        declaredName.startsWith('.') -> packageName + declaredName
+        '.' !in declaredName -> "$packageName.$declaredName"
+        else -> declaredName
+    }
+    return fullName.takeIf { name ->
+        name.length <= 512 && name.split('.').all { segment ->
+            segment.isNotEmpty() && Character.isJavaIdentifierStart(segment[0]) &&
+                segment.drop(1).all(Character::isJavaIdentifierPart)
+        }
+    }
+}
+
+private fun AndroidBinXmlParser.attribute(name: String): String? {
+    for (index in 0 until attributeCount) {
+        if (getAttributeName(index) == name && getAttributeNamespace(index) == ANDROID_NS) {
+            return getAttributeStringValue(index)
+        }
+    }
+    return null
+}
+
+private fun AndroidBinXmlParser.splitTypes(name: String): Set<String> =
+    attribute(name)?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)?.toSet().orEmpty()
+
+internal fun isApplicableLanguage(
+    language: String,
+    configForSplit: String,
+    deviceLanguages: Set<String>,
+    features: Set<String>,
+): Boolean = language in deviceLanguages && (configForSplit.isEmpty() || configForSplit in features)
+
+// Android's NativeLibraryHelper.findSupportedAbi examines all selected APK handles together.
+// Explicit ABI configuration splits are selected separately for each module.
+internal fun supportsNativePayloads(selected: List<ApkMetadata>, deviceAbis: Set<String>): Boolean =
+    deviceAbis.isEmpty() || selected.all { it.nativeAbis.isEmpty() } ||
+        selected.any { it.nativeAbis.any(deviceAbis::contains) }
+
+internal fun validateSplitRequirements(
+    base: ApkMetadata,
+    selected: List<ApkMetadata>,
+    features: Set<String>,
+    configurationTargets: Set<String>,
+) {
+    val provided = selected.flatMap { it.splitTypes }.toSet()
+    if ((base.splitRequired && selected.size <= 1) || !features.containsAll(configurationTargets) ||
+        selected.any { !features.containsAll(it.dependencies) || !provided.containsAll(it.requiredSplitTypes) }
+    ) reject(PackageProblem.MISSING_SPLITS)
+}
+
+internal fun validateAssetPaths(packageName: String, assets: List<String>) {
+    val obbName = Regex("(?:main|patch)\\.[0-9]+\\.${Regex.escape(packageName)}\\.obb")
+    val names = mutableSetOf<String>()
+    for (path in assets) {
+        val name = path.substringAfterLast('/')
+        if (!obbName.matches(name) || (path != name && path != "Android/obb/$packageName/$name") ||
+            !names.add(name)
+        ) reject(PackageProblem.INVALID)
+    }
+}

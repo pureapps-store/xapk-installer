@@ -1,55 +1,21 @@
-*.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
-# Any module's build dir — /build alone only covered the root, so a new module
-# (tv-baselineprofile) leaked its outputs into git status.
+.gradle/
+.kotlin/
 **/build/
-/captures
-.externalNativeBuild
-.cxx
-local.properties
-.kotlin
-.gemini/
-.agents/
-/.idea/
-docs/github_report_*.md
-
-# Fastlane
-fastlane/report.xml
-fastlane/Preview.html
-fastlane/screenshots
-fastlane/test_output
-fastlane/README.md
-Gemfile.lock
-vendor/downloads/
-InstallerX-Revived-main
-# android-re: decompiled APKs and analysis output (large, regenerable)
-android-re-workspace/
-
-# Firebase config for the `play` flavor, TV, and Wear OS app — carries our project's API key and app id, and its
-# presence is what enables the play/firebase variants. Kept out of the public repo; CI writes it
-# from the GOOGLE_SERVICES_JSON secret. See docs/FIREBASE.md.
-app/src/play/google-services.json
-app/google-services.json
-tv/google-services.json
-tv/**/google-services.json
-wearos/google-services.json
-wearos/**/google-services.json
-.firebaserc
-firebase.json
-
-# CI staging dir for the store bundle attached to a GitHub Release
-/dist/
-
-# Signing properties
-key.properties
+**/local.properties
+.idea/
+*.iml
+.DS_Store
+/.codegraph/
+/.cursor/
+/brand.properties
+/key.properties
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.apk
+*.aab
+/release/*
+!/release/store-listing/
+/captures/
+/.handoff/
