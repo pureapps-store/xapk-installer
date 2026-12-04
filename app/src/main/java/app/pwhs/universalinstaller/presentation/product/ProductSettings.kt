@@ -23,7 +23,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -55,24 +58,53 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun ProductSettings(page: ProductPage.Settings, onAction: (ProductAction) -> Unit) {
+internal fun ProductSettings(page: ProductPage.Settings, onAction: (ProductAction) -> Unit, onRate: () -> Unit) {
+    var showLocalPrivacy by rememberSaveable { mutableStateOf(false) }
+    if (showLocalPrivacy) {
+        FullTextDialog(R.string.local_privacy_heading, stringResource(R.string.local_privacy_detail)) { showLocalPrivacy = false }
+    }
     ProductColumn {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             LibraryHeading(R.string.product_settings_appearance)
             ThemeChoices(page.theme) { onAction(ProductAction.SetTheme(it)) }
         }
-        SettingsGroup {
-            LibraryActionRow(R.string.product_apps, leadingIcon = {
-                Icon(painterResource(R.drawable.library_apps), null, Modifier.size(22.dp))
-            }) { onAction(ProductAction.ShowFiles) }
-            LibraryActionRow(R.string.product_history, leadingIcon = {
-                Icon(painterResource(R.drawable.library_history), null, Modifier.size(22.dp))
-            }) { onAction(ProductAction.ShowHistory) }
-            LibraryActionRow(R.string.product_help, leadingIcon = {
-                Icon(Icons.Outlined.Info, null, Modifier.size(22.dp))
-            }) { onAction(ProductAction.ShowHelp) }
-            if (ProductLink.Support in page.links) {
-                LibraryActionRow(R.string.product_support, external = true) { onAction(ProductAction.OpenLink(ProductLink.Support)) }
+        SettingsGroup(contentPadding = PaddingValues(0.dp)) {
+            SettingsToggleRow(R.string.product_show_installed_apps, page.showInstalledApps) {
+                onAction(ProductAction.SetShowInstalledApps(it))
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsToggleRow(R.string.product_show_system_apps, page.showSystemApps) {
+                onAction(ProductAction.SetShowSystemApps(it))
+            }
+        }
+        val hasSupport = ProductLink.Support in page.links
+        SettingsGroup(contentPadding = PaddingValues(0.dp)) {
+            LibraryActionRow(
+                R.string.product_settings_rate,
+                contentInsets = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp),
+                leadingIcon = { Icon(painterResource(R.drawable.product_rate_star), null, Modifier.size(22.dp)) },
+                onClick = onRate,
+            )
+            LibraryActionRow(
+                R.string.product_settings_share,
+                contentInsets = PaddingValues(horizontal = 12.dp),
+                leadingIcon = { Icon(Icons.Outlined.Share, null, Modifier.size(22.dp)) },
+            ) { onAction(ProductAction.ShareApp) }
+            LibraryActionRow(
+                R.string.product_help,
+                contentInsets = PaddingValues(horizontal = 12.dp),
+                leadingIcon = { Icon(Icons.Outlined.Info, null, Modifier.size(22.dp)) },
+            ) { onAction(ProductAction.ShowHelp) }
+            LibraryActionRow(
+                R.string.product_settings_feedback, external = true,
+                contentInsets = PaddingValues(start = 12.dp, end = 12.dp, bottom = if (hasSupport) 0.dp else 4.dp),
+                leadingIcon = { Icon(Icons.Outlined.Email, null, Modifier.size(22.dp)) },
+            ) { onAction(ProductAction.EmailFeedback) }
+            if (hasSupport) {
+                LibraryActionRow(
+                    R.string.product_support, external = true,
+                    contentInsets = PaddingValues(start = 12.dp, end = 12.dp, bottom = 4.dp),
+                ) { onAction(ProductAction.OpenLink(ProductLink.Support)) }
             }
         }
         AnalyticsPreference()
@@ -90,16 +122,32 @@ internal fun ProductSettings(page: ProductPage.Settings, onAction: (ProductActio
                 }
             }
             LibraryActionRow(R.string.product_open_source) { onAction(ProductAction.ShowLicenses) }
+            LibraryActionRow(R.string.local_privacy_heading) { showLocalPrivacy = true }
             if (ProductLink.Privacy in page.links) {
-                LibraryActionRow(R.string.product_privacy, external = true) { onAction(ProductAction.OpenLink(ProductLink.Privacy)) }
+                val label = if (stringResource(R.string.product_privacy_url) == "https://pureapps.com/privacy/") {
+                    R.string.website_privacy
+                } else R.string.product_privacy
+                LibraryActionRow(label, external = true) { onAction(ProductAction.OpenLink(ProductLink.Privacy)) }
             }
+            LibraryActionRow(R.string.product_terms) { onAction(ProductAction.ShowTerms) }
             if (ProductLink.Source in page.links) {
                 LibraryActionRow(R.string.product_source, external = true) { onAction(ProductAction.OpenLink(ProductLink.Source)) }
             }
-            if (ProductLink.Website in page.links) {
-                LibraryActionRow(R.string.product_website, external = true) { onAction(ProductAction.OpenLink(ProductLink.Website)) }
-            }
         }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(@StringRes label: Int, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().productFocusRing()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(vertical = 4.dp).heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -142,11 +190,14 @@ internal fun AnalyticsChoice(enabled: Boolean, onConsent: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
+private fun SettingsGroup(
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, color = colors.surface,
         border = BorderStroke(1.dp, colors.outlineVariant)) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), content = content)
+        Column(Modifier.padding(contentPadding), content = content)
     }
 }
 
@@ -206,12 +257,13 @@ internal fun LibraryActionRow(
     @StringRes label: Int,
     external: Boolean = false,
     showsArrow: Boolean = true,
+    contentInsets: PaddingValues = PaddingValues(0.dp),
     leadingIcon: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().productFocusRing().clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp)
-            .padding(vertical = 10.dp),
+        Modifier.fillMaxWidth().productFocusRing().clickable(role = Role.Button, onClick = onClick)
+            .padding(contentInsets).heightIn(min = 56.dp).padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -232,7 +284,7 @@ internal fun LibraryActionRow(
 }
 
 @Composable
-private fun LibraryHeading(@StringRes label: Int) {
+internal fun LibraryHeading(@StringRes label: Int) {
     Text(
         stringResource(label),
         modifier = Modifier.semantics { heading() },

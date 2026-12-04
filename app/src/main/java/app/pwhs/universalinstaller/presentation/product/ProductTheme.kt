@@ -2,6 +2,7 @@ package app.pwhs.universalinstaller.presentation.product
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -9,10 +10,14 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+
+internal val ColorScheme.packageMetadataColor: Color
+    get() = if (surface.luminance() >= 0.5f) Color(0xFF8E8E92) else onSurface
 
 // Allows a white label to retain contrast under Material's lighter press and focus layers.
 private val LightPrimary = Color(0xFF206E42)
@@ -115,10 +120,12 @@ private val ProductTypography = NativeTypography.copy(
     labelLarge = NativeTypography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp, textDirection = TextDirection.Content),
 )
 
+internal fun productColorScheme(darkTheme: Boolean): ColorScheme = if (darkTheme) Dark else Light
+
 @Composable
 fun PureAppsTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (darkTheme) Dark else Light,
+        colorScheme = productColorScheme(darkTheme),
         shapes = ProductShapes,
         typography = ProductTypography,
         content = content,

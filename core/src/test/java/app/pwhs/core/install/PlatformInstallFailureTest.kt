@@ -44,4 +44,12 @@ class PlatformInstallFailureTest {
         assertEquals(InstallUpdate(InstallStatus.Canceled),
             InstallFailure.Aborted("INSTALL_FAILED_ABORTED: User rejected permissions").asInstallUpdate())
     }
+
+    @Test
+    fun stalledConfirmationFallbackReturnsAsCanceled() {
+        assertEquals(InstallUpdate(InstallStatus.Canceled),
+            InstallFailure.Generic("Session 123456 is dead.").asInstallUpdate())
+        assertEquals(InstallUpdate(InstallStatus.Failed, InstallProblem.Other),
+            InstallFailure.Generic("Package installer failed").asInstallUpdate())
+    }
 }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PureAppsInstaller.PlatformStarting" parent="Theme.PureAppsInstaller">
+        <item name="android:windowSplashScreenBackground">@color/product_starting_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/product_launcher</item>
+    </style>
+    <style name="Theme.PureAppsInstaller.Starting" parent="Theme.PureAppsInstaller.PlatformStarting" />
+</resources>

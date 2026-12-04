@@ -6,15 +6,68 @@ import java.nio.ByteBuffer
 internal const val APK_MANIFEST = "AndroidManifest.xml"
 internal const val MANIFEST_BYTES = 2 * 1024 * 1024
 private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
-private val ANDROID_PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*")
+internal val ANDROID_PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*")
 
-internal fun readBaseApkPackageName(manifest: ByteArray): String? {
+internal data class ApkManifestPreview(
+    val identity: DevicePackagePreview,
+    val splitName: String?,
+    val featureSplit: Boolean,
+    val configForSplit: String?,
+    val splitRequired: Boolean,
+    val requiredSplitTypes: Set<String>,
+    val splitTypes: Set<String>,
+    val dependencies: Set<String>,
+)
+
+internal fun readApkManifestPreview(manifest: ByteArray, checkActive: () -> Unit): ApkManifestPreview? {
     val parser = AndroidBinXmlParser(ByteBuffer.wrap(manifest))
     while (parser.next() != AndroidBinXmlParser.EVENT_END_DOCUMENT) {
+        checkActive()
         if (parser.eventType != AndroidBinXmlParser.EVENT_START_ELEMENT) continue
         if (parser.depth != 1 || parser.name != "manifest" || parser.namespace.isNotEmpty()) return null
-        if (!parser.attribute("split", "").isNullOrEmpty()) return null
-        return parser.attribute("package", "")?.takeIf { it.length <= 255 && ANDROID_PACKAGE_NAME.matches(it) }
+        val packageName = parser.attribute("package", "")
+            ?.takeIf { it.length <= 255 && ANDROID_PACKAGE_NAME.matches(it) } ?: return null
+        val splitName = parser.attribute("split", "")?.takeUnless(String::isEmpty)
+        val featureSplit = parser.attribute("isFeatureSplit") == "true"
+        val configForSplit = parser.attribute("configForSplit", "")?.takeUnless(String::isEmpty)
+        val requiredTypes = parser.splitTypes("requiredSplitTypes")
+        val providedTypes = parser.splitTypes("splitTypes")
+        var splitRequired = parser.attribute("isSplitRequired") == "true"
+        val versionName = parser.attribute("versionName")
+        val versionCode = parser.attribute("versionCode")?.toLongOrNull()?.let { code ->
+            val major = parser.attribute("versionCodeMajor")?.toLongOrNull() ?: 0L
+            (major shl 32) or (code and 0xffffffffL)
+        }
+        val version = if (versionName == null) versionCode?.toString()
+            else safeDisplayFileName(versionName.take(160)).takeUnless { it?.startsWith('@') == true }
+        val dependencies = mutableSetOf<String>()
+        var inApplication = false
+        var minSdk: Int? = 1
+        while (parser.next() != AndroidBinXmlParser.EVENT_END_DOCUMENT) {
+            checkActive()
+            if (parser.eventType == AndroidBinXmlParser.EVENT_END_ELEMENT && parser.depth == 1) {
+                val identity = DevicePackagePreview(packageName, version, minSdk, versionCode = versionCode)
+                return ApkManifestPreview(identity, splitName, featureSplit, configForSplit, splitRequired,
+                    requiredTypes, providedTypes, dependencies)
+            }
+            if (parser.eventType != AndroidBinXmlParser.EVENT_START_ELEMENT || parser.namespace.isNotEmpty()) continue
+            when (parser.depth) {
+                2 -> {
+                    inApplication = parser.name == "application"
+                    if (parser.name == "uses-split") {
+                        parser.attribute("name")?.takeIf(String::isNotBlank)?.let(dependencies::add)
+                    }
+                    if (parser.name == "uses-sdk") {
+                        val minimum = parser.attribute("minSdkVersion")
+                        minSdk = if (minimum == null) 1 else minimum.toIntOrNull()
+                    }
+                }
+                3 -> if (inApplication && parser.name == "meta-data" &&
+                    parser.attribute("name") == "com.android.vending.splits.required" &&
+                    parser.attribute("value") == "true"
+                ) splitRequired = true
+            }
+        }
     }
     return null
 }

@@ -2,7 +2,7 @@
     <string name="analytics_label">مشاركة إحصاءات الاستخدام</string>
     <string name="analytics_optional">اختياري. يمكنك تغيير هذا الخيار في أي وقت من الإعدادات.</string>
     <string name="analytics_dialog_title">هل تريد مشاركة إحصاءات الاستخدام؟</string>
-    <string name="analytics_disclosure">يستخدم PureApps خدمة Plausible لحساب عدد مرات فتح التطبيق وزيارة الشاشات وتنفيذ إجراءات مثل اختيار ملف. يرسل التطبيق صيغ الملفات وأحجامها التقريبية ونتائج التثبيت والوقت التقريبي للفحص والتثبيت والأسباب العامة لتعذّره.\n\nتتلقى Plausible أيضًا عنوان IP وإصداري PureApps وAndroid. تبقى ملفاتك وأسماؤها وأسماء التطبيقات التي تثبّتها ومعرّفاتها على جهازك.</string>
+    <string name="analytics_disclosure">يستخدم PureApps Installer خدمة Plausible لحساب عدد مرات فتح التطبيق وزيارة الشاشات وتنفيذ إجراءات مثل اختيار ملف. يرسل التطبيق صيغ الملفات وأحجامها التقريبية ونتائج التثبيت والوقت التقريبي للفحص والتثبيت والأسباب العامة لتعذّره.\n\nتتلقى Plausible أيضًا عنوان IP وإصداري PureApps Installer وAndroid. تبقى ملفاتك وأسماؤها وأسماء التطبيقات التي تثبّتها ومعرّفاتها على جهازك.</string>
     <string name="analytics_allow">السماح بمشاركة الإحصاءات</string>
     <string name="analytics_decline">إبقاء المشاركة متوقفة</string>
 </resources>

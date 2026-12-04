@@ -33,13 +33,12 @@ Package providers, URI strings and flags, names, MIME types, APK and archive byt
 
 | Limit | Value |
 | --- | --- |
-| Total input in an inspection | 4 GiB minus one byte |
-| Declared expanded bytes per ZIP | 8 GiB |
+| Staged input and extracted APKs | Available private storage, with a reserve and checks during provider streaming |
 | Candidate APKs | 128 |
 | Entries | 512 per wrapper and 32,768 per APK |
 | ZIP directory, combined local ZIP metadata and APK signing block | 16 MiB, 16 MiB and 8 MiB |
 | APK manifest and XAPK JSON | 2 MiB and 256 KiB |
-| Compression ratio | 500 to 1 for an entry above 8 MiB uncompressed |
+| Compression ratio | 500 to 1 for APKs extracted from bundles above 8 MiB uncompressed |
 | Free-space cushion | 64 MiB in addition to expected copy or session bytes |
 
 Only single-volume, unencrypted ZIP entries using stored or deflated compression are supported. The parser rejects ZIP64, unrecognized inner package layouts and unrelated APK collections. The app reports detectable package conflicts before installation, with Android making the final decision for the installed version and certificate lineage. [Android package visibility](https://developer.android.com/training/package-visibility)

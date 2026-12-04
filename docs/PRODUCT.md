@@ -10,9 +10,9 @@ Someone with an Android package on their phone wants to identify the file, under
 
 ## Design direction
 
-Use the supplied PureApps Portal mark, white canvas, near-black system type, 20 dp gutters and green primary actions from the mobile catalog. The welcome illustration shows a folded app document in a green folder. It sits above the file action on a phone and beside it on a wide screen. Omit it when the viewport or text scale needs the space. Single-sheet and stacked-sheet icons distinguish files and bundles. Keep the format visible in text. A short press response and a rotating disclosure chevron give feedback while Android’s animation settings control timing. Home, Files and History share labeled navigation across phone and tablet layouts. At large font sizes Home puts file selection within immediate reach. On decision screens, give file identity, consequences and actions the most space. Keep the original file available and use plain language about an incomplete installation.
+Use the supplied PureApps Portal mark, white canvas, near-black system type, 20 dp gutters and green primary actions from the mobile catalog. Home uses the same layout from first launch onward, with Share and Settings in the header and file and folder actions in the content. Single-sheet and stacked-sheet icons distinguish files and bundles. Keep the format visible in text. A short press response and a rotating disclosure chevron give feedback while Android’s animation settings control timing. Home, Files and History share labeled navigation across phone and tablet layouts. At large font sizes Home puts file selection within immediate reach. On decision screens, give file identity, consequences and actions the most space. Keep the original file available and use plain language about an incomplete installation.
 
-Welcome, Home and Settings share an offline Help page. Three steps explain a first install. The FAQ groups package selection, installation and library questions. Open one answer at a time and return to the originating screen with Back.
+Settings opens an offline Help page. Three steps explain a first install. The FAQ groups package selection, installation and library questions. Open one answer at a time and return to Settings with Back.
 
 ## Accessibility
 

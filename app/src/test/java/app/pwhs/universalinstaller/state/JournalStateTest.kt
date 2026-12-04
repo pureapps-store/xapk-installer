@@ -16,6 +16,21 @@ class JournalStateTest {
     )
 
     @Test
+    fun firstInstallDateSurvivesFreshInstallAndJournalReloadForTheSameSigner() {
+        val original = KnownAppInstall("test.fixture", listOf("cert-a", "cert-b"), minSdk = 24, firstInstalledAtMillis = 100L)
+        val afterUninstall = JournalState().rememberAppInstall(original)
+        val restored = Json.decodeFromString(JournalState.serializer(), Json.encodeToString(JournalState.serializer(), afterUninstall))
+        val updated = restored.rememberAppInstall(original.copy(
+            signerFingerprints = listOf("cert-b", "cert-a"), minSdk = 28, firstInstalledAtMillis = 200L,
+        ))
+        val remembered = updated.knownAppInstall("test.fixture", listOf("cert-a", "cert-b"))
+        assertEquals(original.copy(minSdk = 28), remembered)
+        assertNull(updated.knownAppInstall("test.fixture", listOf("different-cert")))
+        assertNull(updated.knownAppInstall("test.other", original.signerFingerprints))
+        assertNull(updated.knownAppInstall("test.fixture", emptyList()))
+    }
+
+    @Test
     fun cannotBeginSecondOperationBeforeFirstCompletes() {
         val started = JournalState().begin(operation)
         assertThrows(IllegalStateException::class.java) { started.begin(operation.copy(id = "another")) }
@@ -34,6 +49,23 @@ class JournalStateTest {
     }
 
     @Test
+    fun uninstallHistoryPersistsWithInstallHistoryAndDeduplicatesResults() {
+        val installed = HistoryRecord(operation, 44, Outcome.Installed)
+        val uninstall = HistoryRecord(
+            operation.copy(id = "uninstall-id", fileId = null, selectedSplits = emptyList(), startedAt = 50),
+            51, Outcome.Uninstalled, iconPng = "aWNvbg==",
+        )
+        val active = operation.copy(id = "other-session", reinstall = true)
+        val combined = JournalState(history = listOf(installed), active = active).appendHistory(uninstall)
+
+        assertEquals(listOf(uninstall, installed), combined.history)
+        assertEquals(active, combined.active)
+        assertEquals(combined, combined.appendHistory(uninstall))
+        val saved = Json.encodeToString(JournalState.serializer(), combined)
+        assertEquals(combined, Json.decodeFromString(JournalState.serializer(), saved))
+    }
+
+    @Test
     fun confirmationCannotBeJournaledForTheWrongSession() {
         val bound = JournalState().begin(operation).bind(operation.id, "session-id")
         assertThrows(IllegalStateException::class.java) { bound.confirming(operation.id, "other-session") }
@@ -44,9 +76,13 @@ class JournalStateTest {
     fun olderRecordsRemainReadableWithoutPresentationMetadata() {
         val json = """{"files":[{"id":"a","uri":"content://fixture/a","filename":"a.apk","format":"APK","bytes":1,"selectedAt":2}],"history":[{"operation":{"id":"b","fileId":"a","label":"Notes","packageName":"demo.notes","selectedSplits":[],"expansionRequired":false,"startedAt":3},"endedAt":4,"outcome":"Installed"}]}"""
         val old = Json.decodeFromString(JournalState.serializer(), json)
+        assertFalse(old.hideInstalledApps)
+        assertFalse(old.showSystemApps)
         assertFalse(old.files.single().needsReselection)
         assertNull(old.history.single().operation.fileName)
         assertNull(old.history.single().operation.version)
+        assertFalse(old.history.single().operation.reinstall)
+        assertNull(old.history.single().iconPng)
         assertNull(old.history.single().failureProblem)
     }
 

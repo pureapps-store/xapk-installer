@@ -1,27 +1,35 @@
 package app.pwhs.core.install
 
+import com.android.apksig.util.DataSources
 import ru.solrudev.ackpine.compress.archivers.zip.ZipArchiveEntry
 import ru.solrudev.ackpine.compress.archivers.zip.ZipFile
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.io.DataInputStream
+import java.io.EOFException
 import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
-import java.io.RandomAccessFile
+import java.io.SequenceInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Locale
 import java.util.zip.CRC32
+import java.util.zip.Inflater
+import java.util.zip.InflaterInputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile as PlatformZipFile
 
 internal const val MIB = 1024L * 1024
-internal const val MAX_SOURCE_BYTES = 4 * 1024 * MIB - 1
-internal const val MAX_EXPANDED_BYTES = 8 * 1024 * MIB
-private const val MAX_DIRECTORY_BYTES = 16 * MIB
-private const val MAX_SIGNATURE_BYTES = 8 * MIB
+internal const val MAX_DIRECTORY_BYTES = 16 * MIB
+internal const val MAX_SIGNATURE_BYTES = 8 * MIB
 private const val MAX_COMPRESSION_RATIO = 500
+private const val ARCHIVE_TRANSFER_BUFFER = 256 * 1024
 private const val CENTRAL_FILE_HEADER_BYTES = 46
 private const val CENTRAL_FILE_HEADER_SIGNATURE = 0x02014b50
 private const val LOCAL_FILE_HEADER_BYTES = 30
@@ -34,22 +42,49 @@ private val APK_SIGNATURE_MAGIC = "APK Sig Block 42".toByteArray(Charsets.US_ASC
 /** Opens a package with bounds applied before either ZIP or Android metadata parsing. */
 internal class PackageArchive private constructor(
     private val archive: ZipFile,
+    private val channel: FileChannel,
     val entries: List<ZipArchiveEntry>,
 ) : Closeable {
 
-    fun read(entry: ZipArchiveEntry, maxBytes: Int): ByteArray {
+    /** Reads a stored APK's manifest before extraction. The extracted APK is still verified. */
+    fun storedApkPreview(entry: ZipArchiveEntry, checkActive: () -> Unit): DevicePackagePreview? {
+        val offset = entry.dataOffset
+        if (entry.method != ZipEntry.STORED || offset < 0 || entry.size > channel.size() - offset) return null
+        return readSeekableApkPreview(DataSources.asDataSource(channel, offset, entry.size), checkActive)
+    }
+
+    fun read(entry: ZipArchiveEntry, maxBytes: Int, checkActive: () -> Unit = {}): ByteArray {
         if (entry.size > maxBytes) reject(PackageProblem.TOO_LARGE)
         val output = ByteArrayOutputStream(entry.size.toInt())
-        stream(entry, output)
+        stream(entry, output, checkActive = checkActive)
         return output.toByteArray()
     }
 
-    fun openEntry(entry: ZipArchiveEntry): InputStream = archive.getInputStream(entry) ?: reject(PackageProblem.INVALID)
+    private fun openEntry(entry: ZipArchiveEntry): InputStream {
+        if (entry.method != ZipEntry.DEFLATED) return archive.getInputStream(entry) ?: reject(PackageProblem.INVALID)
+        val raw = archive.getRawInputStream(entry) ?: reject(PackageProblem.INVALID)
+        // The default inflater reads compressed input in 512-byte chunks. Match the transfer buffer
+        // so large, mostly incompressible APK payloads don't turn into thousands of tiny writes.
+        val padded = SequenceInputStream(raw, ByteArrayInputStream(byteArrayOf(0)))
+        return object : InflaterInputStream(padded, Inflater(true), ARCHIVE_TRANSFER_BUFFER) {
+            override fun close() {
+                try {
+                    super.close()
+                } finally {
+                    inf.end()
+                }
+            }
+        }
+    }
 
     fun extract(entry: ZipArchiveEntry, destination: File, checkActive: () -> Unit): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")
         destination.outputStream().use { output -> stream(entry, output, digest, checkActive) }
         return digest.digest()
+    }
+
+    fun copy(entry: ZipArchiveEntry, destination: File, checkActive: () -> Unit) {
+        destination.outputStream().use { output -> stream(entry, output, checkActive = checkActive) }
     }
 
     private fun stream(
@@ -60,9 +95,8 @@ internal class PackageArchive private constructor(
     ) {
         val crc = CRC32()
         var size = 0L
-        val stream = archive.getInputStream(entry) ?: reject(PackageProblem.INVALID)
-        stream.use { input ->
-            val buffer = ByteArray(64 * 1024)
+        openEntry(entry).use { input ->
+            val buffer = ByteArray(ARCHIVE_TRANSFER_BUFFER)
             while (true) {
                 checkActive()
                 val count = input.read(buffer)
@@ -80,13 +114,51 @@ internal class PackageArchive private constructor(
     override fun close() = archive.close()
 
     companion object {
-        fun open(file: File, maxEntries: Int, checkActive: () -> Unit = {}): PackageArchive = inspectAt(InvalidPackageStage.ARCHIVE) {
-            val count = readDirectoryCount(file, maxEntries, checkActive)
-            val stream = file.inputStream()
+        /** List previews need only the APK manifest. Selected packages still go through [open]. */
+        fun readApkPreviewManifest(file: File, maxEntries: Int, checkActive: () -> Unit): ByteArray? {
+            val count = FileInputStream(file).use {
+                readDirectoryCount(it.channel, maxEntries, checkActive, checkLocalHeaders = false)
+            }
+            checkActive()
+            return PlatformZipFile(file).use { archive ->
+                if (archive.size() != count) reject(PackageProblem.INVALID)
+                var manifest: ZipEntry? = null
+                for (entry in archive.entries()) {
+                    checkActive()
+                    if (entry.name.removeSuffix("/").equals(APK_MANIFEST, ignoreCase = true)) {
+                        if (manifest != null || entry.name != APK_MANIFEST) reject(PackageProblem.INVALID)
+                        manifest = entry
+                    }
+                }
+                val entry = manifest ?: return null
+                if (entry.size > MANIFEST_BYTES) reject(PackageProblem.TOO_LARGE)
+                if (entry.size <= 0) reject(PackageProblem.INVALID)
+                val bytes = ByteArray(entry.size.toInt())
+                DataInputStream(archive.getInputStream(entry)).use { input ->
+                    input.readFully(bytes)
+                    if (input.read() != -1) reject(PackageProblem.INVALID)
+                }
+                checkActive()
+                val checksum = CRC32().apply { update(bytes) }
+                if (checksum.value != entry.crc) reject(PackageProblem.INVALID)
+                bytes
+            }
+        }
+
+        fun open(file: File, maxEntries: Int, checkActive: () -> Unit = {}): PackageArchive =
+            inspectAt(InvalidPackageStage.ARCHIVE) { open(FileInputStream(file).channel, maxEntries, checkActive) }
+
+        /** Takes ownership of the channel, including when archive validation fails. */
+        fun open(input: FileChannel, maxEntries: Int, checkActive: () -> Unit): PackageArchive = inspectAt(InvalidPackageStage.ARCHIVE) {
+            val count: Int
+            val length: Long
             val archive = try {
-                ZipFile.builder().setFileChannel(stream.channel).get()
+                count = readDirectoryCount(input, maxEntries, checkActive)
+                length = input.size()
+                input.position(0)
+                ZipFile.builder().setFileChannel(input).get()
             } catch (error: Exception) {
-                stream.close()
+                input.close()
                 throw error
             }
             try {
@@ -94,8 +166,6 @@ internal class PackageArchive private constructor(
                 val names = HashMap<String, String>(count)
                 val caseVariants = HashSet<String>()
                 val apkPayload = archive.getEntry(APK_MANIFEST)?.isDirectory == false
-                val length = file.length()
-                var expanded = 0L
                 val members = archive.entries
                 while (members.hasMoreElements()) {
                     checkActive()
@@ -116,14 +186,15 @@ internal class PackageArchive private constructor(
                         entry.compressedSize > length || (entry.isDirectory && entry.size != 0L) ||
                         (entry.method == ZipEntry.STORED && entry.size != entry.compressedSize)
                     ) reject(PackageProblem.INVALID)
-                    if (entry.size > MAX_EXPANDED_BYTES - expanded ||
-                        (entry.size > 8 * MIB && entry.size > entry.compressedSize * MAX_COMPRESSION_RATIO)
+                    // APK assets pass through intact. Apply the expansion guard only to APK
+                    // members that PureApps can extract from an outer bundle.
+                    if (!apkPayload && entry.name.endsWith(".apk", ignoreCase = true) &&
+                        entry.size > 8 * MIB && entry.size > entry.compressedSize * MAX_COMPRESSION_RATIO
                     ) reject(PackageProblem.TOO_LARGE)
-                    expanded += entry.size
                     entries.add(entry)
                 }
                 if (entries.size != count) reject(PackageProblem.INVALID)
-                PackageArchive(archive, entries)
+                PackageArchive(archive, input, entries)
             } catch (error: Exception) {
                 archive.close()
                 throw error
@@ -133,16 +204,15 @@ internal class PackageArchive private constructor(
         // Length and entry count are screened in the fixed-size ZIP end record before the library
         // allocates a directory. Multidisk and ZIP64 are outside the supported, bounded format.
         private fun readDirectoryCount(
-            file: File,
+            input: FileChannel,
             maxEntries: Int,
             checkActive: () -> Unit,
-        ): Int = RandomAccessFile(file, "r").use { input ->
-            val length = input.length()
+            checkLocalHeaders: Boolean = true,
+        ): Int {
+            val length = input.size()
             if (length < END_RECORD_BYTES) reject(PackageProblem.INVALID)
-            if (length > MAX_SOURCE_BYTES) reject(PackageProblem.TOO_LARGE)
             val tail = ByteArray(minOf(length, END_RECORD_BYTES + 65_535L).toInt())
-            input.seek(length - tail.size)
-            input.readFully(tail)
+            input.readFullyAt(ByteBuffer.wrap(tail), length - tail.size)
             val bytes = ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN)
             val position = (tail.size - END_RECORD_BYTES downTo 0).firstOrNull { offset ->
                 bytes.getInt(offset) == END_RECORD_SIGNATURE &&
@@ -162,13 +232,13 @@ internal class PackageArchive private constructor(
             ) {
                 reject(PackageProblem.INVALID)
             }
-            checkDirectoryRecords(input, directoryOffset, absoluteEnd, count, checkActive)
+            if (checkLocalHeaders) checkDirectoryRecords(input, directoryOffset, absoluteEnd, count, checkActive)
             checkSigningBlock(input, directoryOffset)
-            count
+            return count
         }
 
         private fun checkDirectoryRecords(
-            input: RandomAccessFile,
+            input: FileChannel,
             start: Long,
             end: Long,
             count: Int,
@@ -184,15 +254,13 @@ internal class PackageArchive private constructor(
             repeat(count) {
                 checkActive()
                 if (position > end - header.size) reject(PackageProblem.INVALID)
-                input.seek(position)
-                input.readFully(header)
+                input.readFullyAt(bytes, position)
                 if (bytes.getInt(0) != CENTRAL_FILE_HEADER_SIGNATURE) reject(PackageProblem.INVALID)
                 val localOffset = bytes.unsignedInt(42)
                 if (localOffset > start - localHeader.size || !entryOffsets.add(localOffset)) {
                     reject(PackageProblem.INVALID)
                 }
-                input.seek(localOffset)
-                input.readFully(localHeader)
+                input.readFullyAt(localBytes, localOffset)
                 if (localBytes.getInt(0) != LOCAL_FILE_HEADER_SIGNATURE) reject(PackageProblem.INVALID)
                 val metadataSize = localBytes.unsignedShort(26) + localBytes.unsignedShort(28)
                 localMetadata += metadataSize
@@ -205,15 +273,21 @@ internal class PackageArchive private constructor(
             if (position != end) reject(PackageProblem.INVALID)
         }
 
-        private fun checkSigningBlock(input: RandomAccessFile, directoryOffset: Long) {
+        private fun checkSigningBlock(input: FileChannel, directoryOffset: Long) {
             if (directoryOffset < APK_SIGNATURE_FOOTER_BYTES) return
             val footer = ByteArray(APK_SIGNATURE_FOOTER_BYTES)
-            input.seek(directoryOffset - footer.size)
-            input.readFully(footer)
+            input.readFullyAt(ByteBuffer.wrap(footer), directoryOffset - footer.size)
             if (!footer.copyOfRange(8, footer.size).contentEquals(APK_SIGNATURE_MAGIC)) return
             val size = ByteBuffer.wrap(footer).order(ByteOrder.LITTLE_ENDIAN).long
             if (size < footer.size || size > directoryOffset - 8) reject(PackageProblem.INVALID)
             if (size > MAX_SIGNATURE_BYTES) reject(PackageProblem.TOO_LARGE)
+        }
+
+        private fun FileChannel.readFullyAt(buffer: ByteBuffer, offset: Long) {
+            buffer.clear()
+            while (buffer.hasRemaining()) {
+                if (read(buffer, offset + buffer.position()) <= 0) throw EOFException()
+            }
         }
 
         private const val ENCRYPTION_FLAGS = 0x2041

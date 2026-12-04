@@ -133,6 +133,10 @@ internal fun InstallFailure.asInstallUpdate(): InstallUpdate {
     if (reason != null) return InstallUpdate(InstallStatus.Failed, reason, code)
     // STATUS_FAILURE_ABORTED is also used for verifier errors. Handle those explicit reasons above.
     if (this is InstallFailure.Aborted) return InstallUpdate(InstallStatus.Canceled)
+    // Ackpine 0.25.4 uses this fallback when a dismissed confirmation leaves the session waiting.
+    if (this is InstallFailure.Generic && message?.matches(stalledConfirmationMessage) == true) {
+        return InstallUpdate(InstallStatus.Canceled)
+    }
     val fallback = when (this) {
         is InstallFailure.Blocked -> InstallProblem.Blocked
         is InstallFailure.Conflict -> InstallProblem.Conflict
@@ -144,6 +148,8 @@ internal fun InstallFailure.asInstallUpdate(): InstallUpdate {
     }
     return InstallUpdate(InstallStatus.Failed, fallback)
 }
+
+private val stalledConfirmationMessage = Regex("""Session [0-9]+ is dead\.""")
 
 // Only fixed platform identifiers from PackageManager.installStatusToString may leave the gateway.
 private val platformInstallReasons = mapOf(

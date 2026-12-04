@@ -17,7 +17,7 @@ val brand = Properties().apply {
 fun Properties.value(key: String): String = getProperty(key).orEmpty().trim()
 
 val productName = brand.value("appName").ifBlank { "PureApps Installer" }
-val productId = brand.value("applicationId").ifBlank { "com.example.installer" }
+val productId = brand.value("applicationId").ifBlank { "com.pureapps.installer" }
 val sharedAnalyticsSite = "pureapps.com"
 val releaseAnalyticsSite = brand.getProperty("plausibleSite", sharedAnalyticsSite).trim()
 val testAnalyticsSite = providers.gradleProperty("plausibleTestSite").orElse("").get()
@@ -81,7 +81,7 @@ val validateReleaseConfiguration = tasks.register("validateReleaseConfiguration"
     doLast {
         val problems = buildList {
             val appIdPattern = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")
-            if (!productId.matches(appIdPattern) || productId.startsWith("com.example.") ||
+            if (brand.value("applicationId").isBlank() || !productId.matches(appIdPattern) || productId.startsWith("com.example.") ||
                 productId == "app.pwhs.universalinstaller" || productId.endsWith(".debug") || productId.endsWith(".qa")
             ) add("Set the permanent, owner-approved applicationId in brand.properties.")
             if (brand.value("appName").length !in 1..30) add("Set the approved appName (1–30 characters).")
@@ -135,8 +135,8 @@ android {
         applicationId = productId
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = brand.value("versionCode").toIntOrNull()?.takeIf { it > 0 } ?: 10
-        versionName = brand.value("versionName").ifBlank { "1.6.0" }
+        versionCode = brand.value("versionCode").toIntOrNull()?.takeIf { it > 0 } ?: 11
+        versionName = brand.value("versionName").ifBlank { "1.6.1" }
         resValue("string", "app_name", productName)
         resValue("string", "product_name", productName)
         resValue("string", "product_privacy_url", brand.getProperty("privacyUrl", ""))
@@ -154,6 +154,7 @@ android {
     }
     buildTypes {
         debug {
+            resValue("string", "product_privacy_url", brand.value("privacyUrl").ifBlank { "https://pureapps.com/privacy/" })
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-dev"
             resValue("string", "app_name", "$productName (Dev)")

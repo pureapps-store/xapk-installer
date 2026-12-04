@@ -1,6 +1,6 @@
 # PureApps Installer
 
-Install an APK or XAPK you've downloaded on Android 7.0 or later. PureApps shows which app the file contains, lets you review the version and source, then opens Android’s own installation prompt. The installer works offline and keeps your original files.
+Install an APK or XAPK you've downloaded on Android 7.0 or later. PureApps Installer shows which app the file contains, lets you review the version and source, then opens Android’s own installation prompt. The installer works offline and keeps your original files.
 
 <p>
   <img src="release/store-listing/screenshots/phone/00-welcome.png" width="210" alt="Welcome screen with Choose a file and Browse a folder actions">
@@ -13,17 +13,17 @@ Install an APK or XAPK you've downloaded on Android 7.0 or later. PureApps shows
 ## Install an app file
 
 1. Open PureApps Installer and tap **Choose a file**. Pick a package from a source you trust. To find an app in a folder, tap **Browse a folder** and select its location.
-2. Check the app name, version and source on the review screen. If Android asks you to allow installation, use the settings button, review the permission and return to PureApps.
-3. Continue from the review screen, then tap **Install** or **Update** in Android’s prompt. PureApps shows the result and, if installation fails, explains what you can try next.
+2. Check the app name, version and source on the review screen. If Android asks you to allow installation, use the settings button, review the permission and return to PureApps Installer.
+3. Continue from the review screen, then tap **Install** or **Update** in Android’s prompt. PureApps Installer shows the result and, if installation fails, explains what you can try next.
 
-For a split release supplied as separate APKs, touch and hold the base APK in Android’s file picker, select its matching parts from the same release, and open them together. For step-by-step guidance in English or Arabic, tap **Help** on Welcome or Home.
+For a split release supplied as separate APKs, touch and hold the base APK in Android’s file picker, select its matching parts from the same release, and open them together. For step-by-step guidance in English or Arabic, open **Settings** and tap **Help**.
 
 ## Supported packages
 
 | What you have | How to use it |
 | --- | --- |
 | APK | Choose the signed APK directly. |
-| XAPK, APKS or APKM | Choose the archive. PureApps can install a compatible, unencrypted set containing one app and its matching parts. |
+| XAPK, APKS or APKM | Choose the archive. PureApps Installer can install a compatible, unencrypted set containing one app and its matching parts. |
 | XAPK with OBB expansion files | You can choose to install just the app. The expansion files still need to come from the publisher, and the app may need them to run. |
 | Android App Bundle (AAB) | Ask the publisher for a signed APK or a compatible split package for your device. |
 
@@ -48,13 +48,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Launch **PureApps Installer (Dev)**. The development build uses the Android debug key. The minified internal QA build is available through `./gradlew :app:assembleQa`. Production distribution requires an owner-signed build. [Release handoff](docs/RELEASE_HANDOFF.md)
 
-The direct-download APK offers file access on the welcome screen. After you grant access, **Apps** lists APKs and XAPKs found in shared storage. You can also choose files manually. Use `./gradlew :app:assembleDirect` with the owner signing configuration for the direct-download APK. The Google Play release uses the system file picker.
+The direct-download APK offers file access on the welcome screen. After you grant access, PureApps Installer scans shared storage for APKs and XAPKs each time you open or return to the app. The results appear in **Apps**. You can also choose files manually. Use `./gradlew :app:assembleDirect` with the owner signing configuration for the direct-download APK. The Google Play release uses the system file picker.
 
-In **Apps**, **Install** starts installation and **Uninstall** opens Android’s removal prompt for a matching installed app. Tap the file itself to review its package details. All builds use Android’s limited package visibility to recognize launcher apps and other installed packages visible to PureApps.
+In **Apps**, **Install** starts installation and **Uninstall** opens Android’s removal prompt for a matching installed app. Tap the file itself to review its package details. All builds use Android’s limited package visibility to recognize launcher apps and other installed packages visible to PureApps Installer.
 
 ## Optional usage analytics
 
-Release builds offer opt-in usage analytics for app opens, screen visits and installation outcomes. The release sends consented events to the shared `pureapps.com` Plausible dashboard with `xapk-installer-app=true`. Users can change their choice in Settings. Direct-download, Debug and QA builds omit Internet permission unless configured for a separate test destination. [Event catalog and dashboard setup](docs/ANALYTICS.md)
+Release builds offer opt-in usage analytics for app opens, screen visits and installation outcomes. The release sends consented events to the shared `pureapps.com` Plausible dashboard with `xapk-installer-app=true`. Users can change their choice in Settings. Direct-download, Debug and QA builds need a separate test destination to offer analytics. The in-app Terms of Service needs an Internet connection. [Event catalog and dashboard setup](docs/ANALYTICS.md)
 
 ## Run the checks
 

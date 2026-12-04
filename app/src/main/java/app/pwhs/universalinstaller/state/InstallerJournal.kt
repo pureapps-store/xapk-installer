@@ -2,6 +2,8 @@ package app.pwhs.universalinstaller.state
 
 import android.content.Context
 import android.util.AtomicFile
+import app.pwhs.universalinstaller.presentation.product.AppInstallSource
+import app.pwhs.universalinstaller.presentation.product.ArchiveDetails
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,10 +27,14 @@ internal data class SelectedFile(
     val addedAtMillis: Long? = null,
     val modifiedAtMillis: Long? = null,
     val packageName: String? = null,
+    val version: String? = null,
+    val minSdk: Int? = null,
+    val archiveDetails: ArchiveDetails? = null,
+    val versionCode: Long? = null,
 )
 
 @Serializable
-internal enum class Outcome { Installed, Partial, Failed, Canceled, Unknown }
+internal enum class Outcome { Installed, Partial, Failed, Canceled, Unknown, Uninstalled }
 
 @Serializable
 internal data class Operation(
@@ -50,7 +56,12 @@ internal data class Operation(
     val usageSource: String? = null,
     val usageFormat: String? = null,
     val firstUsageVisit: Boolean = false,
-)
+    val stagingId: String? = null,
+    val reinstall: Boolean = false,
+    val fileInstallSource: AppInstallSource? = null,
+) {
+    val stageId get() = stagingId ?: id
+}
 
 @Serializable
 internal data class HistoryRecord(
@@ -59,6 +70,15 @@ internal data class HistoryRecord(
     val outcome: Outcome,
     val resultCode: String? = null,
     val failureProblem: String? = null,
+    val iconPng: String? = null,
+)
+
+@Serializable
+internal data class KnownAppInstall(
+    val packageName: String,
+    val signerFingerprints: List<String>,
+    val minSdk: Int?,
+    val firstInstalledAtMillis: Long?,
 )
 
 @Serializable
@@ -67,6 +87,11 @@ internal data class JournalState(
     val history: List<HistoryRecord> = emptyList(),
     val active: Operation? = null,
     val theme: String = "System",
+    val hideInstalledApps: Boolean = false,
+    val showSystemApps: Boolean = false,
+    val appsFormatFilter: String? = null,
+    val appsPermissionSetupComplete: Boolean = false,
+    val knownAppInstalls: List<KnownAppInstall> = emptyList(),
 ) {
     /** Collapse only records which identify the same provider document. Preserve historical retries. */
     fun consolidateFiles(key: (String) -> String, persisted: Set<String>): JournalState {
@@ -105,7 +130,36 @@ internal data class JournalState(
     fun complete(record: HistoryRecord): JournalState {
         val current = active ?: return this
         if (current.id != record.operation.id || current.sessionId != record.operation.sessionId) return this
-        return copy(active = null, history = (listOf(record) + history).take(MAX_HISTORY))
+        return copy(active = null).appendHistory(record)
+    }
+
+    fun appendHistory(record: HistoryRecord): JournalState {
+        if (history.any { it.operation.id == record.operation.id }) return this
+        return copy(history = (listOf(record) + history).take(MAX_HISTORY))
+    }
+
+    fun completedInstall(packageName: String, lastUpdatedAt: Long): HistoryRecord? = history.firstOrNull { record ->
+        record.operation.packageName == packageName &&
+            (record.outcome == Outcome.Installed || record.outcome == Outcome.Partial) &&
+            lastUpdatedAt in record.operation.startedAt..record.endedAt
+    }
+
+    fun knownAppInstall(packageName: String, signerFingerprints: List<String>): KnownAppInstall? {
+        if (signerFingerprints.isEmpty()) return null
+        val signers = signerFingerprints.distinct().sorted()
+        return knownAppInstalls.firstOrNull { it.packageName == packageName && it.signerFingerprints == signers }
+    }
+
+    fun rememberAppInstall(install: KnownAppInstall): JournalState {
+        if (install.signerFingerprints.isEmpty() || (install.minSdk == null && install.firstInstalledAtMillis == null)) return this
+        val existing = knownAppInstall(install.packageName, install.signerFingerprints)
+        val merged = install.copy(
+            signerFingerprints = install.signerFingerprints.distinct().sorted(),
+            minSdk = install.minSdk ?: existing?.minSdk,
+            firstInstalledAtMillis = listOfNotNull(existing?.firstInstalledAtMillis, install.firstInstalledAtMillis).minOrNull(),
+        )
+        if (merged == existing) return this
+        return copy(knownAppInstalls = (listOf(merged) + knownAppInstalls.filterNot { it == existing }).take(MAX_HISTORY))
     }
 
     companion object {

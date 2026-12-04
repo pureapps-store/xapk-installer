@@ -1,10 +1,22 @@
-<resources>
-    <string name="refined_welcome">Install from a file</string>
-    <string name="refined_intro">Choose an app file. Review its details, then confirm in Android.</string>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="refined_browse_folder">Browse a folder</string>
-    <string name="device_access_explanation">Allow file access to find APK and XAPK packages on this device.</string>
+    <string name="apps_permissions_title">Permissions</string>
+    <string name="apps_permission_step_number">%1$d</string>
+    <string name="apps_permission_progress" tools:ignore="PluralsCandidate">%1$d of %2$d complete</string>
+    <string name="apps_show_apps">Show apps</string>
+    <string name="apps_show_apks">Show APKs</string>
+    <string name="apps_permission_allowed">Allowed</string>
+    <string name="device_access_title">Files access</string>
+    <string name="device_access_explanation">Finds only APK, XAPK, APKM, APK+, and APKS files.</string>
     <string name="device_access_grant">Allow file access</string>
+    <string name="install_access_title">Unknown sources</string>
+    <string name="install_access_explanation">Lets Android install the app package files you choose.</string>
+    <string name="install_access_grant">Allow installations</string>
     <string name="device_access_loading">Refreshing files</string>
+    <string name="device_access_scanning">Scanning for package files…</string>
     <string name="device_access_refresh">Refresh device files</string>
-    <string name="device_access_empty">No APK or XAPK files found</string>
+    <string name="device_access_empty">No app package files found</string>
+    <string name="local_privacy_heading">App data on this device</string>
+    <string name="local_privacy_detail">When you allow file access, the app can refresh its list on launch. It stores file names, locations, sizes, dates and app details privately on your device. The app does not upload this list. The last scan is kept between launches and refreshed as files change. After you revoke file access, reopening the app clears the scan index. To erase all local app data, including installation history, clear storage in Android settings.</string>
+    <string name="website_privacy">Website privacy policy</string>
 </resources>

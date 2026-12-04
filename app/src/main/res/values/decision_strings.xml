@@ -1,7 +1,5 @@
 <resources>
-    <string name="decision_permission_title">Allow installation requests</string>
     <string name="decision_assets_detail">The app may not open without these files.</string>
-    <string name="decision_source">From %1$s</string>
-    <string name="decision_help_pick">Tap “Browse a folder” and allow access to the folder you choose. PureApps lists packages directly inside it. To see packages in a subfolder, choose that folder instead.</string>
-    <string name="decision_help_legacy">If Android blocks the install, tap “Open security settings”. On Android 7, “Unknown sources” applies to the whole device. If you allow it, return to PureApps and review the file again.</string>
+    <string name="decision_help_pick">Tap “Browse a folder” and allow access to the folder you choose. PureApps Installer lists packages directly inside it. To see packages in a subfolder, choose that folder instead.</string>
+    <string name="decision_help_legacy">If Android blocks the install, tap “Open security settings”. On Android 7, “Unknown sources” applies to the whole device. If you allow it, return to PureApps Installer and review the file again.</string>
 </resources>

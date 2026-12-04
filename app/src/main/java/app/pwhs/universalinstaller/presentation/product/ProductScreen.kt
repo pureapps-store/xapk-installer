@@ -6,6 +6,7 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,17 +38,19 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -70,23 +73,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.pwhs.core.presentation.adaptive.FoldablePosture
@@ -98,13 +113,17 @@ fun ProductScreen(
     page: ProductPage,
     onAction: (ProductAction) -> Unit,
     modifier: Modifier = Modifier,
-    onWelcome: ((ProductAction) -> Unit)? = null,
-    showDeviceAccess: Boolean = false,
+    finishingUninstall: Boolean = false,
+    onFolderFormats: suspend (String) -> List<String> = { emptyList() },
 ) {
     val posture = LocalAdaptiveLayoutInfo.current.posture
     val density = LocalDensity.current
     val back = { onAction(ProductAction.Back) }
-    BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    val screen = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+    val inputLock = if (page is ProductPage.Files && page.showsLoadingIndicator && !page.initialScanInProgress) {
+        Modifier.blockAppsLoadingInput()
+    } else Modifier
+    BoxWithConstraints(screen.then(inputLock)) {
         var alignment = Alignment.TopStart
         val frame = when (posture) {
             is FoldablePosture.Book -> {
@@ -121,7 +140,47 @@ fun ProductScreen(
         }
         val wideNavigation = maxWidth >= 840.dp && density.fontScale < 1.5f && posture == FoldablePosture.Normal
         Box(Modifier.fillMaxSize(), contentAlignment = alignment) {
-            ProductPageContent(page, back, onAction, frame, wideNavigation, onWelcome, showDeviceAccess)
+            ProductPageContent(page, back, onAction, frame, wideNavigation, onFolderFormats)
+        }
+    }
+    if (finishingUninstall) UninstallProgressDialog()
+}
+
+@Composable
+private fun Modifier.blockAppsLoadingInput(): Modifier {
+    val loadingLabel = stringResource(R.string.device_access_loading)
+    return pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+            }
+        }
+    }.onPreviewKeyEvent { true }.clearAndSetSemantics {
+        contentDescription = loadingLabel
+        progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+        liveRegion = LiveRegionMode.Polite
+    }
+}
+
+@Composable
+private fun UninstallProgressDialog() {
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+    ) {
+        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Row(
+                Modifier.padding(24.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ProductAnimatedSpinner()
+                Text(
+                    stringResource(R.string.product_finishing_uninstall),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
         }
     }
 }
@@ -133,55 +192,53 @@ private fun ProductPageContent(
     onAction: (ProductAction) -> Unit,
     modifier: Modifier,
     wideNavigation: Boolean,
-    onWelcome: ((ProductAction) -> Unit)?,
-    showDeviceAccess: Boolean,
+    onFolderFormats: suspend (String) -> List<String>,
 ) {
     val tab = when (page) {
         is ProductPage.Home -> ProductTab.Home
-        is ProductPage.Files -> ProductTab.Files
+        is ProductPage.Files -> page.tab
         is ProductPage.History -> ProductTab.History
         else -> null
     }
     var searching by remember(tab, page is ProductPage.Picker) { mutableStateOf(false) }
+    var showRating by rememberSaveable(page::class) { mutableStateOf(false) }
+    // Keep the Apps position while viewing details, including activity recreation.
+    val appsListState = rememberLazyListState()
+    val apksListState = rememberLazyListState()
+    val onNavigationAction: (ProductAction) -> Unit = { action ->
+        if (action == ProductAction.ShowFiles ||
+            (action is ProductAction.SelectTab && action.tab == ProductTab.Files && tab != ProductTab.Files)
+        ) {
+            appsListState.requestScrollToItem(0)
+        }
+        if (action is ProductAction.SelectTab && action.tab == ProductTab.Apks && tab != ProductTab.Apks) {
+            apksListState.requestScrollToItem(0)
+        }
+        onAction(action)
+    }
     val typing = searching && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val tabBar: @Composable () -> Unit = {
-        if (tab != null && !typing) ProductTabBar(tab, wideNavigation) { onAction(ProductAction.SelectTab(it)) }
+        if (tab != null && !typing) ProductTabBar(tab, wideNavigation) { onNavigationAction(ProductAction.SelectTab(it)) }
     }
     val navigation: @Composable () -> Unit = { if (wideNavigation) tabBar() }
     val bottomBar: @Composable () -> Unit = { if (!wideNavigation) tabBar() }
     val pageState = rememberSaveableStateHolder()
     var previousPickerKey by rememberSaveable { mutableStateOf<String?>(null) }
     when (page) {
-        is ProductPage.Home -> if (onWelcome != null) {
-            pageState.SaveableStateProvider("welcome") {
-                ProductWelcome(onWelcome, { onAction(ProductAction.ShowHelp) }, modifier, showDeviceAccess)
-            }
-        } else {
-            pageState.SaveableStateProvider("home") {
-                ProductHome(onAction = onAction, modifier = modifier, recent = page.recent, feedback = page.feedback,
-                    navigation = navigation, bottomBar = bottomBar)
-            }
+        is ProductPage.Home -> pageState.SaveableStateProvider("home") {
+            ProductHome(
+                onAction = onNavigationAction, onRate = { showRating = true }, modifier = modifier, recent = page.recent,
+                feedback = page.feedback, storage = page.storage, navigation = navigation, bottomBar = bottomBar,
+            )
         }
-        is ProductPage.Files -> ProductFrame(R.string.product_apps, modifier,
-            navigation = navigation, bottomBar = bottomBar, editingText = typing,
-            headingTab = ProductTab.Files,
-            actions = {
-                if (page.deviceAccess == DeviceAccess.Ready || page.deviceAccess == DeviceAccess.Loading) {
-                    IconButton(
-                        onClick = { onAction(ProductAction.RefreshDeviceFiles) },
-                        enabled = page.deviceAccess == DeviceAccess.Ready,
-                        modifier = Modifier.productFocusRing(CircleShape),
-                    ) {
-                        Icon(Icons.Outlined.Refresh, stringResource(R.string.device_access_refresh))
-                    }
-                }
-            },
-        ) {
-            pageState.SaveableStateProvider("files") { ProductFiles(page, onAction, onSearchFocus = { searching = it }) }
+        is ProductPage.Files -> pageState.SaveableStateProvider("library/${page.tab.name}") {
+            ProductFiles(
+                page, onAction, modifier, navigation, bottomBar,
+                listState = if (page.tab == ProductTab.Apks) apksListState else appsListState,
+                onSearchFocus = { searching = it },
+            )
         }
-        is ProductPage.Picker -> ProductFrame(R.string.refined_browse_folder, modifier, back, editingText = typing,
-            compactTitle = { FolderHeading(page.folder, { onAction(ProductAction.ChangeFolder) }, { onAction(ProductAction.RefreshFolder) }) },
-        ) {
+        is ProductPage.Picker -> {
             LaunchedEffect(page.sessionKey) {
                 previousPickerKey?.takeIf { it != page.sessionKey }?.let { pageState.removeState("folder/$it") }
                 previousPickerKey = page.sessionKey
@@ -189,40 +246,104 @@ private fun ProductPageContent(
             pageState.SaveableStateProvider("folder/${page.sessionKey}") {
                 ProductPackagePicker(
                     folder = page.folder,
+                    breadcrumbs = page.breadcrumbs.ifEmpty { listOfNotNull(page.folder.label) },
+                    modifier = modifier,
+                    onCloseDirectory = { onAction(ProductAction.CloseDirectory) },
                     onBrowseDevice = { onAction(ProductAction.ChooseFile) },
                     onChooseFolder = { onAction(ProductAction.ChangeFolder) },
                     onFolderFile = { onAction(ProductAction.ChooseFolderFile(it)) },
+                    onEnterDirectory = { onAction(ProductAction.EnterDirectory(it)) },
+                    onOpenBreadcrumb = { onAction(ProductAction.OpenDirectoryBreadcrumb(it)) },
+                    onFolderFormats = onFolderFormats,
+                    onRequestDeviceAccess = { onAction(ProductAction.RequestDeviceAccess) },
+                    sharedStorage = page.sharedStorage,
                     onRefreshFolder = { onAction(ProductAction.RefreshFolder) },
-                    onSearchFocus = { searching = it },
                 )
             }
         }
-        is ProductPage.Reading -> ProductFrame(R.string.product_review, modifier, { onAction(ProductAction.Cancel) }) {
-            ProductReading(page.fileName, onAction)
-        }
-        is ProductPage.Review -> ProductFrame(R.string.product_review, modifier, back) {
-            ProductReviewContent(page, onAction)
-        }
-        is ProductPage.Progress -> ProductFrame(R.string.product_installation, modifier) {
-            ProductProgress(page, onAction)
-        }
-        is ProductPage.Result -> ProductFrame(
-            if (page.result.reviewFailure) R.string.product_review else R.string.product_installation, modifier, back,
-        ) {
-            ProductResultContent(page.result, onAction)
+        is ProductPage.Review, is ProductPage.Progress, is ProductPage.Result -> {
+            val progress = page as? ProductPage.Progress
+            val result = page as? ProductPage.Result
+            val review = (page as? ProductPage.Review)
+                ?: (progress?.review ?: result?.review)?.let { ProductPage.Review(it) }
+            val reviewing = page is ProductPage.Review
+            val headerReview = review?.packageReview?.takeUnless { it.systemApp }
+            val showBack = progress == null || (review != null && progress.phase != ProductPhase.StatusUnavailable)
+            ProductFrame(
+                R.string.product_review, modifier, back.takeIf { showBack }, backEnabled = progress == null,
+                actions = {
+                    if (headerReview != null) {
+                        if (!headerReview.packageName.isNullOrBlank()) {
+                            IconButton(
+                                onClick = { onAction(ProductAction.ViewOnPlayStore) },
+                                enabled = reviewing,
+                                modifier = Modifier.productFocusRing(CircleShape),
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.product_play_store),
+                                    contentDescription = stringResource(R.string.product_view_play_store),
+                                    tint = Color.Unspecified,
+                                )
+                            }
+                        }
+                        val label = when {
+                            headerReview.canSharePlayStoreLink -> R.string.product_share_play_store_link
+                            headerReview.canShare -> R.string.product_share_original
+                            else -> null
+                        }
+                        if (label != null) {
+                            PackageShareButton(
+                                stringResource(label),
+                                enabled = reviewing || (headerReview.canShare && !headerReview.canSharePlayStoreLink &&
+                                    result?.result?.reviewFailure == true),
+                            ) {
+                                onAction(ProductAction.ShareReviewedFile)
+                            }
+                        }
+                    }
+                },
+            ) {
+                when {
+                    review != null -> ProductReviewContent(review, onAction, progress, result?.result)
+                    progress != null -> ProductProgress(progress, onAction)
+                    result != null -> ProductResultContent(result.result, onAction)
+                }
+            }
         }
         is ProductPage.History -> ProductFrame(
-            R.string.product_history, modifier, navigation = navigation, bottomBar = bottomBar,
+            R.string.family_tab_history, modifier, navigation = navigation, bottomBar = bottomBar,
             headingTab = ProductTab.History,
             actions = { HistoryMenu(page.entries.isNotEmpty(), onAction) },
         ) {
             ProductHistory(page.entries, onAction)
         }
         is ProductPage.Settings -> ProductFrame(R.string.product_settings, modifier, back) {
-            pageState.SaveableStateProvider("settings") { ProductSettings(page, onAction) }
+            pageState.SaveableStateProvider("settings") { ProductSettings(page, onAction, onRate = { showRating = true }) }
         }
         ProductPage.Help -> ProductFrame(R.string.product_help, modifier, back) { ProductHelp() }
         ProductPage.Licenses -> ProductLicenses(modifier, back)
+        is ProductPage.Terms -> ProductFrame(
+            R.string.product_terms,
+            modifier,
+            onBack = { onAction(ProductAction.LeaveTermsForWebsite) },
+            backDescription = R.string.product_terms_back,
+        ) {
+            ProductTerms(page.uri) { onAction(ProductAction.OpenTermsLink(it)) }
+        }
+    }
+    if (showRating) {
+        ProductConfirmDialog(
+            title = R.string.product_rate_title,
+            message = R.string.product_rate_message,
+            confirm = R.string.product_rate_us,
+            dismiss = R.string.product_not_now,
+            titleIcon = painterResource(R.drawable.product_rate_star),
+            onDismiss = { showRating = false },
+            onConfirm = {
+                showRating = false
+                onAction(ProductAction.RateApp)
+            },
+        )
     }
 }
 
@@ -231,13 +352,14 @@ internal fun ProductFrame(
     @StringRes title: Int,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
-    brand: Boolean = false,
     editingText: Boolean = false,
+    avoidKeyboard: Boolean = editingText,
     navigation: @Composable () -> Unit = {},
     headingTab: ProductTab? = null,
-    compactTitle: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
+    backEnabled: Boolean = true,
+    @StringRes backDescription: Int = R.string.product_back,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -253,10 +375,11 @@ internal fun ProductFrame(
                     .windowInsetsPadding(systemInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (!editingText) BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (!editingText) BoxWithConstraints(
+                    Modifier.fillMaxWidth(), contentAlignment = Alignment.Center,
+                ) {
                     val compact = maxWidth < 840.dp
                     val toolbarWidth = if (compact) 600.dp else 1080.dp
-                    val markOnly = brand && maxWidth / LocalDensity.current.fontScale < 240.dp
                     val titleText = stringResource(title)
                     Row(
                         Modifier.widthIn(max = toolbarWidth).fillMaxWidth()
@@ -264,24 +387,16 @@ internal fun ProductFrame(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (onBack != null) {
-                            IconButton(onClick = onBack, modifier = Modifier.productFocusRing(CircleShape)) {
-                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.product_back))
+                            IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.productFocusRing(CircleShape)) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(backDescription))
                             }
                         }
-                        if (brand) Box(Modifier.padding(start = 8.dp)
-                            .then(if (markOnly) Modifier.semantics { contentDescription = titleText } else Modifier)) {
-                            ProductMark(31.dp)
-                        }
-                        Box(Modifier.weight(1f).padding(start = 8.dp, end = if (compactTitle == null) 8.dp else 0.dp),
-                            contentAlignment = Alignment.CenterStart) {
-                            if (compactTitle != null && compact) compactTitle()
-                            else if (!markOnly) Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                headingTab?.let { ProductTabIcon(it, tint = colors.onPrimaryContainer) }
-                                Text(titleText, style = MaterialTheme.typography.titleLarge)
-                            }
+                        Row(Modifier.weight(1f).padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            headingTab?.let { ProductTabIcon(it, tint = colors.onPrimaryContainer, inHeading = true) }
+                            Text(titleText, style = MaterialTheme.typography.titleLarge)
                         }
                         navigation()
                         actions()
@@ -293,35 +408,53 @@ internal fun ProductFrame(
     ) { insets ->
         Box(
             Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)
-                .then(if (editingText) Modifier.imePadding() else Modifier),
+                .then(if (avoidKeyboard) Modifier.imePadding() else Modifier),
             contentAlignment = Alignment.TopCenter,
         ) { content() }
     }
 }
 
 @Composable
-internal fun ProductHelpButton(onClick: () -> Unit) {
-    TextButton(onClick, modifier = Modifier.productFocusRing().heightIn(min = 48.dp)) {
-        Text(stringResource(R.string.product_help))
+private fun PackageShareButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(onClick, enabled = enabled, modifier = Modifier.productFocusRing(CircleShape)) {
+        Icon(Icons.Outlined.Share, label)
     }
 }
 
 @Composable
-internal fun ProductColumn(scrollState: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) {
+internal fun ProductColumn(
+    scrollState: ScrollState = rememberScrollState(),
+    maxWidth: Dp = productColumnMaxWidth,
+    horizontalPadding: Dp = productColumnHorizontalPadding,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
-        modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth()
-            .verticalScroll(scrollState).padding(horizontal = 20.dp, vertical = 20.dp),
+        modifier = Modifier.widthIn(max = maxWidth).fillMaxWidth()
+            .verticalScroll(scrollState).padding(horizontal = horizontalPadding, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
         content = content,
     )
 }
 
+internal val productColumnMaxWidth = 600.dp
+internal val productColumnHorizontalPadding = 20.dp
+
 @Composable
-internal fun ProductHeading(text: String, announce: Boolean = false) {
-    Text(text, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics {
-        heading()
-        if (announce) liveRegion = LiveRegionMode.Polite
-    })
+internal fun ProductHeading(
+    text: String, announce: Boolean = false, singleLine: Boolean = false,
+    style: TextStyle = MaterialTheme.typography.headlineMedium,
+) {
+    Text(
+        text,
+        style = if (singleLine) style.copy(lineHeight = TextUnit.Unspecified) else style,
+        maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+        overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip,
+        autoSize = if (singleLine) TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = style.fontSize) else null,
+        modifier = Modifier.semantics {
+            heading()
+            if (announce) liveRegion = LiveRegionMode.Polite
+        },
+    )
 }
 
 @Composable
@@ -336,26 +469,41 @@ internal fun ProductButton(
     enabled: Boolean = true,
     destructive: Boolean = false,
     forward: Boolean = false,
+    keepEnabledColors: Boolean = false,
+    @StringRes progressLabel: Int? = null,
     onClick: () -> Unit,
 ) {
+    val canClick = enabled && progressLabel == null
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val corner by animateDpAsState(
-        targetValue = if (enabled && pressed) 6.dp else 12.dp,
+        targetValue = if (canClick && pressed) 6.dp else 12.dp,
         animationSpec = tween(if (pressed) 90 else 140),
         label = "Button corner",
     )
     val shape = RoundedCornerShape(corner)
-    val colors = if (destructive) ButtonDefaults.buttonColors(
+    val buttonColors = if (destructive) ButtonDefaults.buttonColors(
         containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError,
     ) else ButtonDefaults.buttonColors()
+    val colors = when {
+        progressLabel != null -> buttonColors.withInstallingColors()
+        keepEnabledColors -> buttonColors.copy(
+            disabledContainerColor = buttonColors.containerColor,
+            disabledContentColor = buttonColors.contentColor,
+        )
+        else -> buttonColors
+    }
     Button(onClick, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp)
         .productFocusRing(shape, if (destructive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary),
-        shape = shape, enabled = enabled, colors = colors, interactionSource = interactions) {
-        Text(stringResource(label))
-        if (forward) {
-            Spacer(Modifier.width(8.dp))
-            Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp))
+        shape = shape, enabled = canClick, colors = colors, interactionSource = interactions) {
+        if (progressLabel != null) {
+            InstallingButtonContent(label, progressLabel)
+        } else {
+            Text(stringResource(label))
+            if (forward) {
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -369,6 +517,7 @@ internal fun ProductConfirmDialog(
     onConfirm: () -> Unit,
     @StringRes dismiss: Int = R.string.product_cancel,
     destructive: Boolean = false,
+    titleIcon: Painter? = null,
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(
@@ -384,7 +533,15 @@ internal fun ProductConfirmDialog(
                     Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    ProductHeading(stringResource(title))
+                    if (titleIcon == null) {
+                        ProductHeading(stringResource(title))
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(titleIcon, contentDescription = null, modifier = Modifier.size(22.dp))
+                            ProductHeading(stringResource(title), singleLine = true,
+                                style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp))
+                        }
+                    }
                     Text(stringResource(message), style = MaterialTheme.typography.bodyLarge)
                     ProductButton(confirm, destructive = destructive, onClick = onConfirm)
                     TextButton(
@@ -413,9 +570,10 @@ internal fun ProductMark(size: Dp) {
 }
 
 @Composable
-internal fun PackageMark(size: Dp, @DrawableRes icon: Int = R.drawable.product_package) {
+internal fun PackageMark(size: Dp, @DrawableRes icon: Int = R.drawable.product_package, showBackground: Boolean = true) {
     val colors = MaterialTheme.colorScheme
-    Surface(shape = MaterialTheme.shapes.small, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+    val background = if (showBackground) colors.primaryContainer else Color.Transparent
+    Surface(shape = MaterialTheme.shapes.small, color = background, contentColor = colors.onPrimaryContainer) {
         Box(Modifier.size(size), contentAlignment = Alignment.Center) {
             Icon(painterResource(icon), null, modifier = Modifier.size(size * 0.60f))
         }
@@ -439,6 +597,7 @@ internal fun Modifier.productFocusRing(
 @Composable
 private fun ProductTabBar(selected: ProductTab, wide: Boolean, onSelect: (ProductTab) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val tabIndication = if (wide) LocalIndication.current else null
     Column(if (wide) Modifier.width(300.dp) else Modifier.fillMaxWidth().background(colors.background)) {
         if (!wide) HorizontalDivider(color = colors.outlineVariant)
         val systemPadding = if (wide) Modifier else Modifier.windowInsetsPadding(
@@ -448,13 +607,15 @@ private fun ProductTabBar(selected: ProductTab, wide: Boolean, onSelect: (Produc
             .padding(horizontal = 8.dp, vertical = if (wide) 0.dp else 4.dp)) {
             ProductTab.entries.forEach { tab ->
                 val active = tab == selected
-                val label = stringResource(when (tab) {
-                    ProductTab.Home -> R.string.family_tab_home
-                    ProductTab.Files -> R.string.product_apps
-                    ProductTab.History -> R.string.family_tab_history
-                })
+                val label = stringResource(tab.title)
                 Column(
-                    Modifier.weight(1f).productFocusRing().selectable(active, role = Role.Tab) { onSelect(tab) }
+                    Modifier.weight(1f).productFocusRing().selectable(
+                        selected = active,
+                        interactionSource = null,
+                        indication = tabIndication,
+                        role = Role.Tab,
+                        onClick = { onSelect(tab) },
+                    )
                         .heightIn(min = 48.dp).padding(vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
@@ -481,10 +642,17 @@ private fun ProductTabBar(selected: ProductTab, wide: Boolean, onSelect: (Produc
 }
 
 @Composable
-private fun ProductTabIcon(tab: ProductTab, tint: Color = LocalContentColor.current) {
-    val size = Modifier.size(20.dp)
+private fun ProductTabIcon(tab: ProductTab, tint: Color = LocalContentColor.current, inHeading: Boolean = false) {
+    // The vectors leave different padding around their outlines inside the shared 20 dp slot.
+    val headingScale = when (tab) {
+        ProductTab.Home -> 1.14f
+        ProductTab.Apks -> 0.90f
+        ProductTab.Files, ProductTab.History -> 1f
+    }
+    val size = Modifier.size(20.dp).scale(if (inHeading) headingScale else 1f)
     when (tab) {
         ProductTab.Home -> Icon(Icons.Outlined.Home, null, size, tint = tint)
+        ProductTab.Apks -> Icon(painterResource(R.drawable.library_package_apk_outline), null, size, tint = tint)
         ProductTab.Files -> Icon(painterResource(R.drawable.library_apps), null, size, tint = tint)
         ProductTab.History -> Icon(painterResource(R.drawable.library_history), null, size, tint = tint)
     }

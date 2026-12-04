@@ -3,6 +3,7 @@ package app.pwhs.universalinstaller.presentation.product
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.pwhs.universalinstaller.R
 
@@ -32,22 +34,37 @@ internal fun DisclosureButton(
     @StringRes label: Int,
     expanded: Boolean,
     onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
     labelStyle: TextStyle = MaterialTheme.typography.titleMedium,
     leading: (@Composable () -> Unit)? = null,
+    chevronAtStart: Boolean = false,
+    showPressHighlight: Boolean = true,
+    horizontalPadding: Dp = 0.dp,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val state = stringResource(if (expanded) R.string.flow_expanded else R.string.flow_collapsed)
     val angle = animateFloatAsState(if (expanded) 180f else 0f, tween(160), label = "Disclosure chevron")
-    Row(
-        Modifier.fillMaxWidth().productFocusRing().clickable(role = Role.Button, onClick = onToggle)
-            .semantics { stateDescription = state }.heightIn(min = 56.dp).padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        leading?.invoke()
-        Text(stringResource(label), Modifier.weight(1f), style = labelStyle)
+    val chevron: @Composable () -> Unit = {
         Icon(
             Icons.Outlined.KeyboardArrowDown, null, Modifier.size(20.dp).graphicsLayer { rotationZ = angle.value },
             tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+    Row(
+        modifier.fillMaxWidth().productFocusRing().clickable(
+            interactionSource = null,
+            indication = if (showPressHighlight) LocalIndication.current else null,
+            role = Role.Button,
+            onClick = onToggle,
+        ).semantics { stateDescription = state }.heightIn(min = 56.dp)
+            .padding(horizontal = horizontalPadding, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (chevronAtStart) chevron()
+        leading?.invoke()
+        Text(stringResource(label), Modifier.weight(1f), style = labelStyle)
+        if (!chevronAtStart) chevron()
+        trailing?.invoke()
     }
 }

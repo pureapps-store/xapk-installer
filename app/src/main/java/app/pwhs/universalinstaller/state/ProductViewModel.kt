@@ -4,15 +4,19 @@ import android.app.Application
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.BidiFormatter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.pm.PackageInfoCompat
+import androidx.core.app.LocaleManagerCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
@@ -25,11 +29,16 @@ import app.pwhs.core.install.InstallUpdate
 import app.pwhs.core.install.InstalledRelation
 import app.pwhs.core.install.MAX_SELECTED_APKS
 import app.pwhs.core.install.PackageInspectionException
+import app.pwhs.core.install.PackageFormat
+import app.pwhs.core.install.PackageInspectionPreview
 import app.pwhs.core.install.PackageInspector
 import app.pwhs.core.install.PackagePlan
 import app.pwhs.core.install.PackageProblem
 import app.pwhs.core.install.SystemInstallGateway
-import app.pwhs.core.install.readDevicePackageName
+import app.pwhs.core.install.apkSignerFingerprints
+import app.pwhs.core.install.packageBundleFormats
+import app.pwhs.core.install.packageFileFormat
+import app.pwhs.core.install.readDevicePackagePreview
 import app.pwhs.core.install.safeDisplayFileName
 import app.pwhs.universalinstaller.analytics.AnalyticsDuration
 import app.pwhs.universalinstaller.analytics.AnalyticsEvent
@@ -43,7 +52,12 @@ import app.pwhs.universalinstaller.analytics.ProductAnalytics
 import app.pwhs.universalinstaller.BuildConfig
 import app.pwhs.universalinstaller.R
 import android.provider.DocumentsContract
+import app.pwhs.universalinstaller.presentation.product.AppInstallSource
+import app.pwhs.universalinstaller.presentation.product.HomeStorage
+import app.pwhs.universalinstaller.presentation.product.StorageSummary
+import app.pwhs.universalinstaller.presentation.product.ArchiveDetails
 import app.pwhs.universalinstaller.presentation.product.DeviceAccess
+import app.pwhs.universalinstaller.presentation.product.FileTypeFilter
 import app.pwhs.universalinstaller.presentation.product.ProductAction
 import app.pwhs.universalinstaller.presentation.product.ProductAssets
 import app.pwhs.universalinstaller.presentation.product.ProductFile
@@ -51,16 +65,21 @@ import app.pwhs.universalinstaller.presentation.product.ProductHistoryEntry
 import app.pwhs.universalinstaller.presentation.product.ProductLink
 import app.pwhs.universalinstaller.presentation.product.ProductOutcome
 import app.pwhs.universalinstaller.presentation.product.ProductPage
+import app.pwhs.universalinstaller.presentation.product.InstalledPermission
 import app.pwhs.universalinstaller.presentation.product.ProductPhase
 import app.pwhs.universalinstaller.presentation.product.ProductProblem
 import app.pwhs.universalinstaller.presentation.product.ProductRelation
 import app.pwhs.universalinstaller.presentation.product.ProductResult
 import app.pwhs.universalinstaller.presentation.product.ProductReview
 import app.pwhs.universalinstaller.presentation.product.ProductTab
+import app.pwhs.universalinstaller.presentation.product.newestPackageFirst
 import app.pwhs.universalinstaller.presentation.product.ProductTheme
+import app.pwhs.universalinstaller.presentation.product.encodeHistoryIcon
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -71,9 +90,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.io.IOException
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 internal sealed interface ProductEffect {
@@ -83,42 +105,58 @@ internal sealed interface ProductEffect {
     data object InstallSettings : ProductEffect
     data object SecuritySettings : ProductEffect
     data object LeaveInstaller : ProductEffect
-    data class Share(val file: SelectedFile) : ProductEffect
+    data class OpenPlayStore(val packageName: String? = null) : ProductEffect
+    data object ShareApp : ProductEffect
+    data object EmailFeedback : ProductEffect
+    data class SharePlayStoreLink(val packageName: String, val appLabel: String) : ProductEffect
+    data class Share(val uri: Uri, val format: String, val fileName: String, val appLabel: String? = null) : ProductEffect
+    data object ShareFileUnavailable : ProductEffect
+    data object ReinstallComplete : ProductEffect
     data class Export(val file: SelectedFile) : ProductEffect
-    data class OpenLink(val uri: Uri) : ProductEffect
+    data class OpenLink(val uri: Uri, val closeTermsOnReturn: Boolean = false) : ProductEffect
     data class OpenApp(val packageName: String, val activityName: String?) : ProductEffect
     data class UninstallApp(val packageName: String) : ProductEffect
+    data object FileLocationUnavailable : ProductEffect
+    data class GrantFileDeletion(val document: Uri) : ProductEffect
     data class CopyDiagnostic(val diagnostic: String) : ProductEffect
 }
 
-internal class ProductViewModel(
+internal class ProductViewModel @JvmOverloads constructor(
     private val app: Application,
     private val savedState: SavedStateHandle,
+    private val appsIndex: DeviceAppsIndex = DeviceAppsIndex(File(app.noBackupFilesDir, "device-apps-index.json")),
 ) : AndroidViewModel(app) {
-    private enum class Destination { Home, Files, History, Settings, Help, Licenses }
+    private enum class Destination {
+        Home, Apks, Files, History, Settings, Help, Licenses, Terms;
 
-    private sealed interface FileRequest {
-        data object Review : FileRequest
-        data object Install : FileRequest
-        data class Uninstall(val packageName: String) : FileRequest
+        val isLibrary get() = this == Apks || this == Files
     }
+
+    private enum class FileRequest { Review, Install }
+
+    private data class PendingFileDeletion(val file: ProductFile, val source: Uri, val document: Uri)
 
     private val inspector = PackageInspector(app)
     private val gateway = SystemInstallGateway(app)
+    private val ownSignerFingerprints by lazy {
+        installedPackageInfo(app.packageName, signingInfoFlag)?.apkSignerFingerprints().orEmpty().toSet()
+    }
     private val journal = InstallerJournal(app)
     private val resolver = app.contentResolver
 
     private val mutablePage = MutableStateFlow<ProductPage>(ProductPage.Home())
     val page = mutablePage.asStateFlow()
-    private val picker = PackagePickerSession(resolver, viewModelScope)
+    private val mutableFinishingUninstall = MutableStateFlow(false)
+    val finishingUninstall = mutableFinishingUninstall.asStateFlow()
+    private val picker = PackagePickerSession(app, viewModelScope)
     val pickerPage = picker.page
-    private val mutableTheme = MutableStateFlow(ProductTheme.System)
+    suspend fun folderFormats(id: String): List<String> = picker.folderFormats(id)
+    private val mutableTheme = MutableStateFlow<ProductTheme?>(null)
     val theme = mutableTheme.asStateFlow()
     private val pendingEffects = Channel<ProductEffect>(Channel.BUFFERED)
     val effects = pendingEffects.receiveAsFlow()
 
     private val links = listOfNotNull(
-        ProductLink.Website to "https://pureapps.com/".toUri(),
         app.getString(R.string.product_privacy_url).takeIf(String::isNotBlank)
             ?.let { ProductLink.Privacy to it.toUri() },
         app.getString(R.string.product_source_url).takeIf(String::isNotBlank)
@@ -132,8 +170,11 @@ internal class ProductViewModel(
     private val visit = AnalyticsVisit()
     private val startupComplete = MutableStateFlow(false)
     val initialized = startupComplete.asStateFlow()
+    private val mutableLaunchContentReady = MutableStateFlow(false)
+    val launchContentReady = mutableLaunchContentReady.asStateFlow()
     private val ready get() = startupComplete.value
     private var busy = false
+    private var pendingFileDeletion: PendingFileDeletion? = null
     private var unknownSession = false
     private val temporaryReadGrants = mutableSetOf<String>()
     private var persistedReadGrants = emptySet<String>()
@@ -142,14 +183,29 @@ internal class ProductViewModel(
     }?.takeIf { it.firstOrNull() == Destination.Home }?.toMutableList() ?: mutableListOf(Destination.Home)
     private val destination get() = route.last()
     private data class InspectionMeasurement(val epoch: Long, val source: AnalyticsSource, val startedAt: Long)
+    private data class ManualDeviceRefresh(val startedAt: TimeMark, val knownFiles: Set<String>)
     private var inspectionMeasurement: InspectionMeasurement? = null
     private var work: Job? = null
+    private var preparingInstalledShare: Job? = null
     private var deviceScan: Job? = null
+    private var scanningSharedStorage = false
+    private val devicePreviewDispatcher = Dispatchers.IO.limitedParallelism(2)
+    private var manualDeviceRefresh: ManualDeviceRefresh? = null
+    private var completedDeviceRefreshes = 0
+    private var newDeviceFileIds = emptySet<String>()
     private var deviceFiles = emptyMap<String, ProductFile>()
-    private var installedPackages = emptyMap<String, ImageBitmap?>()
-    private var installAfterSettings: UUID? = null
+    private var pendingDeviceFiles = emptyMap<String, ProductFile>()
+    private val listedDeviceFiles get() = pendingDeviceFiles.ifEmpty { deviceFiles }
+    private var initialAppsScanComplete = false
+    private var archiveSplitRequirementsIndexed = false
+    private var installedPackages: Map<String, InstalledAppPreview>? = null
+    private var launcherApps = emptyList<ProductFile>()
+    private data class InstalledStorage(val summary: StorageSummary, val largest: ProductFile?)
+    private var startupInstalledStorage: InstalledStorage? = null
     private var sessionObserver: Job? = null
     private var plan: PackagePlan? = null
+    private data class CachedReview(val plan: PackagePlan, val fileId: String, val configuration: String)
+    private val cachedReviews = linkedMapOf<Uri, CachedReview>()
     private var latestSources = emptyList<Uri>()
     private val latestSource get() = latestSources.singleOrNull()
     private var latestFileName: String? = null
@@ -169,9 +225,27 @@ internal class ProductViewModel(
     private val knownDocumentProviders = mutableMapOf<String, Boolean>()
 
     private val startup = viewModelScope.launch {
+        val homePreload = if (destination == Destination.Home) viewModelScope.async(Dispatchers.IO) {
+            val checkActive = currentCoroutineContext()::ensureActive
+            try {
+                readStartupInstalledStorage(checkActive)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: RuntimeException) {
+                null
+            }
+        } else null
         attempt {
             snapshot = journal.read()
             mutableTheme.value = runCatching { ProductTheme.valueOf(snapshot.theme) }.getOrDefault(ProductTheme.System)
+            restoreDeviceAppsIndex()
+            if (homePreload != null && installedPackages == null && snapshot.active == null) {
+                // Only the lightweight Home summary can hold the launch screen, and only briefly.
+                startupInstalledStorage = withTimeoutOrNull(HOME_PRELOAD_TIMEOUT_MILLIS) { homePreload.await() }
+                refreshAppsAfterScan()
+            }
+            homePreload?.cancel()
+            mutableLaunchContentReady.value = true
             refreshGrants()
             snapshot = journal.edit { state ->
                 val merged = state.consolidateFiles(::documentKey, persistedReadGrants)
@@ -182,10 +256,13 @@ internal class ProductViewModel(
             reconcileReadGrants()
             restoreSession()
             startupComplete.value = true
-            val activeId = snapshot.active?.id?.let(UUID::fromString)
+            val activeId = snapshot.active?.stageId?.let(UUID::fromString)
             val keep = listOfNotNull(activeId, plan?.operationId).toSet()
-            if (!unknownSession) inspector.prune(keep)
+            if (!unknownSession) viewModelScope.launch { attempt { inspector.prune(keep) } }
         }
+        homePreload?.cancel()
+        if (mutableTheme.value == null) mutableTheme.value = ProductTheme.System
+        mutableLaunchContentReady.value = true
     }
 
     fun analyticsEntry(source: AnalyticsSource) = visit.entry(source)
@@ -211,10 +288,15 @@ internal class ProductViewModel(
 
     private val currentScreen get() = visit.screen ?: (pickerPage.value ?: mutablePage.value).analyticsScreen()
 
-    fun document(uri: Uri?, flags: Int, fromPicker: Boolean = false, source: AnalyticsSource = AnalyticsSource.OPEN_WITH) =
-        documents(listOfNotNull(uri), flags, fromPicker, source)
+    fun document(
+        uri: Uri?, flags: Int, fromPicker: Boolean = false, source: AnalyticsSource = AnalyticsSource.OPEN_WITH,
+        mimeType: String? = null,
+    ) = documents(listOfNotNull(uri), flags, fromPicker, source, mimeType)
 
-    fun documents(sources: List<Uri>, flags: Int, fromPicker: Boolean = false, source: AnalyticsSource = AnalyticsSource.OPEN_WITH) {
+    fun documents(
+        sources: List<Uri>, flags: Int, fromPicker: Boolean = false, source: AnalyticsSource = AnalyticsSource.OPEN_WITH,
+        mimeType: String? = null,
+    ) {
         val retryPicker = fromPicker && savedState.remove<Boolean>(RETRY_PICKER) == true
         val relink = if (fromPicker) savedState.remove<String>(RELINK_FILE) else null
         if (sources.isEmpty()) {
@@ -239,7 +321,7 @@ internal class ProductViewModel(
             picker.close()
             if (sources.size == 1) temporaryReadGrants.add(sources.single().toString())
             val selectedFrom = if (retryPicker) AnalyticsSource.RETRY else if (fromPicker) AnalyticsSource.DOCUMENT else source
-            inspect(sources, flags, relink, source = selectedFrom)
+            inspect(sources, flags, relink, source = selectedFrom, sourceFormat = packageFormatFromMimeType(mimeType))
         }
     }
 
@@ -284,59 +366,190 @@ internal class ProductViewModel(
             inspectionMeasurement = null
             analytics.track(AnalyticsEvent.SELECTION_REJECTED, AnalyticsScreen.RESULT, reason = problem.analyticsReason())
             showFailure(problem, diagnostic, retry = false, reviewFailure = true)
-            oldPlan?.let { unconditionallyDiscard(it.operationId) }
+            oldPlan?.let { discardUnlessCached(it) }
         }
     }
 
-    fun installSettingsReturned() {
-        recordInstallSettingsReturn()
-        val autoInstallId = installAfterSettings
-        installAfterSettings = null
-        if (mutablePage.value is ProductPage.Review) plan?.let {
-            showReview(it)
-            if (autoInstallId == it.operationId && canInstall()) startInstall(acceptIncompleteData = false)
-        }
+    private fun requestInstallAccess(screen: AnalyticsScreen) {
+        savedState[PENDING_INSTALL_SETTINGS] = screen.name
+        if (!initialAppsScanComplete && DevicePackageFiles.hasAccess(app)) scanDeviceFiles()
+        emit(ProductEffect.InstallSettings)
     }
 
     private fun recordInstallSettingsReturn() {
-        val file = savedState.remove<String>(PENDING_INSTALL_SETTINGS) ?: return
-        analytics.track(AnalyticsEvent.PERMISSION_RETURNED, AnalyticsScreen.REVIEW,
+        val origin = savedState.remove<String>(PENDING_INSTALL_SETTINGS) ?: return
+        val screen = AnalyticsScreen.entries.firstOrNull { it.name == origin } ?: return
+        analytics.track(AnalyticsEvent.PERMISSION_RETURNED, screen,
             outcome = if (canInstall()) AnalyticsOutcome.GRANTED else AnalyticsOutcome.DENIED)
-        savedState[RETURNED_INSTALL_SETTINGS] = file
-        savedState[SETTINGS_RETURN_COUNT] = (savedState.get<Int>(SETTINGS_RETURN_COUNT) ?: 0) + 1
     }
 
     fun onBackground() {
         if (snapshot.active != null) leftForConfirmation = true
+        // Keep using the file access already granted while Android shows the install permission.
+        if (savedState.get<String>(PENDING_INSTALL_SETTINGS) == null || !DevicePackageFiles.hasAccess(app)) {
+            cancelDeviceScan()
+        }
     }
 
-    fun onForeground() {
+    fun onTermsBrowserOpened() {
+        if (mutablePage.value is ProductPage.Terms) savedState[RETURN_FROM_TERMS_BROWSER] = true
+    }
+
+    fun onForeground(activityResumed: Boolean = false) {
+        viewModelScope.launch { refreshForeground(activityResumed) }
+    }
+
+    private suspend fun refreshForeground(activityResumed: Boolean = false) {
+        startup.join()
+        if (!ready) return
+        if (activityResumed && savedState.remove<Boolean>(RETURN_FROM_TERMS_BROWSER) == true &&
+            mutablePage.value is ProductPage.Terms
+        ) {
+            back()
+        }
+        recordInstallSettingsReturn()
+        refreshGrants()
+        val current = mutablePage.value
+        if ((current !is ProductPage.Review || !current.inspecting) && current !is ProductPage.Progress &&
+            (DevicePackageFiles.enabled || destination.isLibrary || destination == Destination.Home)
+        ) scanDeviceFiles()
+        val folder = pickerPage.value?.takeIf { it.sharedStorage }?.folder
+        if (folder != null && folder.needsDeviceAccess == DevicePackageFiles.hasAccess(app)) picker.refresh()
+        when (current) {
+            is ProductPage.Review -> {
+                val review = current.packageReview
+                if (review.installedOnly && review.packageName?.let(::installedApplication) == null) showDestination()
+                else plan?.let { showReview(it, installedRelation = inspector.installedRelation(it)) }
+            }
+            is ProductPage.Progress -> if (leftForConfirmation && !unknownSession) {
+                leftForConfirmation = false
+                allowResume = true
+                showProgress()
+            }
+            is ProductPage.Files, is ProductPage.Home, is ProductPage.History -> showDestination()
+            else -> Unit
+        }
+    }
+
+    fun beginUninstallConfirmation(packageName: String): Boolean {
+        if (savedState.get<String>(UNINSTALL_TARGET) != null || mutableFinishingUninstall.value) return false
+        val review = (mutablePage.value as? ProductPage.Review)?.packageReview?.takeIf { it.packageName == packageName }
+        val preview = installedPackages?.get(packageName)
+        val launcher = launcherApps.firstOrNull { it.packageName == packageName }
+        val installed = installedPackageInfo(packageName, flags = signingInfoFlag)
+        val application = installed?.applicationInfo
+        if (application?.isSystemApp() == true || review?.systemApp == true ||
+            preview?.systemApp == true || launcher?.systemApp == true
+        ) return false
+        val label = review?.installedAppLabel ?: preview?.label ?: launcher?.installedAppLabel
+            ?: application?.let(::loadInstalledLabel) ?: review?.appLabel ?: packageName
+        val icon = review?.icon ?: preview?.icon ?: launcher?.installedIcon ?: application?.let(::loadInstalledIcon)
+        val version = installed?.let { safeDisplayFileName(it.versionName) ?: PackageInfoCompat.getLongVersionCode(it).toString() }
+        savedState[UNINSTALL_DETAILS] = Bundle().apply {
+            putString("id", UUID.randomUUID().toString())
+            putString("label", label)
+            putLong("startedAt", System.currentTimeMillis())
+            putString("version", version)
+            putString("iconPng", encodeHistoryIcon(icon))
+            putStringArrayList("signers", ArrayList(installed?.apkSignerFingerprints().orEmpty()))
+            putInt("minSdk", application?.minSdkVersion ?: 0)
+            putLong("firstInstalledAt", installed?.firstInstallTime ?: 0L)
+        }
+        savedState[UNINSTALL_TARGET] = packageName
+        return true
+    }
+
+    fun uninstallConfirmationFinished(succeeded: Boolean) {
+        val packageName = savedState.remove<String>(UNINSTALL_TARGET)
+        val details = savedState.remove<Bundle>(UNINSTALL_DETAILS)
+        if (!succeeded || packageName == null) {
+            onForeground()
+            return
+        }
+        val endedAt = System.currentTimeMillis()
+        mutableFinishingUninstall.value = true
         viewModelScope.launch {
-            startup.join()
-            if (!ready) return@launch
-            recordInstallSettingsReturn()
-            refreshGrants()
-            when (mutablePage.value) {
-                is ProductPage.Review -> plan?.let { showReview(it) }
-                is ProductPage.Progress -> if (leftForConfirmation && !unknownSession) {
-                    leftForConfirmation = false
-                    allowResume = true
-                    showProgress()
+            val shownAt = TimeSource.Monotonic.markNow()
+            try {
+                startup.join()
+                val removed = withContext(Dispatchers.IO) { installedApplication(packageName) == null }
+                cancelDeviceScan()
+                if (removed) {
+                    installedPackages = installedPackages?.minus(packageName)
+                    launcherApps = launcherApps.filterNot { it.packageName == packageName }
+                    recordUninstalledApp(packageName, details, endedAt)
                 }
-                is ProductPage.Files -> refreshDeviceFiles()
-                is ProductPage.Home, is ProductPage.History -> showDestination()
-                else -> Unit
+                refreshForeground()
+                delay(750.milliseconds - shownAt.elapsedNow())
+            } finally {
+                mutableFinishingUninstall.value = false
             }
         }
     }
 
+    private suspend fun recordUninstalledApp(packageName: String, details: Bundle?, endedAt: Long) {
+        val operation = Operation(
+            id = details?.getString("id") ?: UUID.randomUUID().toString(),
+            fileId = null, label = details?.getString("label") ?: packageName, packageName = packageName,
+            selectedSplits = emptyList(), expansionRequired = false,
+            startedAt = details?.getLong("startedAt", endedAt) ?: endedAt,
+            version = details?.getString("version"),
+        )
+        val record = HistoryRecord(operation, endedAt, Outcome.Uninstalled, iconPng = details?.getString("iconPng"))
+        val knownInstall = KnownAppInstall(
+            packageName, details?.getStringArrayList("signers").orEmpty(),
+            details?.getInt("minSdk")?.takeIf { it > 0 },
+            details?.getLong("firstInstalledAt")?.takeIf { it > 0 },
+        )
+        try {
+            snapshot = journal.edit { it.appendHistory(record).rememberAppInstall(knownInstall) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            setFeedback(R.string.state_uninstall_history_failed)
+        }
+    }
+
+    private suspend fun rememberViewedInstall(install: KnownAppInstall) {
+        if (snapshot.rememberAppInstall(install) === snapshot) return
+        try {
+            snapshot = journal.edit { it.rememberAppInstall(install) }
+        } catch (_: IOException) {
+            // Details remain readable if saving the local record fails.
+        }
+    }
+
     fun action(action: ProductAction) {
-        if (!ready && action !in setOf(ProductAction.Back, ProductAction.ChooseFile, ProductAction.ChooseFolder, ProductAction.ShowFiles, ProductAction.ShowHelp, ProductAction.RequestDeviceAccess)) return
+        if (!ready && action !is ProductAction.SelectTab &&
+            action !in setOf(ProductAction.Back, ProductAction.CloseDirectory, ProductAction.ChooseFile,
+                ProductAction.ChooseFolder, ProductAction.BrowseDirectory, ProductAction.ShowFiles, ProductAction.ShowHelp)
+        ) return
+        val filesPage = mutablePage.value as? ProductPage.Files
+        if (filesPage?.showsLoadingIndicator == true && action != ProductAction.Back && action != ProductAction.CloseDirectory &&
+            !(filesPage.initialScanInProgress && action is ProductAction.SelectTab)
+        ) return
         when (action) {
-            ProductAction.RequestDeviceAccess -> if (DevicePackageFiles.enabled) {
-                if (DevicePackageFiles.hasAccess(app)) action(ProductAction.ShowFiles) else emit(ProductEffect.RequestDeviceAccess)
+            ProductAction.RequestDeviceAccess -> if ((mutablePage.value as? ProductPage.Files)?.deviceAccess == DeviceAccess.NeedsPermission ||
+                pickerPage.value?.folder?.needsDeviceAccess == true
+            ) {
+                emit(ProductEffect.RequestDeviceAccess)
             }
-            ProductAction.RefreshDeviceFiles -> if (mutablePage.value is ProductPage.Files) refreshDeviceFiles(manual = true)
+            ProductAction.RequestInstallAccess -> if ((mutablePage.value as? ProductPage.Files)?.tab == ProductTab.Apks &&
+                !canInstall()
+            ) {
+                requestInstallAccess(AnalyticsScreen.FILES)
+            }
+            ProductAction.ShowAppsAfterPermissions -> {
+                val page = mutablePage.value as? ProductPage.Files
+                if (page?.showPermissionSetup == true && page.permissionsGranted && canInstall() &&
+                    (!DevicePackageFiles.enabled || DevicePackageFiles.hasAccess(app))
+                ) {
+                    changeJournal(transform = { it.copy(appsPermissionSetupComplete = true) })
+                }
+            }
+            ProductAction.RefreshDeviceFiles -> if ((mutablePage.value as? ProductPage.Files)?.showPermissionSetup == false) {
+                refreshDeviceFiles(manual = true)
+            }
             ProductAction.ChooseFile -> viewModelScope.launch {
                 startup.join()
                 if (ready && !busy && snapshot.active == null && !unknownSession) {
@@ -347,29 +560,53 @@ internal class ProductViewModel(
             ProductAction.ChooseFolder, ProductAction.ChangeFolder -> viewModelScope.launch {
                 startup.join()
                 if (ready && !busy && snapshot.active == null && !unknownSession) {
-                    if (action == ProductAction.ChooseFolder && picker.hasTree) picker.open() else chooseFolder()
+                    when {
+                        action == ProductAction.ChangeFolder && pickerPage.value?.sharedStorage == true -> picker.showStorageLocations()
+                        action == ProductAction.ChooseFolder && picker.hasTree -> picker.open()
+                        else -> chooseFolder()
+                    }
                 }
             }
+            ProductAction.BrowseDirectory -> viewModelScope.launch {
+                startup.join()
+                if (ready && !busy && snapshot.active == null && !unknownSession) {
+                    if (DevicePackageFiles.enabled) picker.openSharedStorage()
+                    else if (picker.hasTree) picker.open() else chooseFolder()
+                }
+            }
+            is ProductAction.EnterDirectory -> picker.enterDirectory(action.id)
+            is ProductAction.OpenDirectoryBreadcrumb -> picker.openBreadcrumb(action.index)
+            ProductAction.CloseDirectory -> picker.close()
             ProductAction.RefreshFolder -> if (pickerPage.value != null) {
-                if (picker.hasTree) picker.refresh() else chooseFolder()
+                if (picker.hasTree || picker.isSharedStorage) picker.refresh() else chooseFolder()
             }
             is ProductAction.ChooseFolderFile -> picker.selectedUri(action.documentId)?.let { uri ->
+                if (busy || snapshot.active != null || unknownSession) return
                 // Use this selected child's temporary read access. Never persist a tree grant.
-                val label = pickerPage.value?.folder?.label
+                val folder = pickerPage.value?.folder
+                val preview = listedDeviceFiles[uri.toString()]?.let(::fileReviewPreview)
+                    ?: folder?.files?.firstOrNull { it.id == action.documentId }?.let { file ->
+                        ProductReview(file.name, file.name, null, file.format, file.sizeBytes, fileLocation = folder.label)
+                    }
+                if (mutablePage.value is ProductPage.Review) back()
                 returnToFolder = true
                 picker.close()
-                temporaryReadGrants.add(uri.toString())
-                inspect(uri, sourceLabel = label, source = AnalyticsSource.FOLDER)
+                if (!DevicePackageFiles.owns(app, uri)) temporaryReadGrants.add(uri.toString())
+                inspect(uri, sourceLabel = folder?.label, source = AnalyticsSource.FOLDER, initialReview = preview)
             }
-            ProductAction.Back -> if (pickerPage.value != null) picker.close() else back()
+            ProductAction.Back -> if (pickerPage.value != null) picker.back() else back()
             ProductAction.Done -> back()
-            is ProductAction.SelectTab -> selectTab(action.tab)
+            is ProductAction.SelectTab -> viewModelScope.launch {
+                startup.join()
+                if (ready) selectTab(action.tab)
+            }
             ProductAction.ShowFiles -> viewModelScope.launch {
                 startup.join()
                 if (ready) navigate(Destination.Files)
             }
             ProductAction.ShowHistory -> navigate(Destination.History)
             ProductAction.ShowSettings -> navigate(Destination.Settings)
+            ProductAction.EmailFeedback -> if (mutablePage.value is ProductPage.Settings) emit(ProductEffect.EmailFeedback)
             ProductAction.ShowHelp -> viewModelScope.launch {
                 startup.join()
                 // A restored install can replace the initial Home page while the journal loads.
@@ -378,21 +615,33 @@ internal class ProductViewModel(
                 }
             }
             ProductAction.ShowLicenses -> navigate(Destination.Licenses)
+            ProductAction.ShowTerms -> if (mutablePage.value is ProductPage.Settings) navigate(Destination.Terms)
+            ProductAction.LeaveTermsForWebsite -> if (mutablePage.value is ProductPage.Terms &&
+                savedState.get<Boolean>(RETURN_FROM_TERMS_BROWSER) != true
+            ) {
+                emit(ProductEffect.OpenLink("https://pureapps.com/".toUri(), closeTermsOnReturn = true))
+            }
+            is ProductAction.OpenTermsLink -> if (mutablePage.value is ProductPage.Terms) {
+                emit(ProductEffect.OpenLink(action.uri))
+            }
             is ProductAction.OpenFile -> openFile(action.id)
-            is ProductAction.InstallFile -> requestFileAction(action.id, install = true)
-            is ProductAction.UninstallFile -> requestFileAction(action.id, install = false)
-            is ProductAction.ShareFile -> withFile(action.id) { emit(ProductEffect.Share(it)) }
-            is ProductAction.ExportFile -> withFile(action.id) { emit(ProductEffect.Export(it)) }
-            is ProductAction.RemoveFile -> removeFile(action.id)
-            is ProductAction.Retry -> retry(action.historyId)
-            ProductAction.Install -> startInstall(acceptIncompleteData = false)
-            ProductAction.InstallWithoutData -> startInstall(acceptIncompleteData = true)
-            ProductAction.OpenInstallSettings -> if ((mutablePage.value as? ProductPage.Review)?.permissionNeeded == true) {
-                savedState.get<String>(REVIEW_FILE)?.let { file ->
-                    savedState[PENDING_INSTALL_SETTINGS] = file
-                    emit(ProductEffect.InstallSettings)
+            is ProductAction.InstallFile -> requestFileInstall(action.id)
+            is ProductAction.ShareFile -> shareFile(action.id)
+            ProductAction.ShareReviewedFile -> shareReviewedFile()
+            ProductAction.ViewOnPlayStore -> {
+                val review = (mutablePage.value as? ProductPage.Review)?.packageReview ?: return
+                val packageName = review.packageName
+                if (!review.systemApp && !packageName.isNullOrBlank()) {
+                    emit(ProductEffect.OpenPlayStore(packageName))
                 }
             }
+            is ProductAction.ExportFile -> withFile(action.id) { emit(ProductEffect.Export(it)) }
+            is ProductAction.RemoveFile -> removeFile(action.id)
+            is ProductAction.DeleteFile -> deleteFile(action)
+            is ProductAction.Retry -> retry(action.historyId)
+            ProductAction.Install, ProductAction.OpenReviewedApp, ProductAction.UninstallReviewedApp -> requestReviewedAction(action)
+            ProductAction.InstallWithoutData -> startInstall(acceptIncompleteData = true)
+            ProductAction.OpenFileLocation -> openReviewFileLocation()
             ProductAction.OpenSecuritySettings -> if (Build.VERSION.SDK_INT < 26 &&
                 (mutablePage.value as? ProductPage.Result)?.result?.problem == ProductProblem.LegacyBlocked
             ) emit(ProductEffect.SecuritySettings)
@@ -406,10 +655,26 @@ internal class ProductViewModel(
             ProductAction.Cancel -> cancel()
             ProductAction.OpenInstalledApp -> latestRecord?.takeIf { it.outcome == Outcome.Installed }
                 ?.operation?.let { emit(ProductEffect.OpenApp(it.packageName, it.launchActivity)) }
-            ProductAction.ClearHistory -> changeJournal(transform = { it.copy(history = emptyList()) },
+            ProductAction.ClearHistory -> changeJournal(transform = { it.copy(history = emptyList(), knownAppInstalls = emptyList()) },
                 after = { analytics.track(AnalyticsEvent.HISTORY_CLEARED, AnalyticsScreen.HISTORY) })
+            is ProductAction.SetFileTypeFilter -> {
+                val files = mutablePage.value as? ProductPage.Files ?: return
+                if (files.tab == ProductTab.Apks && files.typeFilter != action.filter) {
+                    changeJournal(transform = { it.copy(appsFormatFilter = action.filter.format) })
+                }
+            }
             is ProductAction.SetTheme -> changeJournal(transform = { it.copy(theme = action.mode.name) })
+            is ProductAction.SetShowInstalledApps -> changeJournal(transform = { it.copy(hideInstalledApps = !action.show) })
+            is ProductAction.SetShowSystemApps -> changeJournal(
+                transform = { it.copy(showSystemApps = action.show) },
+                after = {
+                    cancelDeviceScan()
+                    scanDeviceFiles()
+                },
+            )
             is ProductAction.OpenLink -> links[action.link]?.let { emit(ProductEffect.OpenLink(it)) }
+            ProductAction.RateApp -> emit(ProductEffect.OpenPlayStore())
+            ProductAction.ShareApp -> emit(ProductEffect.ShareApp)
             ProductAction.CopyDiagnostic -> lastDiagnostic?.let { emit(ProductEffect.CopyDiagnostic(it)) }
             ProductAction.DismissFeedback -> {
                 savedState.remove<String>(FEEDBACK)
@@ -472,7 +737,7 @@ internal class ProductViewModel(
                     }.getOrNull()
                     safeDisplayFileName(name) ?: file.filename
                 }
-                analytics.track(AnalyticsEvent.FILE_EXPORTED, currentScreen, file.analyticsFormat())
+                analytics.track(AnalyticsEvent.FILE_EXPORTED, currentScreen, file.format.analyticsFormat())
                 setFeedback(R.string.state_exported, outputName)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -487,65 +752,188 @@ internal class ProductViewModel(
         restoringReview: Boolean = false,
         source: AnalyticsSource = AnalyticsSource.LIBRARY,
         request: FileRequest = FileRequest.Review,
-    ) = inspect(listOf(uri), flags, relinkFileId, sourceLabel, restoringReview, source, request)
+        initialReview: ProductReview? = null,
+        alternateArchive: Boolean = false,
+    ) = inspect(listOf(uri), flags, relinkFileId, sourceLabel, restoringReview, source, request, initialReview, alternateArchive)
 
     private fun inspect(
         sources: List<Uri>, flags: Int = 0, relinkFileId: String? = null, sourceLabel: String? = null,
         restoringReview: Boolean = false,
         source: AnalyticsSource = AnalyticsSource.LIBRARY,
         request: FileRequest = FileRequest.Review,
+        initialReview: ProductReview? = null,
+        alternateArchive: Boolean = false,
+        sourceFormat: String? = null,
     ) {
         if (busy || snapshot.active != null || unknownSession) return
         busy = true
+        manualDeviceRefresh = null
         latestSources = sources
         val uri = sources.singleOrNull()
         val key = uri?.let { documentKey(it.toString()) }
         val previous = if (key == null) null else snapshot.files.firstOrNull { documentKey(it.uri) == key }
-        val recordInspection = !restoringReview && request !is FileRequest.Uninstall
+        val recordInspection = !restoringReview
         inspectionMeasurement = if (!recordInspection) null else analytics.consentEpoch()?.let {
             InspectionMeasurement(it, source, SystemClock.elapsedRealtime())
         }
-        if (!restoringReview) {
-            if (recordInspection) analytics.track(AnalyticsEvent.INSPECTION_STARTED, AnalyticsScreen.INSPECTION, source = source)
-            savedState.remove<String>(PENDING_INSTALL_SETTINGS)
-            savedState.remove<String>(RETURNED_INSTALL_SETTINGS)
-            savedState.remove<Int>(SETTINGS_RETURN_COUNT)
-        }
-        latestFileName = if (uri == null) app.getString(R.string.state_selected_apks, sources.size) else previous?.filename
+        if (recordInspection) analytics.track(AnalyticsEvent.INSPECTION_STARTED, AnalyticsScreen.INSPECTION, source = source)
+        latestFileName = if (uri == null) app.getString(R.string.state_selected_apks, sources.size)
+            else initialReview?.fileName ?: previous?.filename
         latestRecord = null
         lastDiagnostic = null
-        mutablePage.value = ProductPage.Reading(latestFileName)
+        val previewName = latestFileName?.takeIf { uri != null }
+        val preview = initialReview ?: ProductReview(
+            appLabel = previewName ?: app.getString(R.string.product_selected_package),
+            fileName = previewName.orEmpty(),
+            packageName = previous?.let(::savedPackageName),
+            format = if (uri == null) "APK SET" else previous?.format?.replace('_', ' ') ?: sourceFormat.orEmpty(),
+            sizeBytes = previous?.bytes,
+            version = previous?.version,
+            minSdk = previous?.minSdk,
+            addedAtMillis = previous?.addedAtMillis,
+            modifiedAtMillis = previous?.modifiedAtMillis,
+            fileLocation = sourceLabel ?: previous?.sourceLabel,
+        )
+        val systemApp = preview.systemApp || preview.packageName?.let(::isInstalledSystemApp) == true
+        val canShare = !systemApp && uri != null && uri.scheme == ContentResolver.SCHEME_CONTENT &&
+            (preview.canShare || hasReadGrant(uri))
+        val directory = preview.fileLocation ?: uri?.let(::reviewFileDirectory)
+        val splitConfiguration = splitConfiguration()
+        val cached = uri?.let(cachedReviews::get)?.takeIf {
+            request == FileRequest.Review && relinkFileId == null && previous != null && previous.id == it.fileId &&
+                !previous.needsReselection && it.configuration == splitConfiguration
+        }
+        val pendingReview = ProductPage.Review(
+            preview.copy(canShare = canShare, systemApp = systemApp, fileLocation = directory,
+                canBrowseFileLocation = canBrowseFileLocation(uri, directory)),
+            inspecting = true,
+            requestedAction = ProductAction.Install.takeIf { request == FileRequest.Install },
+            canQueueInstall = initialReview != null && request == FileRequest.Review && !preview.installedFromPlayStore,
+            unpackingBundle = preview.format in packageBundleFormats || packageFileFormat(preview.fileName) in packageBundleFormats,
+        )
+        if (cached == null) mutablePage.value = pendingReview
+        val externalReview = initialReview == null && request == FileRequest.Review &&
+            source in setOf(AnalyticsSource.OPEN_WITH, AnalyticsSource.SHARE)
+        if (externalReview) cancelDeviceScan()
         work = viewModelScope.launch {
             val oldPlan = plan
             plan = null
-            if (!restoringReview) clearReview()
+            if (!restoringReview) {
+                clearReview()
+                if (alternateArchive) savedState[REVIEW_ALTERNATE_ARCHIVE] = true
+            }
             var staged: PackagePlan? = null
-            var startRequestedInstall = false
+            var actionAfterInspection: ProductAction? = null
+            var indexedArchive: Pair<File, ProductFile>? = null
             try {
-                oldPlan?.let { inspector.discard(it.operationId) }
-                val inspected = inspector.inspect(sources) { name ->
-                    if (uri != null) viewModelScope.launch {
-                        if (latestSource == uri && mutablePage.value is ProductPage.Reading) {
-                            latestFileName = name
-                            mutablePage.value = ProductPage.Reading(name)
+                oldPlan?.let { discardUnlessCached(it) }
+                if (cached != null && uri != null) {
+                    if (hasReadGrant(uri) && inspector.canReuse(cached.plan)) {
+                        cachedReviews.remove(uri)
+                        cachedReviews[uri] = cached
+                        latestFileName = cached.plan.filename
+                        takeReadGrant(uri, flags)
+                        plan = cached.plan
+                        savedState[REVIEW_FILE] = cached.fileId
+                        showReview(cached.plan, recordInspection, inspector.installedRelation(cached.plan))
+                        return@launch
+                    }
+                    unconditionallyDiscard(cached.plan.operationId)
+                    mutablePage.value = pendingReview
+                }
+                val onPreview: (PackageInspectionPreview) -> Unit = { details ->
+                    if (uri != null) launch(Dispatchers.Main.immediate) {
+                        val current = mutablePage.value as? ProductPage.Review
+                        if (current?.inspecting == true && latestSources === sources) {
+                            val name = details.filename
+                            val preview = current.packageReview
+                            val format = details.format?.name ?: name?.let(::packageFileFormat) ?: preview.format
+                            if (name != null) latestFileName = name
+                            val queuePackage = details.packageName?.takeIf {
+                                externalReview && !requiresPlaySelfUpdate(it) &&
+                                    (details.minSdk ?: 0) <= Build.VERSION.SDK_INT
+                            }
+                            mutablePage.value = current.copy(
+                                packageReview = preview.copy(
+                                    appLabel = if (preview.fileName.isEmpty() && name != null) name else preview.appLabel,
+                                    fileName = name ?: preview.fileName,
+                                    format = format,
+                                    sizeBytes = details.sizeBytes ?: preview.sizeBytes,
+                                    version = details.version ?: preview.version,
+                                    minSdk = details.minSdk ?: preview.minSdk,
+                                ),
+                                unpackingBundle = when (details.format) {
+                                    null -> current.unpackingBundle || format in packageBundleFormats
+                                    PackageFormat.APK -> false
+                                    else -> current.unpackingBundle
+                                },
+                                canQueueInstall = current.canQueueInstall || queuePackage != null,
+                                queuedInstallPackageName = current.queuedInstallPackageName ?: queuePackage,
+                            )
                         }
                     }
                 }
+                val localFile = if (uri != null) {
+                    withContext(Dispatchers.IO) {
+                        if (DevicePackageFiles.owns(app, uri)) {
+                            DevicePackageFiles.resolve(app, uri)
+                        } else if (hasReadGrant(uri)) {
+                            DevicePackageFiles.resolveDocument(app, uri)
+                        } else null
+                    }
+                } else null
+                if (localFile != null) {
+                    deviceFiles[DevicePackageFiles.uri(app, localFile).toString()]?.let { indexedArchive = localFile to it }
+                }
+                val localBundle = localFile?.takeIf { packageFileFormat(it.name) in packageBundleFormats }
+                if (preview.format in packageBundleFormats || localBundle != null) {
+                    // Let the user-selected bundle use the storage bandwidth before background discovery.
+                    cancelDeviceScan()
+                }
+                val sourceMetadata = uri?.let { document ->
+                    val onDevice = deviceFiles[document.toString()]
+                    async(Dispatchers.IO) {
+                        val dates = when {
+                            onDevice != null -> onDevice.addedAtMillis to onDevice.modifiedAtMillis
+                            DevicePackageFiles.owns(app, document) ->
+                                DevicePackageFiles.readDates(app, document, currentCoroutineContext()::ensureActive)
+                            else -> readDocumentDates(resolver, document)
+                        }
+                        val details = onDevice?.archiveDetails ?: ArchiveDetails(
+                            localFile?.parent ?: document.takeIf(::hasReadGrant)
+                                ?.let { DevicePackageFiles.resolveDownloadDocument(app, it)?.parent }
+                                ?: reviewFileDirectory(document),
+                            reviewBrowserUri(document)?.toString(),
+                            emptyList(),
+                        )
+                        withContext(Dispatchers.Main) {
+                            val current = mutablePage.value as? ProductPage.Review
+                            if (current?.inspecting == true && latestSources === sources) {
+                                val file = current.packageReview
+                                val location = details.location ?: file.fileLocation
+                                mutablePage.value = current.copy(packageReview = file.copy(
+                                    addedAtMillis = dates.first ?: file.addedAtMillis,
+                                    modifiedAtMillis = dates.second ?: file.modifiedAtMillis,
+                                    fileLocation = location,
+                                    canBrowseFileLocation = canBrowseFileLocation(document, location),
+                                ))
+                            }
+                        }
+                        dates to details
+                    }
+                }
+                val onBundleUnpacking: suspend (Boolean) -> Unit = { unpacking ->
+                    withContext(Dispatchers.Main) {
+                        val current = mutablePage.value as? ProductPage.Review
+                        if (current?.inspecting == true && latestSources === sources && current.unpackingBundle != unpacking) {
+                            mutablePage.value = current.copy(unpackingBundle = unpacking)
+                        }
+                    }
+                }
+                val inspected = if (uri != null && localBundle != null) {
+                    inspector.inspectLocalBundle(uri, localBundle, onBundleUnpacking, onPreview)
+                } else inspector.inspect(sources, onBundleUnpacking, onPreview)
                 staged = inspected
-                if (request is FileRequest.Uninstall) {
-                    when {
-                        inspected.packageName != request.packageName ->
-                            showFailure(ProductProblem.Changed, "uninstall_package_changed", retry = false, reviewFailure = true)
-                        inspected.installedRelation == InstalledRelation.SIGNATURE_CONFLICT ->
-                            showFailure(ProductProblem.SignatureConflict, "uninstall_signer_conflict", retry = false, reviewFailure = true)
-                        inspected.installedRelation == InstalledRelation.UNKNOWN -> refreshDeviceFiles()
-                        else -> {
-                            showDestination()
-                            emit(ProductEffect.UninstallApp(inspected.packageName))
-                        }
-                    }
-                    return@launch
-                }
                 if (uri == null) {
                     // A loose split set is a single installation, with no single document to share or export.
                     // Keep only a bounded reference list for review/Settings recreation in this task.
@@ -559,12 +947,9 @@ internal class ProductViewModel(
                 }
                 latestFileName = inspected.filename
                 takeReadGrant(uri, flags)
-                val onDevice = deviceFiles[uri.toString()]
-                val (addedAt, modifiedAt) = if (DevicePackageFiles.owns(app, uri)) {
-                    onDevice?.addedAtMillis to onDevice?.modifiedAtMillis
-                } else {
-                    withContext(Dispatchers.IO) { readDocumentDates(resolver, uri) }
-                }
+                val (dates, sourceDetails) = checkNotNull(sourceMetadata).await()
+                val (addedAt, modifiedAt) = dates
+                val archiveDetails = sourceDetails.copy(signerFingerprints = inspected.signerFingerprints)
                 val item = SelectedFile(
                     previous?.id ?: UUID.randomUUID().toString(),
                     if (previous != null && previous.uri in persistedReadGrants && uri.toString() !in persistedReadGrants)
@@ -574,6 +959,10 @@ internal class ProductViewModel(
                     addedAtMillis = addedAt ?: previous?.addedAtMillis,
                     modifiedAtMillis = modifiedAt ?: previous?.modifiedAtMillis,
                     packageName = inspected.packageName,
+                    version = inspected.versionName ?: inspected.versionCode.toString(),
+                    minSdk = inspected.minSdk,
+                    archiveDetails = archiveDetails,
+                    versionCode = inspected.versionCode,
                 )
                 val old = snapshot.files
                 snapshot = journal.edit { state ->
@@ -586,11 +975,29 @@ internal class ProductViewModel(
                 plan = inspected
                 savedState[REVIEW_FILE] = item.id
                 staged = null
+                rememberReusableReview(uri, inspected, item.id, splitConfiguration)
+                val pending = (mutablePage.value as? ProductPage.Review)?.takeIf { it.inspecting }
+                val requested = pending?.requestedAction?.takeIf { action ->
+                    val previewPackage = pending.queuedInstallPackageName ?: pending.packageReview.packageName
+                    previewPackage == inspected.packageName ||
+                        (previewPackage == null && pending.canQueueInstall && action == ProductAction.Install)
+                }
                 showReview(inspected, recordInspection = recordInspection)
-                startRequestedInstall = request == FileRequest.Install && inspected.obbCount == 0
+                val matchesInstalled = (mutablePage.value as? ProductPage.Review)?.packageReview?.hasMatchingInstall == true
+                actionAfterInspection = when {
+                    request == FileRequest.Install -> ProductAction.Install.takeIf { inspected.obbCount == 0 }
+                    requested == ProductAction.Install -> requested.takeIf {
+                        inspected.obbCount == 0 && (!preview.installedOnDevice || matchesInstalled)
+                    }
+                    matchesInstalled -> requested
+                    else -> null
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: PackageInspectionException) {
+                if (failure.problem == PackageProblem.MISSING_SPLITS) {
+                    indexedArchive?.let { (file, indexed) -> rememberIncompleteArchive(file, indexed, splitConfiguration) }
+                }
                 if (failure.problem == PackageProblem.UNREADABLE && previous != null && !previous.needsReselection) {
                     attempt {
                         snapshot = journal.edit { state ->
@@ -598,55 +1005,231 @@ internal class ProductViewModel(
                         }
                     }
                 }
-                showFailure(failure.problem.toProduct(), failure.diagnostic, retry = sources.all(::hasReadGrant), reviewFailure = true, recordInspection = recordInspection)
+                val problem = failure.problem.toProduct()
+                val requestedAction = (mutablePage.value as? ProductPage.Review)?.requestedAction
+                if (failure.problem == PackageProblem.MISSING_SPLITS && request == FileRequest.Review &&
+                    requestedAction == null && showInstalledAppAfterMissingSplits(preview)
+                ) {
+                    if (recordInspection) recordInspectionEnd(AnalyticsOutcome.FAILED, AnalyticsScreen.REVIEW, problem)
+                } else {
+                    showFailure(problem, failure.diagnostic, retry = sources.all(::hasReadGrant),
+                        reviewFailure = true, recordInspection = recordInspection)
+                }
             } catch (_: Exception) {
                 showFailure(ProductProblem.Unknown, "inspect_unavailable", retry = sources.all(::hasReadGrant), reviewFailure = true, recordInspection = recordInspection)
             } finally {
                 busy = false
                 staged?.let { unconditionallyDiscard(it.operationId) }
             }
-            if (startRequestedInstall) {
-                val review = mutablePage.value as? ProductPage.Review
-                if (review != null && review.packageReview.problem == null) {
-                    if (review.permissionNeeded) {
-                        installAfterSettings = plan?.operationId
-                        action(ProductAction.OpenInstallSettings)
-                    } else startInstall(acceptIncompleteData = false)
+            if (actionAfterInspection == ProductAction.Install) {
+                startInstall(acceptIncompleteData = false)
+            } else {
+                actionAfterInspection?.let(::requestReviewedAction)
+            }
+        }
+    }
+
+    private suspend fun rememberIncompleteArchive(file: File, indexed: ProductFile, configuration: String) {
+        val unchanged = withContext(Dispatchers.IO) {
+            file.isFile && file.length() == indexed.sizeBytes &&
+                file.lastModified().takeIf { it > 0 } == indexed.modifiedAtMillis
+        }
+        if (!unchanged || configuration != splitConfiguration()) return
+        val current = deviceFiles[indexed.id] ?: return
+        if (current.requiresAdditionalApks == true || current.splitFailureConfiguration == configuration ||
+            current.sizeBytes != indexed.sizeBytes ||
+            current.modifiedAtMillis != indexed.modifiedAtMillis
+        ) return
+        cancelDeviceScan()
+        deviceFiles = deviceFiles + (current.id to current.copy(splitFailureConfiguration = configuration))
+        if (DevicePackageFiles.hasAccess(app)) {
+            appsIndex.save(DeviceAppsSnapshot(
+                deviceFiles.values.toList(), launcherApps, installedPackages.orEmpty(), archiveSplitRequirementsIndexed,
+            ))
+        }
+    }
+
+    private fun splitConfiguration(): String {
+        val locales = LocaleManagerCompat.getSystemLocales(app).toLanguageTags()
+        return "${Build.VERSION.SDK_INT}:${app.resources.configuration.densityDpi}:$locales"
+    }
+
+    private fun showReview(
+        inspected: PackagePlan,
+        recordInspection: Boolean = false,
+        installedRelation: InstalledRelation = inspected.installedRelation,
+    ) {
+        val ownPackage = inspected.packageName == app.packageName
+        val ownReinstall = ownPackage && installedRelation == InstalledRelation.REINSTALL
+        val problem = when {
+            requiresPlaySelfUpdate(inspected.packageName) -> ProductProblem.PlaySelfUpdate
+            !ownPackage && installedRelation == InstalledRelation.SIGNATURE_CONFLICT -> ProductProblem.SignatureConflict
+            else -> null
+        }
+        if (recordInspection) recordInspectionEnd(if (problem == null) AnalyticsOutcome.READY else AnalyticsOutcome.BLOCKED,
+            AnalyticsScreen.REVIEW, problem, inspected)
+        val fileId = savedState.get<String>(REVIEW_FILE)
+        val selected = snapshot.files.find { it.id == fileId }
+        val source = inspected.sources.singleOrNull()
+        val knownInstall = snapshot.knownAppInstall(inspected.packageName, inspected.signerFingerprints)
+        val archiveDetails = selected?.archiveDetails ?: source?.let { deviceFiles[it.toString()]?.archiveDetails }
+        val fileLocation = archiveDetails?.location ?: source?.let(::reviewFileDirectory) ?: selected?.sourceLabel
+        val previousReview = when (val current = mutablePage.value) {
+            is ProductPage.Review -> current.packageReview
+            is ProductPage.Progress -> current.review
+            else -> null
+        }?.takeIf { it.packageName == inspected.packageName }
+        val systemApp = previousReview?.systemApp == true || isInstalledSystemApp(inspected.packageName)
+        val hasRelatedInstall = installedRelation in setOf(InstalledRelation.UPDATE, InstalledRelation.REINSTALL, InstalledRelation.DOWNGRADE)
+        val relatedInstallSource = if (hasRelatedInstall) {
+            indexedInstallSource(inspected.packageName) ?: previousReview?.installSource
+                ?: readInstalledSource(inspected.packageName, systemApp)
+        } else null
+        val matchesInstalledApp = if (ownPackage) ownReinstall else
+            hasRelatedInstall && savedState.get<Boolean>(REVIEW_ALTERNATE_ARCHIVE) != true &&
+            (relatedInstallSource != AppInstallSource.GooglePlay || installedRelation == InstalledRelation.REINSTALL)
+        val installSource = relatedInstallSource.takeIf { matchesInstalledApp }
+        val installedPreview = if (matchesInstalledApp) installedPackages?.get(inspected.packageName) else null
+        val installedDetails = installedPreview?.details
+        val previousInstalledReview = previousReview?.takeIf {
+            matchesInstalledApp && (it.hasMatchingInstall || it.installedOnDevice)
+        }
+        val icon = installedPreview?.icon ?: previousInstalledReview?.icon
+        val review = ProductPage.Review(
+            packageReview = ProductReview(
+                appLabel = inspected.label, fileName = latestFileName ?: inspected.filename, packageName = inspected.packageName,
+                format = inspected.format.name.replace('_', ' '), sizeBytes = inspected.sourceBytes,
+                version = inspected.versionName ?: inspected.versionCode.toString(), minSdk = inspected.minSdk,
+                signerFingerprints = inspected.signerFingerprints,
+                addedAtMillis = selected?.addedAtMillis,
+                modifiedAtMillis = selected?.modifiedAtMillis,
+                fileLocation = fileLocation,
+                canBrowseFileLocation = canBrowseFileLocation(source, fileLocation),
+                relation = if (matchesInstalledApp) ProductRelation.Update else ProductRelation.Unknown,
+                problem = problem,
+                assets = if (inspected.obbCount > 0) ProductAssets.Unsupported else ProductAssets.None,
+                icon = icon,
+                installedAppLabel = installedPreview?.label ?: previousInstalledReview?.installedAppLabel,
+                installSource = installSource,
+                installedBaseApkPath = if (installSource == AppInstallSource.GooglePlay) {
+                    previousReview?.installedBaseApkPath ?: installedBaseApkPath(inspected.packageName, installedDetails)
+                } else null,
+                installedMinSdk = installedDetails?.minSdk ?: previousInstalledReview?.installedMinSdk
+                    ?: knownInstall?.let { inspected.minSdk ?: it.minSdk },
+                firstInstalledAtMillis = listOfNotNull(
+                    knownInstall?.firstInstalledAtMillis, installedDetails?.firstInstalledAtMillis,
+                    previousInstalledReview?.firstInstalledAtMillis,
+                ).minOrNull(),
+                installedPermissions = installedDetails?.permissions ?: previousInstalledReview?.installedPermissions,
+                canOpenApp = problem == null && matchesInstalledApp &&
+                    (ownReinstall || installedPreview?.canOpenApp == true || previousReview?.canOpenApp == true),
+                canShare = !systemApp && source != null && hasReadGrant(source),
+                systemApp = systemApp,
+            ),
+        )
+        mutablePage.value = review
+        val needsInstalledDetails = matchesInstalledApp &&
+            (installedDetails?.minSdk == null || installedDetails.firstInstalledAtMillis == null || icon == null)
+        val needsSavedDetails = matchesInstalledApp && knownInstall?.firstInstalledAtMillis == null
+        if (needsInstalledDetails || needsSavedDetails) {
+            viewModelScope.launch {
+                val installed = if (needsInstalledDetails) withContext(Dispatchers.IO) {
+                    installedAppPreview(inspected.packageName)
+                } else null
+                if (mutablePage.value === review) {
+                    val fresh = installed?.withKnownDetails(installedPackages?.get(inspected.packageName))
+                    if (fresh != null) installedPackages = installedPackages.orEmpty() + (inspected.packageName to fresh)
+                    val details = fresh?.details
+                    val previous = review.packageReview
+                    val updated = previous.copy(
+                        icon = fresh?.icon ?: previous.icon,
+                        installedAppLabel = fresh?.label ?: previous.installedAppLabel,
+                        installedMinSdk = details?.minSdk ?: previous.installedMinSdk,
+                        firstInstalledAtMillis = listOfNotNull(
+                            details?.firstInstalledAtMillis, previous.firstInstalledAtMillis,
+                        ).minOrNull(),
+                        installedPermissions = details?.permissions ?: previous.installedPermissions,
+                        canOpenApp = previous.canOpenApp || (previous.hasMatchingInstall && fresh?.canOpenApp == true),
+                    )
+                    mutablePage.value = review.copy(packageReview = updated)
+                    if (matchesInstalledApp) rememberViewedInstall(KnownAppInstall(
+                        inspected.packageName, inspected.signerFingerprints, updated.installedMinSdk, updated.firstInstalledAtMillis,
+                    ))
                 }
             }
         }
     }
 
-    private fun showReview(inspected: PackagePlan, recordInspection: Boolean = false) {
-        val problem = when {
-            inspected.packageName == BuildConfig.APPLICATION_ID -> ProductProblem.RestrictedUpdate
-            inspected.installedRelation == InstalledRelation.SIGNATURE_CONFLICT -> ProductProblem.SignatureConflict
-            inspected.installedRelation == InstalledRelation.DOWNGRADE -> ProductProblem.Downgrade
-            else -> null
+    private fun requiresPlaySelfUpdate(packageName: String): Boolean =
+        !BuildConfig.DEVICE_PACKAGE_ACCESS && packageName == app.packageName
+
+    private fun canBrowseFileLocation(source: Uri?, path: String?): Boolean = source != null &&
+        (picker.canReopenContainingFolder(source) || (path?.startsWith('/') == true && DevicePackageFiles.hasAccess(app)))
+
+    private fun openReviewFileLocation() {
+        val details = (mutablePage.value as? ProductPage.Review)?.packageReview ?: return
+        if (!details.canBrowseFileLocation || busy || pickerPage.value != null || snapshot.active != null || unknownSession) return
+        val source = latestSource ?: return
+        if (picker.reopenContainingFolder(source)) return
+        val location = details.fileLocation ?: return
+        viewModelScope.launch {
+            val path = withContext(Dispatchers.IO) {
+                runCatching { DevicePackageFiles.directoryBreadcrumbs(app, location) }.getOrNull()
+            }
+            if (latestSource != source || mutablePage.value !is ProductPage.Review || pickerPage.value != null ||
+                busy || snapshot.active != null || unknownSession
+            ) return@launch
+            if (path != null) picker.openFileLocation(path) else emit(ProductEffect.FileLocationUnavailable)
         }
-        if (recordInspection) recordInspectionEnd(if (problem == null) AnalyticsOutcome.READY else AnalyticsOutcome.BLOCKED,
-            AnalyticsScreen.REVIEW, problem, inspected)
-        val needsPermission = !canInstall()
-        val fileId = savedState.get<String>(REVIEW_FILE)
-        val returned = fileId != null && fileId == savedState.get<String>(RETURNED_INSTALL_SETTINGS)
-        mutablePage.value = ProductPage.Review(
-            packageReview = ProductReview(
-                appLabel = inspected.label, fileName = latestFileName ?: inspected.filename, packageName = inspected.packageName,
-                format = inspected.format.name.replace('_', ' '), sizeBytes = inspected.sourceBytes,
-                version = inspected.versionName ?: inspected.versionCode.toString(), minSdk = inspected.minSdk,
-                splitCount = (inspected.apkFiles.size - 1).coerceAtLeast(0),
-                signerFingerprints = inspected.signerFingerprints,
-                sourceLabel = snapshot.files.find { it.id == fileId }?.sourceLabel,
-                relation = if (inspected.installedRelation in setOf(InstalledRelation.UPDATE, InstalledRelation.REINSTALL)) {
-                    ProductRelation.Update
-                } else ProductRelation.Unknown,
-                problem = problem,
-                assets = if (inspected.obbCount > 0) ProductAssets.Unsupported else ProductAssets.None,
-            ),
-            permissionNeeded = needsPermission,
-            settingsReturnCount = if (returned) savedState.get<Int>(SETTINGS_RETURN_COUNT) ?: 0 else 0,
-            permissionJustGranted = !needsPermission && returned,
-        )
+    }
+
+    private fun requestReviewedAction(action: ProductAction) {
+        val review = mutablePage.value as? ProductPage.Review ?: return
+        if (action == ProductAction.UninstallReviewedApp && review.packageReview.systemApp) return
+        if (action == ProductAction.Install && review.packageReview.installedOnly) return
+        if (review.inspecting) {
+            if (review.requestedAction != null || snapshot.active != null || unknownSession) return
+            if (action == ProductAction.Install) {
+                if (review.canQueueInstall) mutablePage.value = review.copy(requestedAction = action)
+                return
+            }
+            val file = review.packageReview
+            val packageName = file.packageName ?: return
+            if (!file.installedOnDevice) return
+            if (action == ProductAction.OpenReviewedApp) {
+                if (file.canOpenApp && installedApplication(packageName) != null) {
+                    emit(ProductEffect.OpenApp(packageName, activityName = null))
+                }
+            } else {
+                mutablePage.value = review.copy(requestedAction = action)
+            }
+            return
+        }
+        when (action) {
+            ProductAction.Install -> startInstall(acceptIncompleteData = false)
+            ProductAction.OpenReviewedApp -> if (review.packageReview.canOpenApp) {
+                performReviewedAppAction { ProductEffect.OpenApp(it, activityName = null) }
+            }
+            ProductAction.UninstallReviewedApp -> performReviewedAppAction { ProductEffect.UninstallApp(it) }
+            else -> Unit
+        }
+    }
+
+    private fun performReviewedAppAction(effect: (String) -> ProductEffect) {
+        val review = mutablePage.value as? ProductPage.Review ?: return
+        if (busy || snapshot.active != null || unknownSession || !review.packageReview.hasMatchingInstall) return
+        if (review.packageReview.installedOnly) {
+            performInstalledAppAction(review.packageReview.packageName, effect)
+            return
+        }
+        val current = plan ?: return
+
+        when (val relation = inspector.installedRelation(current)) {
+            InstalledRelation.UPDATE, InstalledRelation.REINSTALL, InstalledRelation.DOWNGRADE ->
+                emit(effect(current.packageName))
+            InstalledRelation.UNKNOWN, InstalledRelation.SIGNATURE_CONFLICT ->
+                showReview(current, installedRelation = relation)
+        }
     }
 
     private fun recordInspectionEnd(outcome: AnalyticsOutcome, screen: AnalyticsScreen, problem: ProductProblem? = null, inspected: PackagePlan? = null) {
@@ -664,7 +1247,7 @@ internal class ProductViewModel(
         if (busy || snapshot.active != null || unknownSession || review.packageReview.problem != null) return
         if (current.obbCount > 0 && !acceptIncompleteData) return
         if (!canInstall()) {
-            showReview(current)
+            requestInstallAccess(AnalyticsScreen.REVIEW)
             return
         }
 
@@ -679,12 +1262,20 @@ internal class ProductViewModel(
             }
         }
         busy = true
+        cancelDeviceScan()
         progress = null
-        mutablePage.value = ProductPage.Progress(current.label, ProductPhase.Preparing, canCancel = true)
+        mutablePage.value = ProductPage.Progress(
+            current.label, ProductPhase.Preparing, canCancel = true, review = review.packageReview,
+        )
         work = viewModelScope.launch {
             var created: InstallHandle? = null
             try {
                 inspector.verify(current)
+                if (requiresPlaySelfUpdate(current.packageName)) {
+                    preparationFailed(AnalyticsReason.POLICY, AnalyticsOutcome.BLOCKED)
+                    showReview(current)
+                    return@launch
+                }
                 if (!gateway.clearUnstartedAndCheck()) {
                     preparationFailed(AnalyticsReason.SESSION_BUSY, AnalyticsOutcome.BLOCKED)
                     unknownSession = true
@@ -694,11 +1285,12 @@ internal class ProductViewModel(
                 if (!canInstall()) {
                     preparationFailed(AnalyticsReason.POLICY, AnalyticsOutcome.BLOCKED)
                     showReview(current)
+                    requestInstallAccess(AnalyticsScreen.REVIEW)
                     return@launch
                 }
                 val reportingEpoch = installEpoch?.takeIf { it == analytics.consentEpoch() }
                 val operation = Operation(
-                    id = current.operationId.toString(),
+                    id = UUID.randomUUID().toString(),
                     fileId = savedState.get<String>(REVIEW_FILE)?.takeUnless { it == GROUP_REVIEW },
                     label = current.label, packageName = current.packageName,
                     usageEpoch = reportingEpoch, usageFormat = format.name.takeIf { reportingEpoch != null },
@@ -706,18 +1298,19 @@ internal class ProductViewModel(
                     selectedSplits = current.apkFiles.map { it.name }, expansionRequired = current.obbCount > 0,
                     startedAt = System.currentTimeMillis(), launchActivity = current.launchActivity,
                     fileName = review.packageReview.fileName, version = current.versionName ?: current.versionCode.toString(),
+                    stagingId = current.operationId.toString(),
+                    reinstall = review.packageReview.hasMatchingInstall,
+                    fileInstallSource = current.format.toFileInstallSource(current.filename),
                 )
                 // Journal first, bind the ID second, and only then let Ackpine launch.
                 creatingSession = true
-                mutablePage.value = ProductPage.Progress(current.label, ProductPhase.Preparing)
+                mutablePage.value = ProductPage.Progress(current.label, ProductPhase.Preparing, review = review.packageReview)
                 snapshot = journal.edit { it.begin(operation) }
                 if (installEpoch != null && installEpoch == analytics.consentEpoch())
                     analytics.track(AnalyticsEvent.INSTALL_STARTED, AnalyticsScreen.INSTALL, format, source = source)
-                clearReview()
                 val session = gateway.create(current.apkFiles, current.label)
                 created = session
                 snapshot = journal.edit { it.bind(operation.id, session.id.toString()) }
-                plan = null
                 watch(session, start = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -822,7 +1415,10 @@ internal class ProductViewModel(
                 if (operation.expansionRequired) finish(operation, Outcome.Partial, ProductProblem.AssetBlocked, "expansion_unavailable")
                 else finish(operation, Outcome.Installed)
             }
-            InstallStatus.Canceled -> finish(operation, Outcome.Canceled, code = "install_canceled")
+            InstallStatus.Canceled -> {
+                if (operation.reinstall) showProgress()
+                finish(operation, Outcome.Canceled, code = "install_canceled")
+            }
             InstallStatus.Failed -> {
                 val platformProblem = update.problem.toProduct()
                 val problem = if (platformProblem in setOf(ProductProblem.PlatformBlocked, ProductProblem.Unknown) &&
@@ -854,6 +1450,7 @@ internal class ProductViewModel(
 
     private fun showProgress() {
         val operation = snapshot.active ?: return
+        val review = (mutablePage.value as? ProductPage.Progress)?.review
         val waiting = installStatus in setOf(InstallStatus.ReadyForConfirmation, InstallStatus.Committed) ||
             operation.confirmationStarted
         mutablePage.value = ProductPage.Progress(
@@ -866,6 +1463,8 @@ internal class ProductViewModel(
             progress = if (waiting) null else progress,
             canCancel = !waiting && !confirmationInFlight,
             canResume = allowResume && !confirmationInFlight,
+            review = review,
+            confirmationDismissed = operation.reinstall && installStatus == InstallStatus.Canceled,
         )
     }
 
@@ -888,7 +1487,7 @@ internal class ProductViewModel(
                         return@attempt
                     }
                     if (installStatus != InstallStatus.Committed && !canInstall()) {
-                        emit(ProductEffect.InstallSettings)
+                        requestInstallAccess(AnalyticsScreen.INSTALL)
                         return@attempt
                     }
                     driveSession = true
@@ -912,8 +1511,9 @@ internal class ProductViewModel(
 
     private fun cancel() {
         val current = mutablePage.value
-        if (current is ProductPage.Reading || (current is ProductPage.Progress && busy && !creatingSession && snapshot.active == null)) {
-            if (current is ProductPage.Reading) recordInspectionEnd(AnalyticsOutcome.CANCELED, AnalyticsScreen.INSPECTION)
+        val inspecting = current is ProductPage.Review && current.inspecting
+        if (inspecting || (current is ProductPage.Progress && busy && !creatingSession && snapshot.active == null)) {
+            if (inspecting) recordInspectionEnd(AnalyticsOutcome.CANCELED, AnalyticsScreen.INSPECTION)
             work?.cancel()
             work = null
             val pendingPlan = plan
@@ -922,7 +1522,7 @@ internal class ProductViewModel(
             showDestination()
             if (returnToFolder) picker.open()
             returnToFolder = false
-            pendingPlan?.let { viewModelScope.launch { unconditionallyDiscard(it.operationId) } }
+            pendingPlan?.let { viewModelScope.launch { discardUnlessCached(it) } }
             return
         }
         if (current is ProductPage.Progress && current.canCancel && !busy && !confirmationInFlight &&
@@ -935,12 +1535,49 @@ internal class ProductViewModel(
     }
 
     private suspend fun finish(operation: Operation, outcome: Outcome, problem: ProductProblem? = null, code: String? = null) {
-        val record = HistoryRecord(operation.copy(usageEpoch = null, usageSource = null, usageFormat = null, firstUsageVisit = false), System.currentTimeMillis(), outcome, code, problem?.name)
+        val active = snapshot.active ?: return
+        if (active.id != operation.id || active.sessionId != operation.sessionId) return
+        val endedAt = System.currentTimeMillis()
+        val installApplied = outcome == Outcome.Installed || outcome == Outcome.Partial
+        val stageId = UUID.fromString(operation.stageId)
+        val installedPlan = plan?.takeIf { it.operationId == stageId && it.packageName == operation.packageName }
+        val installedBeforeReinstall = installedPackages?.get(operation.packageName).takeIf { operation.reinstall }
+        val (installed, iconPng, observedInstall) = withContext(Dispatchers.IO) {
+            val preview = if (installApplied) {
+                installedAppPreview(operation.packageName)?.withKnownDetails(installedBeforeReinstall)
+                    ?: installedBeforeReinstall
+                    ?: InstalledAppPreview(
+                        operation.label, null, canOpenApp = runCatching { canLaunch(operation) }.getOrDefault(false),
+                    )
+            } else null
+            val icon = preview?.icon ?: installedApplication(operation.packageName)?.let(::loadInstalledIcon)
+            val knownInstall = if (installApplied) {
+                val info = if (installedPlan == null) installedPackageInfo(operation.packageName, signingInfoFlag) else null
+                KnownAppInstall(
+                    operation.packageName, installedPlan?.signerFingerprints ?: info?.apkSignerFingerprints().orEmpty(),
+                    preview?.details?.minSdk ?: installedPlan?.minSdk ?: info?.applicationInfo?.minSdkVersion?.takeIf { it > 0 },
+                    preview?.details?.firstInstalledAtMillis ?: info?.firstInstallTime?.takeIf { it > 0 }
+                        ?: endedAt.takeUnless { operation.reinstall },
+                )
+            } else null
+            Triple(preview?.copy(installSource = AppInstallSource.PureApps), encodeHistoryIcon(icon), knownInstall)
+        }
+        val record = HistoryRecord(
+            operation.copy(usageEpoch = null, usageSource = null, usageFormat = null, firstUsageVisit = false, reinstall = false),
+            endedAt, outcome, code, problem?.name, iconPng = iconPng,
+        )
         var completed = false
         snapshot = journal.edit { state ->
-            state.complete(record).also { completed = it !== state }
+            val updated = state.complete(record)
+            completed = updated !== state
+            if (completed && observedInstall != null) updated.rememberAppInstall(observedInstall) else updated
         }
         if (!completed) return
+        if (installed != null) {
+            // A scan started during Android's confirmation can still contain the pre-install state.
+            cancelDeviceScan()
+            installedPackages = installedPackages.orEmpty() + (operation.packageName to installed)
+        }
         if (operation.participating()) {
             val format = operationFormat(operation)
             val source = AnalyticsSource.entries.find { it.name == operation.usageSource }
@@ -950,9 +1587,12 @@ internal class ProductViewModel(
                 Outcome.Failed -> AnalyticsOutcome.FAILED
                 Outcome.Canceled -> AnalyticsOutcome.CANCELED
                 Outcome.Unknown -> AnalyticsOutcome.UNKNOWN
+                Outcome.Uninstalled -> null
             }
-            analytics.track(AnalyticsEvent.INSTALL_FINISHED, AnalyticsScreen.RESULT, format, finalOutcome,
-                problem?.analyticsReason(), source, AnalyticsDuration.fromMillis(record.endedAt - operation.startedAt))
+            if (finalOutcome != null) {
+                analytics.track(AnalyticsEvent.INSTALL_FINISHED, AnalyticsScreen.RESULT, format, finalOutcome,
+                    problem?.analyticsReason(), source, AnalyticsDuration.fromMillis(record.endedAt - operation.startedAt))
+            }
             if (outcome == Outcome.Installed && operation.firstUsageVisit && visit.firstVisit) {
                 analytics.trackFirstActivation(format, source)
             }
@@ -961,13 +1601,63 @@ internal class ProductViewModel(
         driveSession = false
         lastDiagnostic = code
         latestRecord = record
+        unknownSession = false
+        if (outcome == Outcome.Installed && operation.reinstall) emit(ProductEffect.ReinstallComplete)
+        // Android restarts this process on self-reinstall, so the recovered session returns to Home.
+        if (outcome == Outcome.Installed && operation.packageName == app.packageName) {
+            plan = null
+            latestSources = emptyList()
+            latestFileName = null
+            returnToFolder = false
+            clearReview()
+            picker.close()
+            route.clear()
+            route.add(Destination.Home)
+            saveRoute()
+            showDestination()
+            unconditionallyDiscard(stageId)
+            return
+        }
+        val review = (mutablePage.value as? ProductPage.Progress)?.review
+        val reviewedPlan = installedPlan.takeIf { review != null }
+        val androidRejected = outcome == Outcome.Failed &&
+            (problem == ProductProblem.AndroidRejected || problem == ProductProblem.Downgrade ||
+                (problem == ProductProblem.SignatureConflict && operation.packageName == app.packageName))
+        val returnToReview = outcome == Outcome.Canceled || androidRejected
+        if (returnToReview && review != null && reviewedPlan != null) {
+            mutablePage.value = ProductPage.Review(review)
+            return
+        }
+        if (outcome == Outcome.Installed && reviewedPlan != null) {
+            val installedRelation = inspector.installedRelation(reviewedPlan)
+            if (installedRelation == InstalledRelation.REINSTALL || installedRelation == InstalledRelation.UPDATE) {
+                savedState.remove<Boolean>(REVIEW_ALTERNATE_ARCHIVE)
+                showReview(reviewedPlan, installedRelation = installedRelation)
+                return
+            }
+        }
+        plan = null
+        val reviewId = operation.fileId.takeIf { androidRejected } ?: savedState.get<String>(REVIEW_FILE)
+        if (returnToReview && (reviewId != null || androidRejected)) {
+            if (reviewId != null) savedState[REVIEW_FILE] = reviewId
+            unconditionallyDiscard(stageId)
+            restoreSession()
+            return
+        }
         val retryable = outcome == Outcome.Canceled || outcome == Outcome.Failed && problem?.canRetry == true
         val retryGroup = operation.fileId == null && retryable &&
             latestSources.size > 1 && latestSources.all(::hasReadGrant)
         if (!retryGroup) latestSources = emptyList()
         latestFileName = operation.fileName ?: snapshot.files.find { it.id == operation.fileId }?.filename
-        unknownSession = false
         clearReview()
+        val knownInstall = observedInstall?.let { snapshot.knownAppInstall(it.packageName, it.signerFingerprints) ?: it }
+        val resultReview = if (review != null && knownInstall != null && review.packageName == knownInstall.packageName) {
+            review.copy(
+                installedMinSdk = knownInstall.minSdk ?: review.installedMinSdk,
+                firstInstalledAtMillis = knownInstall.firstInstalledAtMillis ?: review.firstInstalledAtMillis,
+                installSource = installed?.installSource ?: review.installSource,
+            )
+        } else review
         mutablePage.value = ProductPage.Result(
             ProductResult(
                 outcome = outcome.toProduct(), appLabel = operation.label, problem = problem,
@@ -975,8 +1665,9 @@ internal class ProductViewModel(
                 canOpenApp = outcome == Outcome.Installed && canLaunch(operation),
                 diagnostic = code, fileName = latestFileName,
             ),
+            review = resultReview,
         )
-        unconditionallyDiscard(UUID.fromString(operation.id))
+        unconditionallyDiscard(stageId)
     }
 
     private fun Operation.participating() = usageEpoch != null && usageEpoch == analytics.consentEpoch()
@@ -998,27 +1689,61 @@ internal class ProductViewModel(
             historyId == null -> latestSources
             else -> emptyList()
         }
-        if (sources.isNotEmpty() && sources.all(::hasReadGrant)) inspect(sources, source = AnalyticsSource.RETRY)
-        else chooseDocument(retrying = true)
+        if (sources.isNotEmpty() && sources.all(::hasReadGrant)) {
+            val preview = file?.let {
+                val row = libraryFiles(listOf(it)).single()
+                val installed = installedPackages?.get(row.packageName)
+                val application = if (installed == null) row.packageName?.let(::installedApplication) else null
+                fileReviewPreview(row.copy(
+                    installed = installed != null || application != null,
+                    installedIcon = installed?.icon,
+                    installedAppLabel = installed?.label,
+                    systemApp = installed?.systemApp ?: (application?.isSystemApp() == true),
+                    installSource = installed?.installSource,
+                ))
+            }
+            inspect(sources, source = AnalyticsSource.RETRY, initialReview = preview)
+        } else chooseDocument(retrying = true)
     }
 
-    private fun requestFileAction(id: String, install: Boolean) {
+    private fun requestFileInstall(id: String) {
         val files = mutablePage.value as? ProductPage.Files ?: return
         val file = files.files.firstOrNull { it.id == id && it.available } ?: return
-        if (install && !file.installed) openFile(id, FileRequest.Install)
-        if (!install && file.installed) file.packageName?.let { openFile(id, FileRequest.Uninstall(it)) }
+        if (!file.isInstalledVersion) openFile(id, FileRequest.Install)
+    }
+
+    private fun performInstalledAppAction(packageName: String?, effect: (String) -> ProductEffect) {
+        if (packageName == null || busy || snapshot.active != null || unknownSession) return
+        if (installedApplication(packageName) != null) emit(effect(packageName)) else refreshDeviceFiles()
     }
 
     private fun openFile(id: String, request: FileRequest = FileRequest.Review) {
         if (busy || snapshot.active != null || unknownSession) return
-        deviceFiles[id]?.let { file ->
+        val library = mutablePage.value as? ProductPage.Files
+        val appsFile = library?.files?.firstOrNull { it.id == id }
+        val isInstalledSelf = !BuildConfig.DEVICE_PACKAGE_ACCESS && library?.tab == ProductTab.Files && appsFile?.isInstalledVersion == true &&
+            appsFile.packageName == app.packageName
+        if (appsFile != null && (appsFile.installedOnly || isInstalledSelf)) {
+            if (request == FileRequest.Review) {
+                appsFile.packageName?.let { showInstalledAppDetails(it, appsFile) }
+            }
+            return
+        }
+        val initialReview = fileReviewPreview(id)
+        val alternateArchive = appsFile != null && !appsFile.isInstalledVersion && (
+            appsFile.isDifferentVersion || library.files.any {
+                it.packageName == appsFile.packageName && it.isInstalledVersion
+            }
+        )
+        listedDeviceFiles[id]?.let { file ->
             val uri = id.toUri()
             if (DevicePackageFiles.resolve(app, uri) == null) {
                 refreshDeviceFiles()
             } else {
                 returnToFolder = false
                 picker.close()
-                inspect(uri, sourceLabel = file.sourceLabel, request = request)
+                inspect(uri, sourceLabel = file.sourceLabel, request = request, initialReview = initialReview,
+                    alternateArchive = alternateArchive)
             }
             return
         }
@@ -1027,8 +1752,205 @@ internal class ProductViewModel(
             savedState.remove<String>(RELINK_FILE)
             returnToFolder = pickerPage.value != null
             picker.close()
-            inspect(file.uri.toUri(), request = request)
+            inspect(file.uri.toUri(), request = request, initialReview = initialReview, alternateArchive = alternateArchive)
         } else chooseDocument(file.id)
+    }
+
+    private fun showInstalledAppAfterMissingSplits(archive: ProductReview): Boolean {
+        val packageName = archive.packageName?.takeIf { archive.installedOnDevice } ?: return false
+        if (installedApplication(packageName) == null) return false
+        latestSources = emptyList()
+        latestFileName = null
+        showInstalledAppDetails(packageName, launcherApps.firstOrNull { it.packageName == packageName }, archive)
+        return true
+    }
+
+    private fun showInstalledAppDetails(packageName: String, launcher: ProductFile?, archive: ProductReview? = null) {
+        val indexed = installedPackages?.get(packageName)
+        val details = indexed?.details
+        val minSdk = details?.minSdk ?: launcher?.minSdk ?: archive?.installedMinSdk
+        val label = launcher?.appsDisplayName ?: indexed?.label ?: archive?.installedAppLabel
+        val systemApp = launcher?.systemApp ?: indexed?.systemApp ?: isInstalledSystemApp(packageName)
+        val installSource = indexedInstallSource(packageName) ?: archive?.installSource
+            ?: readInstalledSource(packageName, systemApp)
+        val fromPlayStore = installSource == AppInstallSource.GooglePlay
+        val preview = ProductReview(
+            appLabel = label ?: packageName, fileName = "", packageName = packageName, format = "", sizeBytes = launcher?.sizeBytes,
+            icon = launcher?.installedIcon ?: indexed?.icon ?: archive?.icon, installedAppLabel = label,
+            canOpenApp = indexed?.canOpenApp ?: (launcher != null || archive?.canOpenApp == true),
+            relation = ProductRelation.Update, installedOnDevice = true, installedOnly = true,
+            version = details?.version ?: launcher?.version, minSdk = minSdk,
+            modifiedAtMillis = launcher?.modifiedAtMillis,
+            firstInstalledAtMillis = details?.firstInstalledAtMillis ?: launcher?.addedAtMillis ?: archive?.firstInstalledAtMillis,
+            installedMinSdk = minSdk,
+            installedPermissions = details?.permissions ?: archive?.installedPermissions,
+            installSource = installSource,
+            installedBaseApkPath = installedBaseApkPath(packageName, details),
+            canShare = !systemApp && !fromPlayStore && InstalledApkProvider.shareUri(app, packageName) != null,
+            systemApp = systemApp,
+        )
+        val page = ProductPage.Review(preview)
+        mutablePage.value = page
+        viewModelScope.launch {
+            val refreshed = withContext(Dispatchers.IO) {
+                val flags = signingInfoFlag or if (details == null) PackageManager.GET_PERMISSIONS else 0
+                val info = installedPackageInfo(packageName, flags) ?: return@withContext null
+                val application = info.applicationInfo
+                val installedLabel = label ?: application?.let(::loadInstalledLabel)
+                val refreshedMinSdk = application?.minSdkVersion?.takeIf { it > 0 } ?: preview.installedMinSdk
+                val updated = preview.copy(
+                    appLabel = installedLabel ?: packageName,
+                    installedAppLabel = installedLabel,
+                    icon = preview.icon ?: application?.let(::loadInstalledIcon),
+                    sizeBytes = preview.sizeBytes ?: application?.let(::installedAppSize),
+                    canOpenApp = preview.canOpenApp || app.packageManager.getLaunchIntentForPackage(packageName) != null,
+                    version = info.versionName ?: PackageInfoCompat.getLongVersionCode(info).toString(),
+                    minSdk = refreshedMinSdk, installedMinSdk = refreshedMinSdk,
+                    modifiedAtMillis = info.lastUpdateTime.takeIf { it > 0 },
+                    firstInstalledAtMillis = info.firstInstallTime.takeIf { it > 0 } ?: preview.firstInstalledAtMillis,
+                    installedPermissions = details?.permissions ?: readInstalledPermissions(info),
+                    installedBaseApkPath = application?.sourceDir ?: preview.installedBaseApkPath,
+                )
+                updated to KnownAppInstall(packageName, info.apkSignerFingerprints(), updated.installedMinSdk, updated.firstInstalledAtMillis)
+            }
+            if (mutablePage.value === page) {
+                if (refreshed == null) {
+                    refreshDeviceFiles()
+                } else {
+                    val (updated, observedInstall) = refreshed
+                    val remembered = snapshot.rememberAppInstall(observedInstall)
+                        .knownAppInstall(packageName, observedInstall.signerFingerprints)
+                    mutablePage.value = page.copy(packageReview = updated.copy(
+                        minSdk = updated.minSdk ?: remembered?.minSdk,
+                        installedMinSdk = updated.installedMinSdk ?: remembered?.minSdk,
+                        firstInstalledAtMillis = remembered?.firstInstalledAtMillis ?: updated.firstInstalledAtMillis,
+                    ))
+                    rememberViewedInstall(observedInstall)
+                }
+            }
+        }
+    }
+
+    private fun fileReviewPreview(id: String): ProductReview? {
+        val files = when (val page = mutablePage.value) {
+            is ProductPage.Files -> page.files
+            is ProductPage.Home -> page.recent
+            else -> return null
+        }
+        val file = files.firstOrNull { it.id == id && it.available } ?: return null
+        return fileReviewPreview(file)
+    }
+
+    private fun fileReviewPreview(file: ProductFile): ProductReview {
+        val archive = file.archiveDetails
+        val signers = archive?.signerFingerprints.orEmpty()
+        // Identifying our current build for display does not assign it as the original installer.
+        val ownReinstall = BuildConfig.DEVICE_PACKAGE_ACCESS && file.packageName == app.packageName &&
+            file.versionCode == BuildConfig.VERSION_CODE.toLong() &&
+            (signers.isEmpty() || signers.toSet() == ownSignerFingerprints)
+        val showIdentity = file.showsInstalledIdentity || ownReinstall
+        val ownApp = app.applicationInfo.takeIf { ownReinstall }
+        val installed = installedPackages?.get(file.packageName).takeIf { showIdentity }
+        val details = installed?.details
+        val installedLabel = file.installedAppLabel.takeIf { showIdentity } ?: installed?.label
+            ?: ownApp?.let(::loadInstalledLabel)
+        val installSource = file.packageName?.takeIf { showIdentity }?.let { packageName ->
+            file.reportedInstallSource?.takeUnless { it == AppInstallSource.PackageFile }
+                ?: readInstalledSource(packageName, file.systemApp)
+        }
+        return ProductReview(
+            appLabel = installedLabel ?: file.appsDisplayName,
+            fileName = file.name,
+            packageName = file.packageName,
+            format = file.format.replace('_', ' '),
+            sizeBytes = file.sizeBytes,
+            version = file.version,
+            minSdk = file.minSdk,
+            icon = file.installedIcon.takeIf { showIdentity } ?: installed?.icon ?: ownApp?.let(::loadInstalledIcon),
+            signerFingerprints = signers,
+            installedAppLabel = installedLabel,
+            installedOnDevice = showIdentity,
+            installSource = installSource,
+            installedBaseApkPath = file.packageName?.takeIf { installSource == AppInstallSource.GooglePlay }
+                ?.let { installedBaseApkPath(it, details) },
+            canOpenApp = ownReinstall || installed?.canOpenApp == true,
+            addedAtMillis = file.addedAtMillis,
+            modifiedAtMillis = file.modifiedAtMillis,
+            fileLocation = archive?.location ?: file.sourceLabel,
+            installedMinSdk = details?.minSdk ?: ownApp?.minSdkVersion,
+            firstInstalledAtMillis = details?.firstInstalledAtMillis,
+            installedPermissions = details?.permissions,
+            canShare = file.canShare,
+            systemApp = file.systemApp,
+        )
+    }
+
+    private fun shareFile(id: String) {
+        if (busy || snapshot.active != null || unknownSession) return
+        val discovered = deviceFiles[id]
+        if (discovered == null) {
+            withFile(id) { shareArchive(it.uri.toUri(), packageFileFormat(it.filename) ?: it.format, it.filename) }
+            return
+        }
+        val files = mutablePage.value as? ProductPage.Files ?: return
+        val row = files.files.firstOrNull { it.id == id && it.canShare } ?: return
+        shareArchive(discovered.id.toUri(), discovered.format, discovered.name, row.appsDisplayName)
+    }
+
+    private fun shareReviewedFile() {
+        if (snapshot.active != null || unknownSession) return
+        val page = mutablePage.value
+        val details = when (page) {
+            is ProductPage.Review -> page.packageReview.takeIf { !busy || page.inspecting }
+            is ProductPage.Result -> page.review?.takeIf { page.result.reviewFailure }
+            else -> null
+        } ?: return
+        if (details.systemApp) return
+        if (details.canSharePlayStoreLink) {
+            val packageName = details.packageName ?: return
+            emit(ProductEffect.SharePlayStoreLink(packageName, details.appLabel))
+        } else if (details.canShare && details.installedOnly) {
+            val packageName = details.packageName ?: return
+            if (preparingInstalledShare?.isActive == true) return
+            preparingInstalledShare = viewModelScope.launch {
+                val attachment = InstalledApkProvider.prepareShare(app, packageName)
+                val current = (mutablePage.value as? ProductPage.Review)?.packageReview
+                if (current?.packageName != packageName || !current.installedOnly || current.canSharePlayStoreLink) return@launch
+                if (attachment != null) {
+                    emit(ProductEffect.Share(attachment.uri, attachment.format, attachment.filename, current.appLabel))
+                } else if (InstalledApkProvider.shareUri(app, packageName) == null) {
+                    reportUnavailableShare()
+                } else {
+                    emit(ProductEffect.ShareFileUnavailable)
+                }
+            }
+        } else if (details.canShare) {
+            val source = if (page is ProductPage.Review && !page.inspecting) plan?.sources?.singleOrNull()
+                else latestSources.singleOrNull()
+            if (source != null) {
+                val extension = packageFileFormat(details.fileName)
+                val format = if (details.format == "APKS" && extension == "APK+") extension
+                    else details.format.ifBlank { extension.orEmpty() }
+                shareArchive(source, format, details.fileName, details.appLabel.takeIf { details.fileName.isNotBlank() })
+            }
+        }
+    }
+
+    private fun shareArchive(uri: Uri, format: String, fileName: String, appLabel: String? = null) {
+        if (uri.scheme == ContentResolver.SCHEME_CONTENT && hasReadGrant(uri)) {
+            emit(ProductEffect.Share(uri, format, fileName, appLabel))
+            return
+        }
+        reportUnavailableShare()
+    }
+
+    private fun reportUnavailableShare() {
+        when (val page = mutablePage.value) {
+            is ProductPage.Files -> refreshDeviceFiles()
+            is ProductPage.Review -> mutablePage.value = page.copy(packageReview = page.packageReview.copy(canShare = false))
+            else -> Unit
+        }
+        emit(ProductEffect.ShareFileUnavailable)
     }
 
     private fun withFile(id: String, block: (SelectedFile) -> Unit) {
@@ -1048,23 +1970,96 @@ internal class ProductViewModel(
         changeJournal(
             transform = { it.copy(files = it.files.filterNot { file -> file.id == id }) },
             after = {
-                analytics.track(AnalyticsEvent.FILE_REMOVED, currentScreen, file.analyticsFormat())
+                analytics.track(AnalyticsEvent.FILE_REMOVED, currentScreen, file.format.analyticsFormat())
                 releaseReadGrant(file.uri)
                 setFeedback(R.string.state_removed, file.filename)
             },
         )
     }
 
+    private fun deleteFile(request: ProductAction.DeleteFile) {
+        if (busy || snapshot.active != null || unknownSession) return
+        val page = mutablePage.value as? ProductPage.Files ?: return
+        val file = page.files.firstOrNull { it.id == request.id && it.available && !it.installedOnly }
+        if (file == null || file.sizeBytes != request.sizeBytes || file.modifiedAtMillis != request.modifiedAtMillis) {
+            setFeedback(R.string.library_delete_file_failed)
+            return
+        }
+        val source = deviceFiles[file.id]?.id ?: snapshot.files.firstOrNull { it.id == file.id }?.uri
+        if (source == null) {
+            setFeedback(R.string.library_delete_file_failed)
+            return
+        }
+        pendingFileDeletion = null
+        deleteFile(file, source.toUri())
+    }
+
+    fun deleteFileDocument(document: Uri?, flags: Int) {
+        val pending = pendingFileDeletion ?: return
+        pendingFileDeletion = null
+        if (document == null || busy || snapshot.active != null || unknownSession || mutablePage.value !is ProductPage.Files) return
+        if (documentKey(document.toString()) != documentKey(pending.document.toString())) {
+            setFeedback(R.string.library_delete_file_pick_same)
+        } else if (flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION == 0) {
+            setFeedback(R.string.library_delete_file_failed)
+        } else deleteFile(pending.file, pending.source, document)
+    }
+
+    private fun deleteFile(file: ProductFile, source: Uri, document: Uri? = null) {
+        busy = true
+        viewModelScope.launch {
+            try {
+                when (val result = withContext(Dispatchers.IO) { deletePackageFile(app, source, file, document) }) {
+                    is PackageFileDeletion.Deleted -> finishFileDeletion(file, result.sources)
+                    is PackageFileDeletion.NeedsGrant -> if (document == null) {
+                        pendingFileDeletion = PendingFileDeletion(file, source, result.document)
+                        emit(ProductEffect.GrantFileDeletion(result.document))
+                    } else setFeedback(R.string.library_delete_file_failed)
+                    PackageFileDeletion.Failed -> setFeedback(R.string.library_delete_file_failed)
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private suspend fun finishFileDeletion(file: ProductFile, sources: Set<Uri>) {
+        cancelDeviceScan()
+        val removedUris = sources.mapTo(mutableSetOf(), Uri::toString)
+        val removedKeys = removedUris.mapTo(mutableSetOf(), ::documentKey)
+        val removedReviews = cachedReviews.filterKeys { documentKey(it.toString()) in removedKeys }.values
+        removedReviews.forEach { unconditionallyDiscard(it.plan.operationId) }
+        val remembered = snapshot.files.filter { documentKey(it.uri) in removedKeys }
+        if (remembered.isNotEmpty()) {
+            val ids = remembered.mapTo(mutableSetOf(), SelectedFile::id)
+            snapshot = snapshot.copy(files = snapshot.files.filterNot { it.id in ids })
+            try {
+                snapshot = journal.edit { state -> state.copy(files = state.files.filterNot { it.id in ids }) }
+            } catch (_: IOException) {
+                // The archive is already gone. Keep the current list in sync even if the journal write fails.
+            }
+            remembered.forEach { releaseReadGrant(it.uri) }
+        }
+        deviceFiles = deviceFiles - removedUris
+        newDeviceFileIds = newDeviceFileIds - removedUris
+        scanDeviceFiles()
+        setFeedback(R.string.library_delete_file_done, file.name)
+    }
+
     private fun back() {
-        when (mutablePage.value) {
-            is ProductPage.Reading -> cancel()
+        val page = mutablePage.value
+        if (page is ProductPage.Review && page.inspecting) {
+            cancel()
+            return
+        }
+        when (page) {
             // The progress UI handles cancellable Back with the same confirmation as its cancel button.
             is ProductPage.Progress -> if (unknownSession) emit(ProductEffect.LeaveInstaller)
             is ProductPage.Review, is ProductPage.Result -> {
                 if (unknownSession || snapshot.active != null) return
-                if (mutablePage.value is ProductPage.Review) analytics.track(AnalyticsEvent.REVIEW_LEFT,
+                if (page is ProductPage.Review && !page.packageReview.installedOnly) analytics.track(AnalyticsEvent.REVIEW_LEFT,
                     AnalyticsScreen.REVIEW, plan?.let { AnalyticsFormat.valueOf(it.format.name) })
-                val outcome = (mutablePage.value as? ProductPage.Result)?.result?.outcome
+                val outcome = (page as? ProductPage.Result)?.result?.outcome
                 val resumeFolder = returnToFolder && outcome !in setOf(ProductOutcome.Installed, ProductOutcome.Partial)
                 returnToFolder = false
                 val toDiscard = plan
@@ -1073,9 +2068,9 @@ internal class ProductViewModel(
                 latestSources = emptyList()
                 latestFileName = null
                 clearReview()
-                if (destination == Destination.Files) refreshDeviceFiles() else showDestination()
+                if (destination.isLibrary) refreshDeviceFiles() else showDestination()
                 if (resumeFolder) picker.open()
-                if (toDiscard != null) viewModelScope.launch { unconditionallyDiscard(toDiscard.operationId) }
+                if (toDiscard != null) viewModelScope.launch { discardUnlessCached(toDiscard) }
             }
             else -> {
                 if (route.size > 1) {
@@ -1095,6 +2090,7 @@ internal class ProductViewModel(
         }
         val to = when (tab) {
             ProductTab.Home -> Destination.Home
+            ProductTab.Apks -> Destination.Apks
             ProductTab.Files -> Destination.Files
             ProductTab.History -> Destination.History
         }
@@ -1103,7 +2099,9 @@ internal class ProductViewModel(
         route.add(Destination.Home)
         if (to != Destination.Home) route.add(to)
         saveRoute()
-        if (to == Destination.Files) refreshDeviceFiles() else showDestination()
+        if (to.isLibrary || to == Destination.Home && DevicePackageFiles.hasAccess(app)) {
+            refreshDeviceFiles()
+        } else showDestination()
     }
 
     private fun navigate(to: Destination) {
@@ -1112,67 +2110,296 @@ internal class ProductViewModel(
             route.add(to)
             saveRoute()
         }
-        if (to == Destination.Files) refreshDeviceFiles() else showDestination()
+        if (to.isLibrary) refreshDeviceFiles() else showDestination()
     }
 
     private fun refreshDeviceFiles(manual: Boolean = false) {
+        scanDeviceFiles(manual)
+        showDestination()
+    }
+
+    private fun cancelDeviceScan() {
+        deviceScan?.cancel()
+        deviceScan = null
+        manualDeviceRefresh = null
+        pendingDeviceFiles = emptyMap()
+    }
+
+    private suspend fun restoreDeviceAppsIndex() {
+        if (!DevicePackageFiles.enabled) return
+        if (!DevicePackageFiles.hasAccess(app)) {
+            appsIndex.clear()
+            return
+        }
+        val cached = appsIndex.read() ?: return
+        val launchers = if (destination == Destination.Home && snapshot.active == null) {
+            preloadLargestAppIcon(cached.launchers)
+        } else cached.launchers
+        if (initialAppsScanComplete || deviceFiles.isNotEmpty() || !DevicePackageFiles.hasAccess(app)) return
+        deviceFiles = cached.archives.associateBy(ProductFile::id)
+        launcherApps = launchers
+        installedPackages = cached.installed
+        archiveSplitRequirementsIndexed = cached.archiveSplitRequirementsIndexed
+        initialAppsScanComplete = true
+        refreshAppsAfterScan()
+    }
+
+    private suspend fun preloadLargestAppIcon(launchers: List<ProductFile>): List<ProductFile> {
+        val largest = summarizeLauncherStorage(launchers).largest ?: return launchers
+        val packageName = largest.packageName ?: return launchers
+        val icon = withTimeoutOrNull(HOME_PRELOAD_TIMEOUT_MILLIS) {
+            withContext(Dispatchers.IO) { installedApplication(packageName)?.let(::loadInstalledIcon) }
+        } ?: return launchers
+        return launchers.map { if (it.id == largest.id) it.copy(installedIcon = icon) else it }
+    }
+
+    private fun scanDeviceFiles(manual: Boolean = false) {
         val hasDeviceAccess = DevicePackageFiles.hasAccess(app)
-        if (!hasDeviceAccess && deviceFiles.isNotEmpty()) {
-            deviceScan?.cancel()
-            deviceScan = null
+        if (deviceScan?.isActive == true && scanningSharedStorage != hasDeviceAccess) cancelDeviceScan()
+        if (DevicePackageFiles.enabled && !hasDeviceAccess) {
+            if (initialAppsScanComplete || deviceFiles.isNotEmpty()) viewModelScope.launch { appsIndex.clear() }
             deviceFiles = emptyMap()
+            initialAppsScanComplete = false
+            archiveSplitRequirementsIndexed = false
+            newDeviceFileIds = emptySet()
+        }
+        if (manual && manualDeviceRefresh == null) {
+            // A scan that started earlier may have already passed the folder that just changed.
+            cancelDeviceScan()
+            manualDeviceRefresh = ManualDeviceRefresh(TimeSource.Monotonic.markNow(), deviceFiles.keys)
         }
         val savedPackages = snapshot.files.mapNotNull(::savedPackageName).toSet()
-        if (deviceScan?.isActive != true && (hasDeviceAccess || savedPackages.isNotEmpty())) {
+        if (deviceScan?.isActive != true) {
+            val publishPartialResults = hasDeviceAccess && !initialAppsScanComplete
+            val previousLauncherApps = launcherApps.associateBy(ProductFile::packageName)
+            val previousFiles = deviceFiles
+            val reuseArchiveMetadata = archiveSplitRequirementsIndexed
+            val showSystemApps = snapshot.showSystemApps
+            scanningSharedStorage = hasDeviceAccess
             deviceScan = viewModelScope.launch {
-                val started = TimeSource.Monotonic.markNow()
                 val (files, installed) = withContext(Dispatchers.IO) {
                     val scope = currentCoroutineContext()
-                    val packages = if (hasDeviceAccess) {
-                        scanDevicePackages(DevicePackageFiles.roots(app), scope::ensureActive).toList()
-                    } else emptyList()
-                    val addedDates = DevicePackageFiles.indexedAddedDates(app, packages, scope::ensureActive)
-                    val discovered = packages.mapNotNull { file ->
-                        scope.ensureActive()
-                        val name = safeDisplayFileName(file.name) ?: return@mapNotNull null
-                        val modifiedAt = file.lastModified().takeIf { it > 0 }
-                        val addedAt = addedDates[file.path] ?: DevicePackageFiles.creationDate(file)
-                        ProductFile(DevicePackageFiles.uri(app, file).toString(), name, packageExtension(file)!!,
-                            file.length(), modifiedAt ?: 0L, sourceLabel = safeDisplayFileName(file.parentFile?.name),
-                            discovered = true, addedAtMillis = addedAt, modifiedAtMillis = modifiedAt,
-                            packageName = readDevicePackageName(file, scope::ensureActive))
-                    }.associateBy(ProductFile::id)
-                    val names = savedPackages + discovered.values.mapNotNull(ProductFile::packageName)
-                    val installed = buildMap {
-                        for (name in names) {
+                    val discovered = linkedMapOf<String, ProductFile>()
+                    val installed = mutableMapOf<String, InstalledAppPreview>()
+                    val permissionLabels = mutableMapOf<String, String?>()
+                    val launcherScan = async {
+                        val launcherScope = currentCoroutineContext()
+                        val visibleApps = scanLauncherApps(
+                            previousLauncherApps, showSystemApps, installed, permissionLabels, launcherScope::ensureActive,
+                        )
+                        withContext(Dispatchers.Main) {
+                            launcherApps = visibleApps
+                            installedPackages = installedPackages.orEmpty() + installed
+                            startupInstalledStorage = null
+                            refreshAppsAfterScan()
+                        }
+                    }
+                    val roots = if (hasDeviceAccess) DevicePackageFiles.roots(app) else emptyList()
+                    val folders = mutableMapOf<File?, Uri?>()
+                    val filesToInspect = mutableListOf<Pair<File, ProductFile>>()
+                    val packages = scanDevicePackages(roots, scope::ensureActive)
+                    val batches = if (publishPartialResults) firstDeviceScanBatches(packages) else packages.chunked(200)
+                    for (batch in batches) {
+                        val addedDates = DevicePackageFiles.indexedAddedDates(app, batch, scope::ensureActive)
+                        for (file in batch) {
                             scope.ensureActive()
-                            val application = installedApplication(name) ?: continue
-                            val icon = runCatching {
-                                application.loadIcon(app.packageManager).toBitmap(width = 96, height = 96).asImageBitmap()
-                            }.getOrNull()
-                            put(name, icon)
+                            val name = safeDisplayFileName(file.name) ?: continue
+                            val modifiedAt = file.lastModified().takeIf { it > 0 }
+                            val addedAt = addedDates[file.path] ?: DevicePackageFiles.creationDate(file)
+                            val uri = DevicePackageFiles.uri(app, file)
+                            val id = uri.toString()
+                            val bytes = file.length()
+                            val cached = previousFiles[id]?.takeIf {
+                                reuseArchiveMetadata && it.archiveDetails != null &&
+                                    it.requiresAdditionalApks != null &&
+                                    it.sizeBytes == bytes && it.modifiedAtMillis == modifiedAt
+                            }
+                            val row = if (cached != null) cached.copy(addedAtMillis = addedAt) else {
+                                val folder = folders.getOrPut(file.parentFile) {
+                                    if (Build.VERSION.SDK_INT >= 26) {
+                                        runCatching { DevicePackageFiles.folderDocumentUri(app, file, roots) }.getOrNull()
+                                    } else null
+                                }
+                                ProductFile(id, name, packageExtension(file)!!, bytes,
+                                    modifiedAt ?: 0L, sourceLabel = safeDisplayFileName(file.parentFile?.name),
+                                    discovered = true, addedAtMillis = addedAt, modifiedAtMillis = modifiedAt,
+                                    archiveDetails = ArchiveDetails(safeDisplayFileName(file.parent), folder?.toString(), emptyList()),
+                                ).also { filesToInspect.add(file to it) }
+                            }
+                            discovered[id] = row
+                        }
+                        if (publishPartialResults && discovered.isNotEmpty()) {
+                            val pendingFiles = discovered.toMap()
+                            withContext(Dispatchers.Main) {
+                                if (DevicePackageFiles.hasAccess(app)) {
+                                    pendingDeviceFiles = pendingFiles
+                                    refreshAppsAfterScan()
+                                }
+                            }
+                        }
+                    }
+                    // Bundle previews may have to decompress a base APK. Keep them off the discovery path
+                    // and limit concurrent reads and temporary files.
+                    for (batch in filesToInspect.chunked(32)) {
+                        val inspected = batch.map { (file, row) ->
+                            async(devicePreviewDispatcher) {
+                                val previewScope = currentCoroutineContext()
+                                val preview = readDevicePackagePreview(file, app.cacheDir, previewScope::ensureActive)
+                                if (preview == null) row.copy(requiresAdditionalApks = false) else row.copy(
+                                    packageName = preview.packageName, version = preview.version, minSdk = preview.minSdk,
+                                    versionCode = preview.versionCode, requiresAdditionalApks = preview.requiresAdditionalApks,
+                                    archiveDetails = row.archiveDetails?.copy(signerFingerprints = preview.signerFingerprints),
+                                )
+                            }
+                        }.awaitAll()
+                        for (row in inspected) discovered[row.id] = row
+                    }
+                    launcherScan.await()
+                    val checkedPackages = installed.keys.toMutableSet()
+                    val packageNames = savedPackages.asSequence() + discovered.values.asSequence().mapNotNull(ProductFile::packageName)
+                    for (name in packageNames) {
+                        scope.ensureActive()
+                        if (checkedPackages.add(name)) {
+                            installedAppPreview(name, permissionLabels)?.let { installed[name] = it }
                         }
                     }
                     discovered to installed
                 }
-                // Give a tapped refresh visible feedback even when the scan finishes in one frame.
-                if (manual) delay(400.milliseconds - started.elapsedNow())
-                deviceFiles = if (DevicePackageFiles.hasAccess(app)) files else emptyMap()
+                if (hasDeviceAccess && DevicePackageFiles.hasAccess(app)) {
+                    appsIndex.save(DeviceAppsSnapshot(files.values.toList(), launcherApps, installed, archiveSplitRequirementsIndexed = true))
+                }
+                // Leave time to see the spinner move when a manual scan finishes quickly.
+                manualDeviceRefresh?.let { delay(600.milliseconds - it.startedAt.elapsedNow()) }
+                val stillHasDeviceAccess = DevicePackageFiles.hasAccess(app)
+                deviceFiles = if (stillHasDeviceAccess) files else emptyMap()
+                pendingDeviceFiles = emptyMap()
+                initialAppsScanComplete = stillHasDeviceAccess || !DevicePackageFiles.enabled
+                archiveSplitRequirementsIndexed = stillHasDeviceAccess
+                val completedRefresh = manualDeviceRefresh
+                if (completedRefresh != null) completedDeviceRefreshes++
+                if (completedRefresh != null && initialAppsScanComplete) {
+                    newDeviceFileIds = deviceFiles.keys - completedRefresh.knownFiles
+                } else {
+                    newDeviceFileIds = newDeviceFileIds.intersect(deviceFiles.keys)
+                }
                 installedPackages = installed
                 deviceScan = null
-                if (mutablePage.value is ProductPage.Files && destination == Destination.Files) showDestination()
+                manualDeviceRefresh = null
+                refreshAppsAfterScan()
             }
         }
-        showDestination()
     }
 
-    private fun libraryFiles() = snapshot.files.map {
-        ProductFile(it.id, it.filename, it.format, it.bytes, it.selectedAt, fileAvailable(it), it.sourceLabel,
-            addedAtMillis = it.addedAtMillis, modifiedAtMillis = it.modifiedAtMillis, packageName = savedPackageName(it))
+    private fun refreshAppsAfterScan() {
+        if ((mutablePage.value is ProductPage.Files && destination.isLibrary) ||
+            (mutablePage.value is ProductPage.Home && destination == Destination.Home)
+        ) showDestination()
+    }
+
+    private fun libraryFiles(files: List<SelectedFile>, useDeviceIndex: Boolean = false) = files.map { file ->
+        val available = if (useDeviceIndex && DevicePackageFiles.owns(app, file.uri.toUri())) {
+            !file.needsReselection && file.uri in deviceFiles
+        } else fileAvailable(file)
+        val format = packageFileFormat(file.filename) ?: file.format
+        ProductFile(file.id, file.filename, format, file.bytes, file.selectedAt, available, file.sourceLabel,
+            addedAtMillis = file.addedAtMillis, modifiedAtMillis = file.modifiedAtMillis, packageName = savedPackageName(file),
+            version = file.version, minSdk = file.minSdk, archiveDetails = file.archiveDetails, versionCode = file.versionCode)
     }
 
     private fun savedPackageName(file: SelectedFile): String? = file.packageName
         ?: snapshot.history.firstOrNull { it.operation.fileId == file.id }?.operation?.packageName
+
+    @Suppress("DEPRECATION")
+    private fun visibleLauncherApplications(): Sequence<ApplicationInfo> {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return app.packageManager.queryIntentActivities(launcher, 0).asSequence()
+            .mapNotNull { it.activityInfo?.takeIf { activity -> activity.exported }?.applicationInfo }
+            .distinctBy(ApplicationInfo::packageName)
+    }
+
+    private fun readStartupInstalledStorage(checkActive: () -> Unit): InstalledStorage {
+        var count = 0
+        var totalBytes = 0L
+        var largest: ApplicationInfo? = null
+        var largestBytes = 0L
+        for (application in visibleLauncherApplications()) {
+            checkActive()
+            if (application.packageName == app.packageName || application.isSystemApp()) continue
+            count++
+            val bytes = installedAppSize(application) ?: continue
+            totalBytes += bytes
+            if (bytes > largestBytes) {
+                largest = application
+                largestBytes = bytes
+            }
+        }
+        checkActive()
+        val largestFile = largest?.let { application ->
+            ProductFile(
+                id = "installed:${application.packageName}",
+                name = loadInstalledLabel(application) ?: application.packageName,
+                format = "", sizeBytes = largestBytes, selectedAtMillis = 0L,
+                installedIcon = loadInstalledIcon(application),
+            )
+        }
+        return InstalledStorage(StorageSummary(count, totalBytes), largestFile)
+    }
+
+    private fun scanLauncherApps(
+        previousApps: Map<String?, ProductFile>, showSystemApps: Boolean,
+        installed: MutableMap<String, InstalledAppPreview>, permissionLabels: MutableMap<String, String?>,
+        checkActive: () -> Unit,
+    ): List<ProductFile> {
+        return visibleLauncherApplications()
+            .mapNotNull { application ->
+                checkActive()
+                val systemApp = application.isSystemApp()
+                if (systemApp && !showSystemApps) return@mapNotNull null
+                val info = installedPackageInfo(application.packageName) ?: return@mapNotNull null
+                val details = installedAppDetails(info, permissionLabels)
+                val firstInstalled = details.firstInstalledAtMillis
+                val lastUpdated = info.lastUpdateTime.takeIf { it > 0 }
+                val label = loadInstalledLabel(application) ?: application.packageName
+                val icon = previousApps[application.packageName]?.takeIf { it.modifiedAtMillis == lastUpdated }?.installedIcon
+                    ?: loadInstalledIcon(application)
+                val installSource = readInstalledSource(application.packageName, systemApp, info.lastUpdateTime)
+                installed[application.packageName] = InstalledAppPreview(
+                    label, icon, canOpenApp = true, systemApp, details, installSource,
+                )
+                ProductFile(
+                    id = "installed:${application.packageName}", name = label, format = "", sizeBytes = installedAppSize(application),
+                    selectedAtMillis = firstInstalled ?: 0L, addedAtMillis = firstInstalled,
+                    modifiedAtMillis = lastUpdated, packageName = application.packageName,
+                    installed = true, installedIcon = icon, installedAppLabel = label, installedOnly = true,
+                    systemApp = systemApp, installSource = installSource,
+                    version = details.version, minSdk = details.minSdk,
+                )
+            }.toList()
+    }
+
+    private fun ApplicationInfo.isSystemApp() =
+        flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+
+    private fun installedAppSize(application: ApplicationInfo): Long? =
+        (listOfNotNull(application.publicSourceDir) + application.splitPublicSourceDirs.orEmpty())
+            .sumOf { File(it).length() }.takeIf { it > 0 }
+
+    private fun isInstalledSystemApp(packageName: String): Boolean =
+        installedPackages?.get(packageName)?.systemApp ?: (installedApplication(packageName)?.isSystemApp() == true)
+
+    private fun indexedInstallSource(packageName: String): AppInstallSource? =
+        (installedPackages?.get(packageName)?.installSource
+            ?: launcherApps.firstOrNull { it.packageName == packageName }?.reportedInstallSource)
+            ?.takeUnless { it == AppInstallSource.PackageFile }
+
+    private fun readInstalledSource(packageName: String, systemApp: Boolean, lastUpdatedAt: Long? = null): AppInstallSource =
+        app.packageManager.readInstallSource(packageName, app.packageName, systemApp) {
+            val updatedAt = lastUpdatedAt ?: installedPackageInfo(packageName, 0)?.lastUpdateTime
+            updatedAt?.let { snapshot.recordedFileInstallSource(packageName, it) }
+        }
+
+    private fun installedBaseApkPath(packageName: String, details: InstalledAppDetails?): String? =
+        details?.baseApkPath ?: installedApplication(packageName)?.sourceDir
 
     @Suppress("DEPRECATION")
     private fun installedApplication(packageName: String): ApplicationInfo? = try {
@@ -1183,55 +2410,273 @@ internal class ProductViewModel(
         null
     }
 
-    private fun showDestination() {
-        val files = libraryFiles()
-        mutablePage.value = when (destination) {
-            Destination.Home -> ProductPage.Home(files.take(3), savedState[FEEDBACK])
-            Destination.Files -> {
-                val access = when {
-                    !DevicePackageFiles.enabled -> DeviceAccess.Unavailable
-                    !DevicePackageFiles.hasAccess(app) -> DeviceAccess.NeedsPermission
-                    deviceScan?.isActive == true -> DeviceAccess.Loading
-                    else -> DeviceAccess.Ready
-                }
-                val scanned = if (access == DeviceAccess.Loading || access == DeviceAccess.Ready) deviceFiles else emptyMap()
-                val savedUris = snapshot.files.associate { it.id to it.uri }
-                val listed = files.map { file ->
-                    scanned[savedUris[file.id]]?.let { deviceFile ->
-                        file.copy(listedOnDevice = true, addedAtMillis = deviceFile.addedAtMillis,
-                            modifiedAtMillis = deviceFile.modifiedAtMillis,
-                            packageName = deviceFile.packageName ?: file.packageName)
-                    } ?: file
-                }
-                val knownSources = savedUris.values.toHashSet()
-                val matching = listed + scanned.values.filterNot { it.id in knownSources }
-                val withIcons = matching.map { file ->
-                    file.copy(
-                        installed = file.packageName in installedPackages,
-                        installedIcon = installedPackages[file.packageName],
-                    )
-                }
-                ProductPage.Files(withIcons, savedState[FEEDBACK], access)
+    private fun installedAppPreview(
+        packageName: String, permissionLabels: MutableMap<String, String?> = mutableMapOf(),
+    ): InstalledAppPreview? {
+        val info = installedPackageInfo(packageName) ?: return null
+        val application = info.applicationInfo ?: return null
+        val systemApp = application.isSystemApp()
+        return InstalledAppPreview(
+            loadInstalledLabel(application), loadInstalledIcon(application),
+            canOpenApp = runCatching { app.packageManager.getLaunchIntentForPackage(packageName) != null }.getOrDefault(false),
+            systemApp = systemApp,
+            details = installedAppDetails(info, permissionLabels),
+            installSource = readInstalledSource(packageName, systemApp, info.lastUpdateTime),
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private val signingInfoFlag: Int
+        get() = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+
+    @Suppress("DEPRECATION")
+    private fun installedPackageInfo(packageName: String, flags: Int = PackageManager.GET_PERMISSIONS): PackageInfo? = try {
+        app.packageManager.getPackageInfo(packageName, flags)
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
+    private fun installedAppDetails(info: PackageInfo, permissionLabels: MutableMap<String, String?>) = InstalledAppDetails(
+        version = safeDisplayFileName(info.versionName) ?: PackageInfoCompat.getLongVersionCode(info).toString(),
+        minSdk = info.applicationInfo?.minSdkVersion?.takeIf { it > 0 },
+        firstInstalledAtMillis = info.firstInstallTime.takeIf { it > 0 },
+        permissions = readInstalledPermissions(info, permissionLabels),
+        baseApkPath = info.applicationInfo?.sourceDir,
+        versionCode = PackageInfoCompat.getLongVersionCode(info),
+        lastUpdatedAtMillis = info.lastUpdateTime.takeIf { it > 0 },
+    )
+
+    private fun readInstalledPermissions(
+        installed: PackageInfo, labels: MutableMap<String, String?> = mutableMapOf(),
+    ): List<InstalledPermission> {
+        val manager = app.packageManager
+        val flags = installed.requestedPermissionsFlags
+        return installed.requestedPermissions.orEmpty().mapIndexedNotNull { index, name ->
+            val granted = flags?.getOrNull(index)?.let { it and PackageInfo.REQUESTED_PERMISSION_GRANTED != 0 }
+            if (granted != true) return@mapIndexedNotNull null
+            val displayName = safeDisplayFileName(name) ?: return@mapIndexedNotNull null
+            val label = labels.getOrPut(name) {
+                runCatching { manager.getPermissionInfo(name, 0).loadLabel(manager).toString() }
+                    .getOrNull()?.let(::safeDisplayFileName)?.takeUnless { it == displayName }
             }
+            InstalledPermission(name = displayName, label = label, granted = granted)
+        }.distinctBy(InstalledPermission::name).sortedBy(InstalledPermission::name)
+    }
+
+    private fun loadInstalledLabel(application: ApplicationInfo): String? =
+        runCatching { application.loadLabel(app.packageManager).toString() }.getOrNull()?.let(::safeDisplayFileName)
+
+    private fun loadInstalledIcon(application: ApplicationInfo): ImageBitmap? = runCatching {
+        application.loadIcon(app.packageManager).toBitmap(width = 96, height = 96).asImageBitmap()
+    }.getOrNull()
+
+    private fun showDestination() {
+        mutablePage.value = when (destination) {
+            Destination.Home -> ProductPage.Home(recentDownloads(), savedState[FEEDBACK], homeStorage())
+            Destination.Apks -> libraryPage(ProductTab.Apks)
+            Destination.Files -> libraryPage(ProductTab.Files)
             Destination.History -> ProductPage.History(snapshot.history.map {
                 ProductHistoryEntry(
                     it.operation.id, it.operation.label, it.endedAt, it.outcome.toProduct(), canRetry(it),
                     it.operation.fileName ?: snapshot.files.find { file -> file.id == it.operation.fileId }?.filename,
                     it.operation.version, ProductProblem.entries.find { problem -> problem.name == it.failureProblem },
+                    packageName = it.operation.packageName, iconPng = it.iconPng,
                 )
             })
-            Destination.Settings -> ProductPage.Settings(mutableTheme.value, BuildConfig.VERSION_NAME, links.keys)
+            Destination.Settings -> ProductPage.Settings(
+                mutableTheme.value ?: ProductTheme.System, BuildConfig.VERSION_NAME, links.keys,
+                showInstalledApps = !snapshot.hideInstalledApps,
+                showSystemApps = snapshot.showSystemApps,
+            )
             Destination.Help -> ProductPage.Help
             Destination.Licenses -> ProductPage.Licenses
+            Destination.Terms -> ProductPage.Terms("https://pureapps.com/terms/".toUri())
         }
+    }
+
+    private fun recentDownloads(): List<ProductFile> {
+        if (!DevicePackageFiles.hasAccess(app)) return emptyList()
+        val format = archiveTypeFilter.format
+        return libraryRows(archivesTab = true).files.asSequence()
+            .filter { format == null || it.format.equals(format, ignoreCase = true) }
+            .sortedWith(newestPackageFirst)
+            .take(3)
+            .toList()
+    }
+
+    private val archiveTypeFilter: FileTypeFilter
+        get() = FileTypeFilter.entries.firstOrNull { it.format == snapshot.appsFormatFilter } ?: FileTypeFilter.All
+
+    private fun homeStorage(): HomeStorage {
+        val canReadFiles = DevicePackageFiles.hasAccess(app)
+        val installed = if (installedPackages != null) summarizeLauncherStorage(launcherApps) else startupInstalledStorage
+        val installers = if (canReadFiles && initialAppsScanComplete) {
+            StorageSummary(deviceFiles.size, deviceFiles.values.sumOf { it.sizeBytes ?: 0L })
+        } else null
+        return HomeStorage(
+            installed = installed?.summary,
+            installers = installers,
+            largestApp = installed?.largest,
+            needsDeviceAccess = DevicePackageFiles.enabled && !canReadFiles,
+            hasDeviceScan = DevicePackageFiles.enabled,
+        )
+    }
+
+    private fun summarizeLauncherStorage(launchers: List<ProductFile>): InstalledStorage {
+        val apps = launchers.filterNot { it.systemApp || it.packageName == app.packageName }
+        return InstalledStorage(
+            StorageSummary(apps.size, apps.sumOf { it.sizeBytes ?: 0L }),
+            apps.filter { it.sizeBytes != null }.maxByOrNull { it.sizeBytes ?: 0L },
+        )
+    }
+
+    private fun libraryPage(tab: ProductTab): ProductPage.Files {
+        val archivesTab = tab == ProductTab.Apks
+        val installAccessGranted = canInstall()
+        val filter = if (archivesTab) archiveTypeFilter else FileTypeFilter.All
+        val access = when {
+            !DevicePackageFiles.enabled -> DeviceAccess.Unavailable
+            !DevicePackageFiles.hasAccess(app) -> if (archivesTab) DeviceAccess.NeedsPermission else DeviceAccess.Unavailable
+            else -> DeviceAccess.Ready
+        }
+        if (archivesTab && (access == DeviceAccess.NeedsPermission || !installAccessGranted || !snapshot.appsPermissionSetupComplete)) {
+            return ProductPage.Files(
+                emptyList(), deviceAccess = access, typeFilter = filter, installAccessGranted = installAccessGranted,
+                permissionSetupComplete = snapshot.appsPermissionSetupComplete,
+                tab = tab,
+            )
+        }
+        val initialScanInProgress = deviceScan?.isActive == true && !initialAppsScanComplete && manualDeviceRefresh == null
+        if (!archivesTab && installedPackages == null) {
+            return ProductPage.Files(
+                emptyList(), savedState[FEEDBACK], access, checkingInstalledApps = true, typeFilter = filter,
+                installAccessGranted = installAccessGranted,
+                initialScanInProgress = true,
+                tab = tab,
+            )
+        }
+        val rows = libraryRows(archivesTab)
+        val loading = deviceScan?.isActive == true &&
+            (manualDeviceRefresh != null || (archivesTab && initialScanInProgress))
+        return ProductPage.Files(
+            rows.files, savedState[FEEDBACK], if (loading && access == DeviceAccess.Ready) DeviceAccess.Loading else access,
+            checkingInstalledApps = loading && access == DeviceAccess.Unavailable,
+            installedAppsHidden = rows.installedAppsHidden,
+            completedDeviceRefreshes = completedDeviceRefreshes,
+            manualRefreshInProgress = loading && manualDeviceRefresh != null,
+            installAccessGranted = installAccessGranted,
+            typeFilter = filter,
+            initialScanInProgress = archivesTab && initialScanInProgress,
+            tab = tab,
+        )
+    }
+
+    private data class LibraryRows(val files: List<ProductFile>, val installedAppsHidden: Boolean)
+
+    private fun libraryRows(archivesTab: Boolean): LibraryRows {
+        val files = libraryFiles(snapshot.files, useDeviceIndex = initialAppsScanComplete)
+        val installedByName = installedPackages
+        val hideInstalled = snapshot.hideInstalledApps
+        val savedUris = snapshot.files.associate { it.id to it.uri }
+        val splitConfiguration = splitConfiguration()
+        val incompleteDocuments = listedDeviceFiles.values.asSequence()
+            .filter { it.requiresAdditionalApks == true || it.splitFailureConfiguration == splitConfiguration }
+            .mapNotNull { file ->
+                val directory = file.archiveDetails?.browserUri?.toUri()?.let(::externalStorageDocumentId) ?: return@mapNotNull null
+                val name = file.id.toUri().pathSegments.singleOrNull()?.substringAfterLast('/') ?: return@mapNotNull null
+                if (directory.endsWith(':')) directory + name else "$directory/$name"
+            }.toSet()
+        val listed = files.mapNotNull { file ->
+            if (incompleteDocuments.isNotEmpty() &&
+                savedUris[file.id]?.toUri()?.let(::externalStorageDocumentId) in incompleteDocuments
+            ) return@mapNotNull null
+            listedDeviceFiles[savedUris[file.id]]?.let { deviceFile ->
+                if (!file.available) return@let deviceFile
+                val sameSnapshot = file.packageName == deviceFile.packageName && file.sizeBytes == deviceFile.sizeBytes &&
+                    file.modifiedAtMillis == deviceFile.modifiedAtMillis
+                file.copy(format = deviceFile.format, sizeBytes = deviceFile.sizeBytes, listedOnDevice = true,
+                    addedAtMillis = deviceFile.addedAtMillis,
+                    modifiedAtMillis = deviceFile.modifiedAtMillis,
+                    packageName = deviceFile.packageName ?: file.packageName,
+                    version = deviceFile.version ?: file.version.takeIf { sameSnapshot },
+                    versionCode = deviceFile.versionCode ?: file.versionCode.takeIf { sameSnapshot },
+                    minSdk = deviceFile.minSdk ?: file.minSdk.takeIf { sameSnapshot },
+                    requiresAdditionalApks = deviceFile.requiresAdditionalApks,
+                    splitFailureConfiguration = deviceFile.splitFailureConfiguration,
+                    archiveDetails = file.archiveDetails.takeIf { sameSnapshot } ?: deviceFile.archiveDetails)
+            } ?: file
+        }
+        val knownSources = savedUris.values.toHashSet()
+        val matching = (listed + listedDeviceFiles.values.filterNot { it.id in knownSources })
+            .filter { it.available && it.requiresAdditionalApks != true && it.splitFailureConfiguration != splitConfiguration }
+        val launchersByPackage = launcherApps.associateBy(ProductFile::packageName)
+        val matchingInstalledVersions = matching.asSequence()
+            .filter { file -> file.versionCode != null && file.versionCode == installedByName?.get(file.packageName)?.details?.versionCode }
+            .groupBy { requireNotNull(it.packageName) }
+        // Package name and version alone cannot identify which copy Android installed.
+        val owners = matchingInstalledVersions.mapNotNull { (packageName, candidates) ->
+            val lastUpdate = installedByName?.get(packageName)?.details?.lastUpdatedAtMillis
+                ?: launchersByPackage[packageName]?.modifiedAtMillis
+            val sourceId = lastUpdate?.let { snapshot.completedInstall(packageName, it)?.operation?.fileId }
+                ?: return@mapNotNull null
+            val sourceUri = savedUris[sourceId]
+            candidates.firstOrNull { it.id == sourceId || it.id == sourceUri }?.let { packageName to it }
+        }.toMap()
+        val visibleArchives = matching.mapNotNull { file ->
+            val packageName = file.packageName
+            val installed = installedByName?.get(packageName)
+            val ownsInstall = owners[packageName]?.id == file.id
+            if (!archivesTab && (!ownsInstall || hideInstalled || (installed?.systemApp == true && !snapshot.showSystemApps))) {
+                return@mapNotNull null
+            }
+            file.copy(
+                installed = ownsInstall, installedIcon = installed?.icon, installedAppLabel = installed?.label,
+                installedVersionCode = installed?.details?.versionCode,
+                addedAtMillis = if (!archivesTab && ownsInstall) {
+                    installed?.details?.firstInstalledAtMillis ?: installed?.details?.lastUpdatedAtMillis ?: file.addedAtMillis
+                } else file.addedAtMillis,
+                newSinceRefresh = archivesTab && (savedUris[file.id] ?: file.id) in newDeviceFileIds,
+                systemApp = installed?.systemApp == true,
+                installSource = packageName?.takeIf { ownsInstall }?.let(::indexedInstallSource),
+            )
+        }
+        val installedWithoutLaunchers = if (archivesTab) emptyList() else matchingInstalledVersions.keys
+            .filterNot(launchersByPackage::containsKey)
+            .mapNotNull { packageName ->
+                val installed = installedByName?.get(packageName) ?: return@mapNotNull null
+                val details = installed.details
+                val label = installed.label ?: packageName
+                ProductFile(
+                    id = "installed:$packageName", name = label, format = "", sizeBytes = null,
+                    selectedAtMillis = details?.firstInstalledAtMillis ?: 0L, packageName = packageName,
+                    installed = true, installedOnly = true, installedIcon = installed.icon, installedAppLabel = label,
+                    systemApp = installed.systemApp, installSource = installed.installSource,
+                    addedAtMillis = details?.firstInstalledAtMillis, modifiedAtMillis = details?.lastUpdatedAtMillis,
+                    version = details?.version, versionCode = details?.versionCode, minSdk = details?.minSdk,
+                )
+            }
+        val installedApps = launcherApps + installedWithoutLaunchers
+        val visible = if (archivesTab || hideInstalled) visibleArchives else visibleArchives + installedApps
+            .filter { owners[it.packageName] == null && (snapshot.showSystemApps || !it.systemApp) }
+            .map { file ->
+                val source = installedByName?.get(file.packageName)?.installSource
+                if (source != null && source != file.installSource) file.copy(installSource = source) else file
+            }
+        return LibraryRows(
+            visible,
+            installedAppsHidden = !archivesTab && hideInstalled && installedApps.isNotEmpty(),
+        )
     }
 
     private fun saveRoute() {
         savedState[ROUTE] = ArrayList(route.map { it.name })
     }
 
-    private fun setFeedback(message: Int, name: String) {
-        savedState[FEEDBACK] = app.getString(message, BidiFormatter.getInstance().unicodeWrap(name))
+    private fun setFeedback(message: Int, name: String? = null) {
+        savedState[FEEDBACK] = if (name == null) app.getString(message)
+            else app.getString(message, BidiFormatter.getInstance().unicodeWrap(name))
         refreshLibrary()
     }
 
@@ -1258,8 +2703,10 @@ internal class ProductViewModel(
 
     private fun showUnavailable() {
         lastDiagnostic = "session_recheck_required"
+        val review = (mutablePage.value as? ProductPage.Progress)?.review
         mutablePage.value = ProductPage.Progress(
             snapshot.active?.label, ProductPhase.StatusUnavailable, canResume = true, rechecking = rechecking,
+            review = review,
         )
     }
 
@@ -1268,10 +2715,15 @@ internal class ProductViewModel(
     ) {
         if (reviewFailure && recordInspection) recordInspectionEnd(AnalyticsOutcome.FAILED, AnalyticsScreen.RESULT, problem)
         lastDiagnostic = code
+        val review = when (val page = mutablePage.value) {
+            is ProductPage.Progress -> page.review
+            is ProductPage.Review -> page.packageReview.takeIf { page.inspecting }
+            else -> null
+        }
         mutablePage.value = ProductPage.Result(ProductResult(
             ProductOutcome.Failed, problem = problem, canRetry = retry && problem.canRetry,
             diagnostic = code, fileName = latestFileName, reviewFailure = reviewFailure,
-        ))
+        ), review = review)
     }
 
     private suspend fun attempt(block: suspend () -> Unit) {
@@ -1289,7 +2741,28 @@ internal class ProductViewModel(
         }
     }
 
+    private suspend fun rememberReusableReview(
+        uri: Uri, verified: PackagePlan, fileId: String, configuration: String,
+    ) {
+        val previous = cachedReviews.remove(uri)
+        if (previous != null && previous.plan.operationId != verified.operationId) {
+            unconditionallyDiscard(previous.plan.operationId)
+        }
+        if (!inspector.hasReusableSource(verified)) return
+        cachedReviews[uri] = CachedReview(verified, fileId, configuration)
+        if (cachedReviews.size > MAX_CACHED_REVIEWS) {
+            unconditionallyDiscard(cachedReviews.values.first().plan.operationId)
+        }
+    }
+
+    private suspend fun discardUnlessCached(discarded: PackagePlan) {
+        if (cachedReviews.values.none { it.plan.operationId == discarded.operationId }) {
+            unconditionallyDiscard(discarded.operationId)
+        }
+    }
+
     private suspend fun unconditionallyDiscard(id: UUID) = withContext(kotlinx.coroutines.NonCancellable) {
+        cachedReviews.entries.removeAll { it.value.plan.operationId == id }
         runCatching { inspector.discard(id) }
         Unit
     }
@@ -1308,10 +2781,31 @@ internal class ProductViewModel(
         return if (provider) DocumentsContract.buildDocumentUri(authority, DocumentsContract.getDocumentId(uri)).toString() else raw
     }
 
+    private fun reviewFileDirectory(uri: Uri): String? = runCatching {
+        if (DevicePackageFiles.owns(app, uri)) {
+            return@runCatching safeDisplayFileName(uri.pathSegments.singleOrNull()?.let { File(it).parent })
+        }
+        val id = externalStorageDocumentId(uri) ?: return@runCatching null
+        val volume = id.substringBefore(':', "").takeIf(String::isNotBlank) ?: return@runCatching null
+        val directory = id.substringAfter(':').substringBeforeLast('/', "")
+        val storageLabel = if (volume == "primary") app.getString(R.string.flow_review_internal_storage) else volume
+        safeDisplayFileName(if (directory.isEmpty()) storageLabel else "$storageLabel/$directory")
+    }.getOrNull()
+
+    private fun reviewBrowserUri(uri: Uri): Uri? = runCatching {
+        if (Build.VERSION.SDK_INT < 26) return@runCatching null
+        if (DevicePackageFiles.owns(app, uri)) DevicePackageFiles.folderDocumentUri(app, uri)
+        else uri.takeIf { DocumentsContract.isDocumentUri(app, it) }
+    }.getOrNull()
+
+    // The system external storage provider exposes a volume-relative path. Other providers' IDs are opaque.
+    private fun externalStorageDocumentId(uri: Uri): String? =
+        uri.takeIf { it.authority == EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY && DocumentsContract.isDocumentUri(app, it) }
+            ?.let(DocumentsContract::getDocumentId)
+
     private fun documentSourceLabel(uri: Uri, knownFolder: String? = null): String? = runCatching {
-        // The system external storage provider exposes a volume-relative directory. Other providers' IDs are opaque.
-        if (uri.authority == "com.android.externalstorage.documents" && DocumentsContract.isDocumentUri(app, uri)) {
-            val directory = DocumentsContract.getDocumentId(uri).substringAfter(':', "").substringBeforeLast('/', "")
+        externalStorageDocumentId(uri)?.let { id ->
+            val directory = id.substringAfter(':', "").substringBeforeLast('/', "")
             safeDisplayFileName(directory)?.let { return@runCatching it }
         }
         knownFolder ?: uri.authority?.let { app.packageManager.resolveContentProvider(it, 0) }
@@ -1361,10 +2855,12 @@ internal class ProductViewModel(
 
     private fun clearReview() {
         savedState.remove<String>(REVIEW_FILE)
+        savedState.remove<Boolean>(REVIEW_ALTERNATE_ARCHIVE)
         savedState.remove<ArrayList<String>>(REVIEW_SET)
     }
 
-    private fun canInstall(): Boolean = Build.VERSION.SDK_INT < 26 || app.packageManager.canRequestPackageInstalls()
+    private fun canInstall(): Boolean = if (Build.VERSION.SDK_INT >= 26) app.packageManager.canRequestPackageInstalls()
+        else !legacySourcesBlocked()
 
     private fun fileAvailable(file: SelectedFile) = !file.needsReselection && isReadable(file.uri.toUri())
 
@@ -1392,20 +2888,24 @@ internal class ProductViewModel(
             ProductEffect.ChooseDocument -> analytics.track(AnalyticsEvent.PICKER_OPENED, currentScreen, source = AnalyticsSource.DOCUMENT)
             ProductEffect.ChooseFolder -> analytics.track(AnalyticsEvent.PICKER_OPENED, currentScreen, source = AnalyticsSource.FOLDER)
             ProductEffect.InstallSettings, ProductEffect.SecuritySettings -> analytics.track(AnalyticsEvent.PERMISSION_OPENED, currentScreen)
-            is ProductEffect.Share -> analytics.track(AnalyticsEvent.FILE_SHARED, currentScreen, effect.file.analyticsFormat())
+            is ProductEffect.Share -> analytics.track(AnalyticsEvent.FILE_SHARED, currentScreen, effect.format.analyticsFormat())
             is ProductEffect.OpenApp -> analytics.track(AnalyticsEvent.APP_LAUNCH_REQUESTED, currentScreen)
             else -> Unit
         }
     }
 
     companion object {
+        private const val MAX_CACHED_REVIEWS = 3
+        private const val HOME_PRELOAD_TIMEOUT_MILLIS = 400L
         private const val REVIEW_SET = "review_set_uris"
         private const val GROUP_REVIEW = "selected_apk_set"
         private const val MAX_SAVED_URI_CHARS = 32_768
         private const val REVIEW_FILE = "review_file_id"
-        private const val PENDING_INSTALL_SETTINGS = "pending_install_settings_file"
-        private const val RETURNED_INSTALL_SETTINGS = "returned_install_settings_file"
-        private const val SETTINGS_RETURN_COUNT = "install_settings_return_count"
+        private const val REVIEW_ALTERNATE_ARCHIVE = "review_alternate_archive"
+        private const val PENDING_INSTALL_SETTINGS = "pending_install_settings_screen"
+        private const val UNINSTALL_TARGET = "uninstall_target"
+        private const val UNINSTALL_DETAILS = "uninstall_details"
+        private const val RETURN_FROM_TERMS_BROWSER = "return_from_terms_browser"
         private const val EXPORT_FILE = "export_file_id"
         private const val RETRY_PICKER = "retry_picker"
         private const val RELINK_FILE = "relink_file_id"
@@ -1453,7 +2953,8 @@ internal val ProductProblem.canRetry: Boolean
     get() = this == ProductProblem.TemporaryRead || this == ProductProblem.Storage ||
         this == ProductProblem.LegacyBlocked || this == ProductProblem.Unknown
 
-private fun SelectedFile.analyticsFormat(): AnalyticsFormat? = AnalyticsFormat.entries.find { it.name == format }
+private fun String.analyticsFormat(): AnalyticsFormat? =
+    if (this == "APK+") AnalyticsFormat.APKS else AnalyticsFormat.entries.find { it.name == this }
 
 internal fun ProductProblem.analyticsReason(): AnalyticsReason = when (this) {
     ProductProblem.Unreadable, ProductProblem.TemporaryRead, ProductProblem.SharedFileUnavailable -> AnalyticsReason.ACCESS
@@ -1465,7 +2966,7 @@ internal fun ProductProblem.analyticsReason(): AnalyticsReason = when (this) {
     ProductProblem.AndroidVersion -> AnalyticsReason.DEVICE
     ProductProblem.Storage -> AnalyticsReason.STORAGE
     ProductProblem.PackageTooLarge -> AnalyticsReason.SIZE
-    ProductProblem.RestrictedUpdate, ProductProblem.Permission, ProductProblem.PlatformBlocked,
+    ProductProblem.PlaySelfUpdate, ProductProblem.Permission, ProductProblem.PlatformBlocked,
     ProductProblem.LegacyBlocked -> AnalyticsReason.POLICY
     ProductProblem.AssetBlocked -> AnalyticsReason.EXTRA_DATA
     ProductProblem.Changed -> AnalyticsReason.FILE_CHANGED

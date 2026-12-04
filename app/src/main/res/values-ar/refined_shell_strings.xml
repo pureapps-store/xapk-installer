@@ -1,10 +1,22 @@
 <resources>
-    <string name="refined_welcome">التثبيت من ملف</string>
-    <string name="refined_intro">اختر ملف التطبيق وراجع تفاصيله، ثم أكّد التثبيت في أندرويد.</string>
     <string name="refined_browse_folder">تصفّح مجلدًا</string>
-    <string name="device_access_explanation">اسمح بالوصول إلى الملفات للعثور على حِزم APK وXAPK على هذا الجهاز.</string>
+    <string name="apps_permissions_title">الأذونات</string>
+    <string name="apps_permission_step_number">%1$d</string>
+    <string name="apps_permission_progress">اكتمل %1$d من %2$d</string>
+    <string name="apps_show_apps">عرض التطبيقات</string>
+    <string name="apps_show_apks">عرض ملفات APK</string>
+    <string name="apps_permission_allowed">مسموح</string>
+    <string name="device_access_title">الوصول إلى الملفات</string>
+    <string name="device_access_explanation">يبحث فقط عن ملفات APK وXAPK وAPKM وAPK+ وAPKS.</string>
     <string name="device_access_grant">السماح بالوصول إلى الملفات</string>
+    <string name="install_access_title">المصادر غير المعروفة</string>
+    <string name="install_access_explanation">يسمح لأندرويد بتثبيت حزم التطبيقات التي تختارها.</string>
+    <string name="install_access_grant">السماح بالتثبيت</string>
     <string name="device_access_loading">جارٍ تحديث الملفات</string>
+    <string name="device_access_scanning">جارٍ البحث عن ملفات التطبيقات…</string>
     <string name="device_access_refresh">تحديث ملفات الجهاز</string>
-    <string name="device_access_empty">لم يتم العثور على ملفات APK أو XAPK</string>
+    <string name="device_access_empty">لم يتم العثور على ملفات حزم التطبيقات</string>
+    <string name="local_privacy_heading">بيانات التطبيق على هذا الجهاز</string>
+    <string name="local_privacy_detail">عند السماح بالوصول إلى الملفات، يمكن للتطبيق تحديث القائمة عند تشغيله. يحفظ أسماء الملفات ومواقعها وأحجامها وتواريخها وتفاصيل التطبيقات على جهازك دون رفع القائمة. تبقى آخر قائمة محفوظة بين مرات التشغيل وتتحدث عند الفحص. بعد إلغاء إذن الملفات، افتح التطبيق لمسح فهرس الفحص. لمسح كل البيانات المحلية بما فيها السجل، امسح مساحة تخزين التطبيق من إعدادات أندرويد.</string>
+    <string name="website_privacy">سياسة خصوصية الموقع</string>
 </resources>

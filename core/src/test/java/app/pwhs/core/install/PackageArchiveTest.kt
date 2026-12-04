@@ -9,6 +9,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
+import kotlin.random.Random
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -34,6 +39,62 @@ class PackageArchiveTest {
                 it.read(it.entries.last(), maxBytes = 1)
             }
             assertEquals(PackageProblem.TOO_LARGE, metadata.problem)
+        }
+    }
+
+    @Test fun acceptsAnArchiveBeyondTheFormerFourGibibyteLimit() {
+        val archive = zip(APK_MANIFEST to byteArrayOf(5))
+        val original = archive.readBytes()
+        val directoryOffset = ByteBuffer.wrap(original).order(ByteOrder.LITTLE_ENDIAN)
+        val footerOffset = original.size - 6
+        val oldStart = directoryOffset.getInt(footerOffset)
+        val newStart = 0xFFFF_FFF0L
+        directoryOffset.putInt(footerOffset, newStart.toInt())
+        // Relocate the directory with a sparse gap while keeping all ZIP offsets valid.
+        RandomAccessFile(archive, "rw").use {
+            it.seek(newStart)
+            it.write(original, oldStart, original.size - oldStart)
+        }
+        assertTrue(archive.length() >= 4L * 1024 * MIB)
+        PackageArchive.open(archive, maxEntries = 1).use {
+            assertArrayEquals(byteArrayOf(5), it.read(it.entries.single(), maxBytes = 1))
+        }
+    }
+
+    @Test fun acceptsHighlyCompressedApkAssetsAndKeepsBundleExtractionBounded() {
+        val compressed = ByteArray(9 * 1024 * 1024)
+        val apk = zip(APK_MANIFEST to byteArrayOf(5), "assets/padding" to compressed)
+        PackageArchive.open(apk, maxEntries = 2).use {
+            assertEquals(compressed.size.toLong(), it.entries.last().size)
+        }
+
+        val bundle = zip("base.apk" to compressed)
+        val failure = assertThrows(PackageInspectionException::class.java) {
+            PackageArchive.open(bundle, maxEntries = 1).close()
+        }
+        assertEquals(PackageProblem.TOO_LARGE, failure.problem)
+    }
+
+    @Test fun extractsDeflatedPayloadsAndStillRejectsAnIncorrectCrc() {
+        val payload = Random(1).nextBytes(512 * 1024)
+        val archive = zip("base.apk" to payload)
+        val destination = temp.newFile()
+        PackageArchive.open(archive, maxEntries = 1).use {
+            val digest = it.extract(it.entries.single(), destination) {}
+            assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(payload), digest)
+            assertArrayEquals(payload, destination.readBytes())
+        }
+
+        val bytes = archive.readBytes()
+        val zipFields = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val crcOffset = zipFields.getInt(bytes.size - 6) + 16
+        zipFields.putInt(crcOffset, zipFields.getInt(crcOffset) xor 1)
+        val invalid = temp.newFile().apply { writeBytes(bytes) }
+        PackageArchive.open(invalid, maxEntries = 1).use {
+            val failure = assertThrows(PackageInspectionException::class.java) {
+                it.extract(it.entries.single(), destination) {}
+            }
+            assertEquals(PackageProblem.INVALID, failure.problem)
         }
     }
 

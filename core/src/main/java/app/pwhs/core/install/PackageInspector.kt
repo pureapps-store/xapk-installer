@@ -5,16 +5,24 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.res.AssetFileDescriptor
 import android.content.res.Resources
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
 import android.provider.OpenableColumns
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import androidx.core.app.LocaleManagerCompat
 import com.android.apksig.ApkVerifier
+import com.android.apksig.util.DataSources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -24,6 +32,7 @@ import ru.solrudev.ackpine.splits.Apk
 import ru.solrudev.ackpine.splits.ApkSplits.validate
 import ru.solrudev.ackpine.splits.SplitPackage.Companion.toSplitPackage
 import ru.solrudev.ackpine.splits.get
+import java.io.Closeable
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -36,18 +45,58 @@ import kotlin.coroutines.resumeWithException
 
 private const val STORAGE_RESERVE = 64 * MIB
 
+/** File hints and manifest details available while an installation plan is being verified. */
+data class PackageInspectionPreview(
+    val filename: String?,
+    val sizeBytes: Long?,
+    val format: PackageFormat? = null,
+    val version: String? = null,
+    val minSdk: Int? = null,
+    val packageName: String? = null,
+)
+
 /** Inspects a stable private snapshot of a user-selected package or a single coherent APK set. */
 class PackageInspector(context: Context) {
     private val context = context.applicationContext
     private val resolver = this.context.contentResolver
     private val packageManager = this.context.packageManager
     private val root = File(this.context.noBackupFilesDir, "installer-staging")
+    private val bundleWorkers = Dispatchers.IO.limitedParallelism(2)
 
-    /** Reports a sanitized display name from the same metadata query used for staging. Runs on IO. */
-    suspend fun inspect(source: Uri, onSourceName: (String) -> Unit = {}): PackagePlan =
-        inspect(listOf(source), onSourceName)
+    /** Reports source and manifest details on IO before the package is ready to install. */
+    suspend fun inspect(
+        sources: List<Uri>,
+        onBundleUnpacking: suspend (Boolean) -> Unit = {},
+        onPreview: (PackageInspectionPreview) -> Unit = {},
+    ): PackagePlan = inspect(sources, localBundle = null, onBundleUnpacking, onPreview)
 
-    suspend fun inspect(sources: List<Uri>, onSourceName: (String) -> Unit = {}): PackagePlan {
+    /** Snapshots the APKs from a resolved local bundle without copying unrelated payloads. */
+    suspend fun inspectLocalBundle(
+        source: Uri,
+        bundle: File,
+        onBundleUnpacking: suspend (Boolean) -> Unit = {},
+        onPreview: (PackageInspectionPreview) -> Unit = {},
+    ): PackagePlan = inspect(listOf(source), bundle, onBundleUnpacking, onPreview)
+
+    /** Verifies the selected archive against the installed app. A null result means the package IDs differ. */
+    suspend fun uninstallRelation(source: Uri, packageName: String, localFile: File?): InstalledRelation? =
+        withContext(Dispatchers.IO) {
+            if (localFile != null && localFile.extension.equals("apk", ignoreCase = true) &&
+                matchesInstalledApk(localFile, packageName)
+            ) return@withContext InstalledRelation.REINSTALL
+
+            val bundle = localFile?.takeIf { packageFileFormat(it.name) in packageBundleFormats }
+            val inspected = inspect(listOf(source), bundle) {}
+            try {
+                if (inspected.packageName == packageName) installedRelation(inspected) else null
+            } finally {
+                withContext(NonCancellable) { runCatching { discard(inspected.operationId) } }
+            }
+        }
+
+    private suspend fun inspect(
+        sources: List<Uri>, localBundle: File?, onBundleUnpacking: suspend (Boolean) -> Unit = {}, onPreview: (PackageInspectionPreview) -> Unit,
+    ): PackagePlan {
         val requested = sources.toList()
         if (requested.isEmpty()) reject(PackageProblem.UNREADABLE)
         if (requested.size > MAX_SELECTED_APKS) reject(PackageProblem.TOO_LARGE)
@@ -57,7 +106,7 @@ class PackageInspector(context: Context) {
         try {
             return withContext(Dispatchers.IO) {
                 if (!directory.mkdirs()) reject(PackageProblem.STORAGE)
-                inspectStaged(operationId, requested, directory, onSourceName)
+                inspectStaged(operationId, requested, directory, onPreview, localBundle, onBundleUnpacking)
             }
         } catch (error: Exception) {
             withContext(NonCancellable + Dispatchers.IO) { directory.deleteRecursively() }
@@ -70,6 +119,11 @@ class PackageInspector(context: Context) {
     }
 
     fun stagingDir(operationId: UUID): File = File(root, operationId.toString())
+
+    /** Rechecks the installed package against the signing identity verified during inspection. */
+    fun installedRelation(plan: PackagePlan): InstalledRelation = installedRelation(
+        plan.packageName, plan.versionCode, Signing(plan.signerFingerprints.toSet(), plan.signerHistory),
+    )
 
     suspend fun discard(operationId: UUID) {
         withContext(Dispatchers.IO) { stagingDir(operationId).deleteRecursively() }
@@ -85,14 +139,36 @@ class PackageInspector(context: Context) {
         }
     }
 
+    /** Reuse a verified snapshot only when the same readable regular file is still selected. */
+    suspend fun canReuse(plan: PackagePlan): Boolean = withContext(Dispatchers.IO) {
+        val stamp = plan.sourceStamp ?: return@withContext false
+        val source = plan.sources.singleOrNull() ?: return@withContext false
+        try {
+            val current = resolver.openAssetFileDescriptor(source, "r")?.use(::packageSourceStamp)
+            if (current != stamp) return@withContext false
+            verify(plan)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun hasReusableSource(plan: PackagePlan): Boolean = plan.sourceStamp != null
+
     suspend fun verify(plan: PackagePlan) = withContext(Dispatchers.IO) {
         val directory = stagingDir(plan.operationId).canonicalFile
         try {
             for (file in plan.apkFiles) {
                 val digest = plan.fileDigests[file.name] ?: reject(PackageProblem.CHANGED)
-                if (!file.isFile || file.length() > MAX_SOURCE_BYTES || file.canonicalFile.parentFile != directory ||
-                    !MessageDigest.isEqual(fileDigest(file), digest)
-                ) reject(PackageProblem.CHANGED)
+                if (!file.isFile || file.canonicalFile.parentFile != directory) {
+                    reject(PackageProblem.CHANGED)
+                }
+                val stamp = plan.stagedApkStamps[file.name]
+                // An unchanged read-only private snapshot was already hashed and signature-checked during inspection.
+                if (stamp != null && stamp == readOnlyStagedApkStamp(file)) continue
+                if (!MessageDigest.isEqual(fileDigest(file), digest)) reject(PackageProblem.CHANGED)
             }
         } catch (_: IOException) {
             reject(PackageProblem.CHANGED)
@@ -101,29 +177,66 @@ class PackageInspector(context: Context) {
     }
 
     private suspend fun inspectStaged(
-        operationId: UUID, sources: List<Uri>, directory: File, onSourceName: (String) -> Unit,
+        operationId: UUID, sources: List<Uri>, directory: File, onPreview: (PackageInspectionPreview) -> Unit,
+        localBundle: File?,
+        onBundleUnpacking: suspend (Boolean) -> Unit,
     ): PackagePlan {
-        val staged = ArrayList<StagedSource>(sources.size)
-        var sourceBytes = 0L
-        for ((index, source) in sources.withIndex()) {
-            val file = File(directory, "input-$index.apk")
-            val input = copyFromProvider(source, file, MAX_SOURCE_BYTES - sourceBytes, onSourceName)
-            sourceBytes += input.file.length()
-            staged.add(input)
-        }
         val scope = currentCoroutineContext()
         val apkParts = ArrayList<Part>()
         var bundle: BundleMetadata? = null
-        for (input in staged) {
-            PackageArchive.open(input.file, MAX_APK_ENTRIES, scope::ensureActive).use { zip ->
-                if (zip.entries.any { it.name == APK_MANIFEST && !it.isDirectory }) {
-                    apkParts.add(readPart(input.file, input.digest, zip))
-                } else {
-                    if (staged.size != 1) reject(PackageProblem.UNSUPPORTED)
-                    bundle = extractBundle(zip, input.name, directory, apkParts)
+        var sourceBytes = 0L
+        var sourceName: String? = null
+        var sourceStamp: PackageSourceStamp? = null
+        if (localBundle != null) {
+            // Only the extracted APKs need a private snapshot. Leave the outer archive and its assets in place.
+            val before = packageSourceStamp(localBundle)
+            PackageArchive.open(localBundle, MAX_APK_ENTRIES, scope::ensureActive).use { zip ->
+                if (zip.entries.none { it.name == APK_MANIFEST && !it.isDirectory }) {
+                    sourceBytes = localBundle.length()
+                    sourceName = safeDisplayFileName(localBundle.name)
+                    onPreview(PackageInspectionPreview(sourceName, sourceBytes))
+                    bundle = extractBundle(zip, sourceName, sourceBytes, directory, apkParts, onBundleUnpacking, onPreview)
+                    sourceStamp = before?.takeIf { it == packageSourceStamp(localBundle) }
                 }
             }
-            if (bundle != null) input.file.delete()
+        }
+        var singleSourceDetails: Pair<String?, Long?>? = null
+        if (bundle == null && sources.size == 1) {
+            openSeekableBundle(sources.single()) { singleSourceDetails = it }?.use { source ->
+                val before = packageSourceStamp(source.descriptor)
+                source.descriptor.createInputStream().use { input ->
+                    PackageArchive.open(input.channel, MAX_APK_ENTRIES, scope::ensureActive).use { zip ->
+                        if (zip.entries.none { it.name == APK_MANIFEST && !it.isDirectory }) {
+                            sourceBytes = source.sizeBytes
+                            sourceName = source.filename
+                            bundle = extractBundle(zip, sourceName, sourceBytes, directory, apkParts, onBundleUnpacking, onPreview)
+                            sourceStamp = before?.takeIf { it == packageSourceStamp(source.descriptor) }
+                        }
+                    }
+                }
+            }
+        }
+        if (bundle == null) {
+            val staged = ArrayList<StagedSource>(sources.size)
+            for ((index, source) in sources.withIndex()) {
+                val file = File(directory, "input-$index.apk")
+                val input = copyFromProvider(source, file, singleSourceDetails, previewStandalone = sources.size == 1, onPreview)
+                sourceBytes += input.file.length()
+                staged.add(input)
+            }
+            sourceName = staged.first().name
+            sourceStamp = staged.singleOrNull()?.sourceStamp
+            for (input in staged) {
+                PackageArchive.open(input.file, MAX_APK_ENTRIES, scope::ensureActive).use { zip ->
+                    if (zip.entries.any { it.name == APK_MANIFEST && !it.isDirectory }) {
+                        apkParts.add(readPart(input.file, input.digest, zip))
+                    } else {
+                        if (staged.size != 1) reject(PackageProblem.UNSUPPORTED)
+                        bundle = extractBundle(zip, input.name, sourceBytes, directory, apkParts, onBundleUnpacking, onPreview)
+                    }
+                }
+                if (bundle != null) input.file.delete()
+            }
         }
 
         val apks = inspectAt(InvalidPackageStage.SPLIT_SET) { apkParts.map(Part::apk).validate() }
@@ -145,15 +258,32 @@ class PackageInspector(context: Context) {
         val byUri = apkParts.associateBy { it.apk.uri }
         val files = selected.map { byUri.getValue(it.uri) }
         val basePart = byUri.getValue(base.uri)
+        val format = bundle?.format ?: if (sources.size > 1) PackageFormat.APK_SET else PackageFormat.APK
+        onPreview(PackageInspectionPreview(
+            sourceName, sourceBytes, format, base.versionName.cleanText() ?: base.versionCode.toString(),
+            basePart.metadata.minSdk, base.packageName.takeUnless { bundle?.assets?.isNotEmpty() == true },
+        ))
         validateDevice(basePart, apks, files)
         val obbCount = inspectAt(InvalidPackageStage.BUNDLE_METADATA) { bundle?.assetCount(base.packageName) ?: 0 }
         ensureSpace(directory, files.sumOf { it.file.length() })
 
-        val baseSigning = readSigning(basePart.file)
-        for (part in files) {
-            scope.ensureActive()
-            if (part != basePart && readSigning(part.file).current != baseSigning.current) {
-                reject(PackageProblem.SIGNATURE_CONFLICT)
+        val baseSigning = if (bundle != null && files.size > 1) {
+            val signatures = coroutineScope {
+                files.map { part -> async(bundleWorkers) { part to readSigning(part.file) } }.awaitAll().toMap()
+            }
+            signatures.getValue(basePart).also { baseIdentity ->
+                if (signatures.values.any { it.current != baseIdentity.current }) {
+                    reject(PackageProblem.SIGNATURE_CONFLICT)
+                }
+            }
+        } else {
+            readSigning(basePart.file).also { baseIdentity ->
+                for (part in files) {
+                    scope.ensureActive()
+                    if (part != basePart && readSigning(part.file).current != baseIdentity.current) {
+                        reject(PackageProblem.SIGNATURE_CONFLICT)
+                    }
+                }
             }
         }
         val retained = files.toSet()
@@ -166,8 +296,8 @@ class PackageInspector(context: Context) {
         return PackagePlan(
             operationId = operationId,
             sources = sources,
-            filename = staged.first().name ?: if (sources.size == 1) "$label.apk" else label,
-            format = bundle?.format ?: if (sources.size > 1) PackageFormat.APK_SET else PackageFormat.APK,
+            filename = sourceName ?: if (sources.size == 1) "$label.${format.name.lowercase(Locale.ROOT)}" else label,
+            format = format,
             sourceBytes = sourceBytes,
             label = label,
             packageName = base.packageName,
@@ -177,9 +307,12 @@ class PackageInspector(context: Context) {
             targetSdk = basePart.metadata.targetSdk,
             apkFiles = files.map(Part::file),
             signerFingerprints = baseSigning.current.sorted(),
+            signerHistory = baseSigning.history,
             installedRelation = relation,
             obbCount = obbCount,
             fileDigests = files.associate { it.file.name to it.digest },
+            stagedApkStamps = files.mapNotNull { part -> part.stamp?.let { part.file.name to it } }.toMap(),
+            sourceStamp = sourceStamp,
             launchActivity = files.firstNotNullOfOrNull { part ->
                 part.metadata.launcherName?.let { launcherClassName(base.packageName, it) }
             },
@@ -189,42 +322,28 @@ class PackageInspector(context: Context) {
     private fun readPart(file: File, digest: ByteArray, zip: PackageArchive): Part = inspectAt(InvalidPackageStage.APK_MANIFEST) {
         val metadata = readApkMetadata(zip)
         val apk = Apk.fromUri(Uri.fromFile(file), context) ?: reject(PackageProblem.INVALID)
-        Part(file, digest, apk, metadata)
+        val stamp = if (Build.VERSION.SDK_INT >= 27 && file.setReadOnly()) readOnlyStagedApkStamp(file) else null
+        Part(file, digest, apk, metadata, stamp)
     }
 
     private suspend fun extractBundle(
         zip: PackageArchive,
         filename: String?,
+        sourceBytes: Long,
         directory: File,
         output: MutableList<Part>,
+        onBundleUnpacking: suspend (Boolean) -> Unit,
+        onPreview: (PackageInspectionPreview) -> Unit,
     ): BundleMetadata {
-        val scope = currentCoroutineContext()
         if (zip.entries.size > MAX_BUNDLE_ENTRIES) reject(PackageProblem.TOO_LARGE)
         val files = zip.entries.filterNot { it.isDirectory }
         val apkEntries = files.filter { it.name.endsWith(".apk", ignoreCase = true) }
         if (apkEntries.isEmpty()) reject(PackageProblem.UNSUPPORTED)
-        if (apkEntries.size > MAX_SELECTED_APKS || apkEntries.any { it.size > MAX_SOURCE_BYTES }) {
-            reject(PackageProblem.TOO_LARGE)
-        }
+        if (apkEntries.size > MAX_SELECTED_APKS) reject(PackageProblem.TOO_LARGE)
         ensureSpace(directory, apkEntries.sumOf { it.size })
         val manifestEntry = files.firstOrNull { it.name == "manifest.json" }
         val manifest = manifestEntry?.let {
             inspectAt(InvalidPackageStage.BUNDLE_METADATA) { JSONObject(zip.read(it, MAX_JSON_BYTES).decodeToString()) }
-        }
-        for ((index, entry) in apkEntries.withIndex()) {
-            val staged = File(directory, "part-$index.apk")
-            val digest = try {
-                zip.extract(entry, staged, scope::ensureActive)
-            } catch (error: IOException) {
-                if (error !is PackageInspectionException && !hasStagingSpace(directory)) {
-                    reject(PackageProblem.STORAGE)
-                }
-                if (error is PackageInspectionException && error.problem != PackageProblem.INVALID) throw error
-                throw PackageInspectionException(InvalidPackageStage.ARCHIVE)
-            }
-            PackageArchive.open(staged, MAX_APK_ENTRIES, scope::ensureActive).use { apk ->
-                output.add(readPart(staged, digest, apk))
-            }
         }
         val assetPaths = files.filter { it.name.endsWith(".obb", ignoreCase = true) }.map { it.name }
         val format = when {
@@ -232,6 +351,58 @@ class PackageInspector(context: Context) {
             filename.hasExtension("apkm") || files.any { it.name == "info.json" } -> PackageFormat.APKM
             else -> PackageFormat.APKS
         }
+        suspend fun stage(index: Int): Part {
+            val checkActive = currentCoroutineContext()::ensureActive
+            val entry = apkEntries[index]
+            val staged = File(directory, "part-$index.apk")
+            val digest = try {
+                zip.extract(entry, staged, checkActive)
+            } catch (error: IOException) {
+                if (error !is PackageInspectionException && !hasStagingSpace(directory)) {
+                    reject(PackageProblem.STORAGE)
+                }
+                if (error is PackageInspectionException && error.problem != PackageProblem.INVALID) throw error
+                throw PackageInspectionException(InvalidPackageStage.ARCHIVE)
+            }
+            return PackageArchive.open(staged, MAX_APK_ENTRIES, checkActive).use { apk ->
+                readPart(staged, digest, apk).also { part ->
+                    val base = part.apk as? Apk.Base
+                    if (base != null) onPreview(PackageInspectionPreview(
+                        filename, sourceBytes, format, base.versionName.cleanText() ?: base.versionCode.toString(),
+                        part.metadata.minSdk, base.packageName.takeIf { assetPaths.isEmpty() },
+                    ))
+                }
+            }
+        }
+        onBundleUnpacking(true)
+        val packageHint = manifest?.optString("package_name")?.takeIf {
+            assetPaths.isEmpty() && it.length in 1..255 && ANDROID_PACKAGE_NAME.matches(it)
+        }
+        val baseEntry = apkEntries.firstOrNull { it.name.substringAfterLast('/').equals("base.apk", ignoreCase = true) }
+            ?: apkEntries.singleOrNull()
+        val earlyDetails = baseEntry?.let { candidate ->
+            try {
+                zip.storedApkPreview(candidate, currentCoroutineContext()::ensureActive)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The verified extraction remains authoritative if the preview cannot be read.
+                null
+            }
+        }
+        onPreview(PackageInspectionPreview(
+            filename, sourceBytes, format, earlyDetails?.version, earlyDetails?.minSdk,
+            (earlyDetails?.packageName ?: packageHint).takeIf { assetPaths.isEmpty() },
+        ))
+        if (apkEntries.size == 1) {
+            output.add(stage(0))
+        } else {
+            // Each member has a positional archive stream and its own private target file.
+            output += coroutineScope {
+                apkEntries.indices.map { index -> async(bundleWorkers) { stage(index) } }.awaitAll()
+            }
+        }
+        onBundleUnpacking(false)
         return BundleMetadata(format, manifest, assetPaths)
     }
 
@@ -258,8 +429,45 @@ class PackageInspector(context: Context) {
         ) reject(PackageProblem.INCOMPATIBLE_ABI)
     }
 
+    private suspend fun openSeekableBundle(
+        source: Uri, onSourceDetails: (Pair<String?, Long?>) -> Unit,
+    ): ProviderBundle? = suspendCancellableCoroutine { continuation ->
+        if (source.scheme != ContentResolver.SCHEME_CONTENT || source.authority.isNullOrBlank()) {
+            continuation.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        val signal = CancellationSignal()
+        continuation.invokeOnCancellation { runCatching { signal.cancel() } }
+        val details = readSourceDetails(source, signal)
+        onSourceDetails(details)
+        val name = details.first
+        val descriptor = if (name != null && packageFileFormat(name) in packageBundleFormats) {
+            try {
+                resolver.openAssetFileDescriptor(source, "r", signal)
+            } catch (_: Exception) {
+                null
+            }
+        } else null
+        val size = descriptor?.let {
+            // Only hand the ZIP reader full regular files. Pipes and file slices use the bounded copy path.
+            runCatching {
+                val stat = Os.fstat(it.fileDescriptor)
+                stat.st_size.takeIf { bytes ->
+                    OsConstants.S_ISREG(stat.st_mode) && bytes > 0 && it.startOffset == 0L && it.length == bytes
+                }
+            }.getOrNull()
+        }
+        if (descriptor != null && size != null && name != null) {
+            continuation.resume(ProviderBundle(descriptor, name, size)) { _, bundle, _ -> bundle.close() }
+        } else {
+            descriptor?.close()
+            continuation.resume(null)
+        }
+    }
+
     private suspend fun copyFromProvider(
-        source: Uri, file: File, maxBytes: Long, onSourceName: (String) -> Unit,
+        source: Uri, file: File, sourceDetails: Pair<String?, Long?>?, previewStandalone: Boolean,
+        onPreview: (PackageInspectionPreview) -> Unit,
     ): StagedSource {
         if (source.scheme != ContentResolver.SCHEME_CONTENT || source.authority.isNullOrBlank()) {
             reject(PackageProblem.UNREADABLE)
@@ -268,10 +476,9 @@ class PackageInspector(context: Context) {
             val signal = CancellationSignal()
             continuation.invokeOnCancellation { runCatching { signal.cancel() } }
             try {
-                val (name, size) = readSourceDetails(source, signal)
-                name?.let(onSourceName)
-                if (size != null && size > maxBytes) reject(PackageProblem.TOO_LARGE)
-                ensureSpace(file.parentFile!!, size ?: 0)
+                val (name, size) = sourceDetails ?: readSourceDetails(source, signal)
+                onPreview(PackageInspectionPreview(name, size))
+                val directory = checkNotNull(file.parentFile)
                 val digest = MessageDigest.getInstance("SHA-256")
                 val descriptor = try {
                     resolver.openAssetFileDescriptor(source, "r", signal) ?: reject(PackageProblem.TEMPORARY_READ)
@@ -279,30 +486,56 @@ class PackageInspector(context: Context) {
                     // Cloud providers can use FileNotFoundException for temporary network failures.
                     reject(if (source.authority in LOCAL_DOCUMENT_PROVIDERS) PackageProblem.UNREADABLE else PackageProblem.TEMPORARY_READ)
                 }
+                var sourceStamp: PackageSourceStamp? = null
                 descriptor.use { handle ->
+                    val before = packageSourceStamp(handle)
+                    val length = handle.length
+                    ensureSpace(directory, length.coerceAtLeast(0))
                     handle.createInputStream().use { input ->
+                        val format = name?.let(::packageFileFormat)
+                        if (previewStandalone && (format == null || format == "APK") && length > 0 &&
+                            OsConstants.S_ISREG(Os.fstat(handle.fileDescriptor).st_mode)
+                        ) {
+                            val channel = input.channel
+                            val position = channel.position()
+                            try {
+                                val apk = DataSources.asDataSource(channel, handle.startOffset, length)
+                                val preview = readSeekableApkPreview(apk, continuation.context::ensureActive)
+                                if (preview != null) onPreview(PackageInspectionPreview(
+                                    name, length, PackageFormat.APK, preview.version, preview.minSdk,
+                                    preview.packageName.takeUnless { preview.requiresAdditionalApks },
+                                ))
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                // Some providers expose an unreadable directory or non-APK content. Stream normally.
+                            } finally {
+                                // Apksig uses the same channel's file position for its reads.
+                                channel.position(position)
+                            }
+                        }
                         file.outputStream().use { output ->
                             var total = 0L
                             var nextSpaceCheck = 0L
-                            val buffer = ByteArray(64 * 1024)
+                            val buffer = ByteArray(256 * 1024)
                             while (true) {
                                 continuation.context.ensureActive()
                                 val count = input.read(buffer)
                                 if (count < 0) break
                                 if (count == 0) reject(PackageProblem.TEMPORARY_READ)
-                                if (count > maxBytes - total) reject(PackageProblem.TOO_LARGE)
                                 total += count
                                 if (total >= nextSpaceCheck) {
-                                    ensureSpace(file.parentFile!!, count.toLong())
+                                    ensureSpace(directory, count.toLong() + 8 * MIB)
                                     nextSpaceCheck = total + 8 * MIB
                                 }
                                 output.write(buffer, 0, count)
                                 digest.update(buffer, 0, count)
                             }
                         }
+                        sourceStamp = before?.takeIf { it == packageSourceStamp(handle) }
                     }
                 }
-                continuation.resume(StagedSource(file, name, digest.digest()))
+                continuation.resume(StagedSource(file, name, digest.digest(), sourceStamp))
             } catch (error: Exception) {
                 val failure = when (error) {
                     is CancellationException, is PackageInspectionException -> error
@@ -345,6 +578,31 @@ class PackageInspector(context: Context) {
         app.loadLabel(packageManager).toString().cleanText()
     }.getOrNull()
 
+    private suspend fun matchesInstalledApk(selected: File, packageName: String): Boolean {
+        val installed = installedBaseApk(packageName) ?: return false
+        val bytes = selected.length()
+        if (bytes <= 0 || bytes != installed.length()) return false
+        return try {
+            // Android already verified the installed APK. Equality also proves the selected package's identity.
+            MessageDigest.isEqual(fileDigest(selected, bytes), fileDigest(installed, bytes)) &&
+                installedBaseApk(packageName) == installed
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installedBaseApk(packageName: String): File? = try {
+        val installed = packageManager.getApplicationInfo(packageName, 0)
+        installed.sourceDir?.takeIf { installed.splitSourceDirs.isNullOrEmpty() }?.let(::File)
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
     @Suppress("DEPRECATION")
     private fun installedRelation(packageName: String, version: Long, signing: Signing): InstalledRelation {
         val installed = try {
@@ -356,10 +614,9 @@ class PackageInspector(context: Context) {
         } catch (_: SecurityException) {
             return InstalledRelation.UNKNOWN
         }
-        val signatures = if (Build.VERSION.SDK_INT >= 28) installed.signingInfo?.apkContentsSigners
-            else installed.signatures
-        val current = signatures.orEmpty().map { sha256(it.toByteArray()).hex() }.toSet()
-        if (current.isNotEmpty() && signing.current != current) {
+        val current = installed.apkSignerFingerprints().toSet()
+        if (current.isEmpty()) return InstalledRelation.UNKNOWN
+        if (signing.current != current) {
             val history = if (Build.VERSION.SDK_INT >= 28) installed.signingInfo?.signingCertificateHistory
                 else null
             val installedHistory = history.orEmpty().map { sha256(it.toByteArray()).hex() }.toSet()
@@ -387,9 +644,19 @@ class PackageInspector(context: Context) {
         )
     }
 
-    private data class StagedSource(val file: File, val name: String?, val digest: ByteArray)
+    private data class ProviderBundle(
+        val descriptor: AssetFileDescriptor, val filename: String, val sizeBytes: Long,
+    ) : Closeable {
+        override fun close() = descriptor.close()
+    }
 
-    private data class Part(val file: File, val digest: ByteArray, val apk: Apk, val metadata: ApkMetadata)
+    private data class StagedSource(
+        val file: File, val name: String?, val digest: ByteArray, val sourceStamp: PackageSourceStamp?,
+    )
+
+    private data class Part(
+        val file: File, val digest: ByteArray, val apk: Apk, val metadata: ApkMetadata, val stamp: StagedApkStamp?,
+    )
 
     private data class Signing(val current: Set<String>, val history: Set<String>)
 
@@ -427,6 +694,39 @@ class PackageInspector(context: Context) {
     }
 }
 
+private fun packageSourceStamp(descriptor: AssetFileDescriptor): PackageSourceStamp? {
+    if (descriptor.startOffset != 0L) return null
+    return packageSourceStamp { Os.fstat(descriptor.fileDescriptor) }?.takeIf { it.size == descriptor.length }
+}
+
+private fun packageSourceStamp(file: File): PackageSourceStamp? = packageSourceStamp { Os.stat(file.path) }
+
+private inline fun packageSourceStamp(statFile: () -> android.system.StructStat): PackageSourceStamp? {
+    if (Build.VERSION.SDK_INT < 27) return null
+    val stat = try {
+        statFile()
+    } catch (_: ErrnoException) {
+        return null
+    }
+    if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_size <= 0L || stat.st_ino == 0L) return null
+    return PackageSourceStamp(
+        stat.st_dev, stat.st_ino, stat.st_size, stat.st_ctim.tv_sec, stat.st_ctim.tv_nsec,
+        stat.st_mtim.tv_sec, stat.st_mtim.tv_nsec,
+    )
+}
+
+private fun readOnlyStagedApkStamp(file: File): StagedApkStamp? {
+    if (Build.VERSION.SDK_INT < 27) return null
+    val stat = try {
+        Os.lstat(file.path)
+    } catch (_: ErrnoException) {
+        return null
+    }
+    val writePermissions = OsConstants.S_IWUSR or OsConstants.S_IWGRP or OsConstants.S_IWOTH
+    if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_mode and writePermissions != 0 || stat.st_nlink != 1L) return null
+    return StagedApkStamp(stat.st_dev, stat.st_ino, stat.st_size, stat.st_ctim.tv_sec, stat.st_ctim.tv_nsec)
+}
+
 // Stage only in space already free. Inspecting a file must not evict other apps' caches.
 @SuppressLint("UsableSpace")
 private fun hasStagingSpace(directory: File?, bytes: Long = 0): Boolean =
@@ -436,24 +736,34 @@ private fun ensureSpace(directory: File, bytes: Long) {
     if (!hasStagingSpace(directory, bytes)) reject(PackageProblem.STORAGE)
 }
 
-private suspend fun fileDigest(file: File): ByteArray {
+private suspend fun fileDigest(file: File, expectedBytes: Long = file.length()): ByteArray {
     val scope = currentCoroutineContext()
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { input ->
         val buffer = ByteArray(64 * 1024)
+        var remaining = expectedBytes
         while (true) {
             scope.ensureActive()
             val count = input.read(buffer)
             if (count < 0) break
+            remaining -= count
+            if (remaining < 0) throw IOException("File size changed while reading")
             digest.update(buffer, 0, count)
         }
+        if (remaining != 0L) throw IOException("File size changed while reading")
     }
     return digest.digest()
 }
 
-private fun sha256(input: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(input)
+internal fun sha256(input: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(input)
 
-private fun ByteArray.hex(): String = joinToString("") { "%02x".format(Locale.ROOT, it) }
+@Suppress("DEPRECATION")
+fun PackageInfo.apkSignerFingerprints(): List<String> {
+    val signatures = if (Build.VERSION.SDK_INT >= 28) signingInfo?.apkContentsSigners else this.signatures
+    return signatures.orEmpty().map { sha256(it.toByteArray()).hex() }.distinct().sorted()
+}
+
+internal fun ByteArray.hex(): String = joinToString("") { "%02x".format(Locale.ROOT, it) }
 
 /** Keep the extension and distinguishable suffix even when a document provider supplies an oversized name. */
 fun safeDisplayFileName(name: String?): String? {

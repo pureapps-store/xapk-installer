@@ -1,5 +1,1557 @@
 # PureApps Installer implementation status and resumption handoff
 
+## Phone-test APK with Install button stages and review reuse · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04-review-cache.apk` includes the Unpacking and Reading stages inside Install and reuses a verified copy when a recent unchanged APK or XAPK is reopened. It keeps package `com.pureapps.installer.debug` and the previous test signing certificate. Build, unit tests, lint, manifest, signature, and 16 KB alignment checks passed. The exact delivered file installed as an update on the Android 16 emulator. SHA-256 is `4259ef663a5fbc9520b731dc6c4d35592421002cbdb0e9435e70ff649fd30b5c`.
+
+## Reuse recently verified package details · 4 December 2026
+
+Leaving App details retains up to three verified single-file reviews for the current app session. When the same readable file is reopened, PureApps checks the source's filesystem identity and timestamps, the selected split configuration, and the private snapshot before reusing it. Changed or uncacheable sources follow normal inspection. The regression test confirms that reopening an unchanged XAPK keeps the same staged copy and that changing its contents with the original length and modification time forces a fresh check.
+
+The Debug build, app and core unit tests, lint, packaged manifest audit, and five Android 16 emulator tests passed.
+
+## Show inspection progress inside Install · 4 December 2026
+
+For an uninstalled package, App details shows the animated spinner and Unpacking or Reading label inside the primary Install button. The button stays in place and becomes enabled when inspection is complete. A request already in progress continues through the normal Installing stage and Android confirmation. The Debug build, app unit tests, lint, packaged manifest audit, and four Android emulator tests passed.
+
+## Phone-test APK with App details, sharing, and Directory updates · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04-app-details-directory.apk` includes faster XAPK unpacking, animated App details loading with blank pending values, the PureApps install source label, Play Store link and installed package sharing, and the Directory filter position and Android Back behavior. The Debug APK keeps package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the previous test APK's signing certificate. The build, app and core unit tests, lint, packaged manifest audit, signature, and 16 KB alignment checks passed. The exact delivered APK installed as an update on the Android 16 emulator. SHA-256 is `10d69f15aab80649b859b6120af61c2736c8ddfef063f04b430fa41fe96f1b06`.
+
+## Return to Home with Android Back at the Internal storage root · 4 December 2026
+
+Android Back closes Directory at a storage volume root, revealing the screen that opened it. From Home's Browse directory button, that screen is Home. Back inside a nested folder follows its parent path. The file-location entry from App details keeps its existing return depth. The Debug build, unit tests, lint, packaged manifest check, and three emulator tests passed. A native Back key press also returned directly to Home on Android 16.
+
+## Place the Directory filter after Refresh · 4 December 2026
+
+Directory shows the filter in the header immediately after Refresh. The search field spans its row, with breadcrumbs below it. The existing filter and sort menu uses the same folder session state. The Debug build, app unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed.
+
+## Share Play Store listings and complete installed packages · 4 December 2026
+
+App details uses the Google Play listing for Share whenever Google Play is the reported source, including when details were opened from a matching APK. Other user-installed apps can share readable APKs even when Android does not report the install source. A split installation is bundled on demand into an APKS attachment containing the original signed base and splits. The attachment is private, tied to the current installed version, and shared by a read-only URI grant.
+
+The Debug build, unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed. A native check opened the Android share sheet from an unknown-source split app and confirmed that the APKS attachment preserved the signed base and split files byte for byte.
+
+## Show PureApps as the install source · 4 December 2026
+
+App details displays PureApps under Installed from for installs attributed to this installer. Prior recorded APK and bundle formats resolve to the same label, and the journal retains their original format. Android's Google Play and other install-source labels still reflect their reported origin. The Debug build, app unit tests, lint, packaged manifest audit, and four Android 16 emulator tests passed.
+
+## Show download metadata as it becomes available · 4 December 2026
+
+App details leaves missing values blank and shows an animated Reading package details or Unpacking status during inspection. For a queued install, the existing button spinner shows the current stage. A stored base APK in a bundle can supply the version and minimum Android requirement before extraction. A compressed base publishes those fields as soon as it has been extracted, alongside the existing copy-first fallback for stream-only sources. Download dates and location are resolved while the package is being inspected. Full archive and signature checks still gate the handoff to Android. The Debug build, unit tests, lint, packaged manifest audit, and six Android 16 emulator tests passed. The tests verified blank pending fields, both animated status labels, and APK and stored XAPK metadata before copying or extraction. The original download was unavailable for a timing measurement.
+
+## Unpack large XAPK downloads directly and show the current stage · 4 December 2026
+
+A regular seekable XAPK, APKM, or APKS delivered by a content provider is read from its authorized file descriptor. PureApps extracts and verifies the APKs into private staging without first copying the outer archive. Stream-only providers retain the bounded copy path. Two workers can extract and verify independent APKs, and package discovery yields while the Android install session is being prepared. A queued bundle install displays Unpacking during extraction and Installing during the remaining verification and handoff. Android retains its standard confirmation.
+
+The Debug build, app and core unit suites, lint, packaged manifest audit, and five Android 16 emulator tests passed. The targeted tests covered XAPK extraction without an outer archive copy, both progress labels, signature verification, and APKM snapshot integrity. In one Android Files run, a synthetic 286 MB XAPK reached the native confirmation about 1 second after the Install tap. The phone and its original download were outside this measurement.
+
+## Show browser APK details before copying · 4 December 2026
+
+Android Open with now reads the manifest directly from a seekable APK download before starting the private copy. Once the package identity is available, users can tap Install while preparation continues. A queued tap applies only if the verified APK has the same package ID and passes the existing compatibility, signature, and installer checks. Stream-only providers still use the staged copy. Background discovery yields to an externally opened package.
+
+Verified with `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug`, the packaged manifest audit, and four Android 16 emulator tests. The new regression asserts version, size, and minimum SDK are reported before the staged APK exists, and verifies the completed private copy. The Android Files handoff also displayed full APK and XAPK details and opened the native share sheet for both. No phone timing was measured for the reported download.
+
+## Fix App details for browser and Files downloads · 4 December 2026
+
+Android's Open with flow supplies the package icon from the handed-off media type or filename, and updates it from the inspected archive. App details displays the measured file size and APK manifest version and minimum SDK. The original file stays shareable while its read grant is valid, even if installation checks fail. Staging now depends on available private storage. APK assets that PureApps passes through intact no longer trigger the bundle extraction ratio check.
+
+Verified with `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and `scripts/check-product-manifest.py`. Android 16 emulator checks used Files to open a signed APK with a highly compressed asset and an XAPK, then confirmed real metadata, the APK and XPK icons, and Android's share sheet. The same compressed APK showed Unknown values and a size error in an older emulator build. Host regressions cover an archive beyond the former 4 GiB cap and the retained bundle extraction guard. The user's original package was unavailable for testing.
+
+## Use the name-only search prompt on Apps · 4 December 2026
+
+The Apps search field shows and announces Search by name. APKs and Directory use Search by name or format. The Debug build, app unit tests, lint, packaged manifest audit, and five Android 16 emulator tests passed, including search focus and APK format filtering.
+
+## Show installed PureApps details immediately for its matching APK · 4 December 2026
+
+APKs and Directory use the installed name, logo, and app metadata on the first App details screen when an indexed archive matches the current PureApps build. Reinstall is displayed during inspection and the existing verification still runs before Android installation. The archive keeps its own filename and folder. The Debug build, app unit tests, lint, packaged manifest audit, and five Android 16 emulator tests passed. The regression test checks the initial state before archive inspection and the verified state for both entry points.
+
+## Reduce the Home section heading size · 4 December 2026
+
+Storage overview and Recent downloads now use the same 20 sp semibold style as History’s day headings. The Debug build, app unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed.
+
+## Phone-test APK with Directory and sharing fixes · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04-directory-sharing.apk` includes the latest startup and Home layout changes, restored installed APK sharing, correct file locations, reinstall and uninstall feedback, the single-line Old version badge, and Directory’s header Back action. The Debug APK keeps package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the previous signing certificate. The build, app and core unit tests, lint, packaged manifest audit, signature, and 16 KB alignment checks passed. The exact delivered APK installed over the previous phone-test build, passed ten Android 16 emulator tests, and cold-launched successfully. SHA-256 is `08ce3e23235cbbd8dacfe1f4a7bbd8e62981b78d403bb9d872f09d3145f6e8b4`.
+
+## Directory header Back returns to the previous screen · 4 December 2026
+
+The header arrow closes Directory and returns to its entry screen, including Home when opened through Browse directory. Breadcrumbs and Android Back still support folder navigation. The Debug build, app unit tests, lint, packaged manifest audit, and four Android 16 emulator tests passed.
+
+## Keep the Old version badge on one line · 4 December 2026
+
+APKs rows reserve the previous width when there is no badge and give the badge only the extra space it needs to fit on one line. Long filenames continue to shorten in the middle. The Debug build, app unit tests, lint, packaged manifest audit, and four Android 16 emulator tests passed, including a narrow-row regression that verifies the full Old version label is visible.
+
+## Match the Home section heading weight to History · 4 December 2026
+
+Storage overview and Recent downloads use the same semibold weight as History’s day headings and keep their Home heading size. The Debug build, app unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed.
+
+## Use the recorded install source and preserve each APK’s folder · 4 December 2026
+
+Apps associates a shared APK with an installed app only when the current installation record identifies that file. For unrecorded external installs, App details shows Android’s installed APK location. APKs keeps discovered files independently, with the filename and folder of the selected copy. Debug and QA builds, app unit tests, lint, the packaged manifest audit, and ten Android 16 emulator tests passed. A native check with duplicate APKs in Downloads and a simulated WhatsApp folder showed the installed APK in Apps and the real Downloads folder when the downloaded file was opened from APKs.
+
+## Restore Reinstall without a spinner after dismissal · 4 December 2026
+
+The confirmation wrapper’s separate green spinner and exit animation are hidden. When the installer reports a dismissed reinstall, the button immediately displays Reinstall without an inline spinner and is enabled after the cancellation is recorded. Debug and QA builds, app and core unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed. Native checks confirmed that tapping outside and tapping Cancel both restored the button, and that confirming a subsequent reinstall still updated the installed package.
+
+## App details shows Uninstalling while preparing the uninstall · 4 December 2026
+
+The disabled Uninstall button displays Uninstalling while PureApps checks the package and opens Android’s confirmation. The Debug build, app unit tests, lint, packaged manifest audit, and two Android 16 emulator tests passed. The tests confirmed that the pending button keeps its size and position.
+
+## Lay out Home before removing the startup logo · 4 December 2026
+
+The startup logo now covers the app while Home is placed and the next frame is prepared. Startup input and accessibility focus stay on the covered state until the app is revealed. The Debug and QA builds, app unit tests, lint, packaged manifest audit, and five Android 16 emulator tests passed. Frame comparisons after a fresh installation and on a repeat launch showed the Home header and Storage overview at their settled positions from the first visible frame. The reported overlap did not reproduce on the baseline emulator recording.
+
+## Restore APK sharing from installed App details · 4 December 2026
+
+App details restores Share for non-system apps outside Google Play with a readable standalone installed APK, including PureApps itself when the original download is unavailable. The Android share sheet gets a read-only grant for that installed version. Original archives still share their file, and installed-only Google Play entries share their store link. The Debug and QA builds, app unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed. Tests confirmed byte-for-byte sharing and rejection of write access and stale versions. Native checks opened the share sheet from Apps for PureApps and a second disposable APK-installed app.
+
+## Keep the startup logo at one size · 4 December 2026
+
+When Android supplies a branded splash, PureApps keeps that same view visible until the first app content frame is ready. The in-app logo remains available for launches without a system icon. Older Android starting windows and the in-app fallback share one logo size. The Debug and QA builds, app unit tests, lint, packaged manifest audit, and four Android 16 emulator tests passed. Frame-by-frame recordings of a fresh QA launch and a repeat cold launch showed the centered logo staying at a single size after the launcher transition until Home appeared.
+
+## Phone-test APK with startup, installer, and History updates · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04-startup-history.apk` includes the startup logos, retained APKs and reinstall flow, install-dialog dismissal and folder shortcut updates, APK filename spacing, and History and header icon changes. The Debug APK keeps package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the previous signing certificate. The Debug build, app and core unit tests, lint, packaged manifest audit, APK signature, and 16 KB alignment checks passed. The exact delivered APK installed over the previous phone-test build, passed ten Android 16 emulator tests, and cold-launched successfully. SHA-256 is `c57468cf74bd035ffe26359a5cd5cc42690914e1f63f78c0954f38ad2845b028`.
+
+## Load the Largest app logo during startup · 4 December 2026
+
+When Home opens from the saved Apps index, startup loads the largest app’s Android icon before revealing Home. The preload uses the existing 400 ms startup limit. If the icon is still unavailable for a named app, the card reserves its space without drawing a generic logo. The Debug build, app unit tests, lint, packaged manifest audit, and four Android 16 emulator tests passed. The cached-startup regression test verified that the real icon was present when startup marked Home ready, before the foreground scan ran.
+
+## Rate uses an outline star · 4 December 2026
+
+Home, Settings, and the rating dialog share one outline star. The Debug build, app unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed. The Home screenshot check confirmed that the star’s center shows the header background.
+
+## Match the four tab header icons · 4 December 2026
+
+Home and APKs apply optical scaling in the header so their visible outlines match the height of Apps and History within the shared 20 dp slot. The Debug build, app unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed. The rendered height check measured all four actual toolbar icons within 1 dp of one another.
+
+## History shows complete app names before their versions · 4 December 2026
+
+History wraps the full app name and places the smaller version text immediately after it. The Debug build, app unit tests, lint, packaged manifest audit, and five Android 16 emulator tests passed. The History checks covered one-line, two-line, and longer names at a 320 dp width, as well as centering and divider placement.
+
+## Dismissing Android’s installation confirmation restores Install · 4 December 2026
+
+The Ackpine 0.25.4 fallback for a confirmation that stopped waiting now follows the same cancellation path as Android’s Cancel button. App details restores Install without the failure banner or retry actions. The Debug and QA builds, app and core unit tests, lint, packaged Debug manifest audit, and three Android 16 emulator tests passed. Tapping outside and pressing Cancel both restored Install on the emulator, and a later attempt installed the same fixture. The emulator reported ordinary cancellation for the outside tap, so the library’s alternate result was verified separately by a regression test.
+
+## File location icon stays visible during installation · 4 December 2026
+
+For a browsable file location, App details keeps the folder icon visible through preparation, Android confirmation, installation, and inline results. The shortcut is disabled while the install flow is active and works again when App details returns to its interactive state. The Debug build, app unit tests, lint, packaged manifest audit, and five Android 16 emulator tests passed.
+
+## Older PureApps APKs use Android’s installer · 4 December 2026
+
+Direct-download and test builds show Install for older local PureApps APKs and use Android’s standard confirmation. Same-version APKs can still use Reinstall. The Google Play build directs users to Google Play for its own updates. The Debug and QA builds, app unit tests, lint, packaged Debug manifest audit, and four Android 16 emulator tests passed. A native test opened version 10 from version 11. Android displayed Update, then reported `INSTALL_FAILED_VERSION_DOWNGRADE` after confirmation and kept version 11. PureApps returned to the Install button.
+
+## Keep the original installer in APKs · 4 December 2026
+
+An available APK stays in APKs after installation, with its original filename and file date. Its app still appears in Apps, and opening the matching archive offers Reinstall. The Debug and QA builds, app unit tests, lint, packaged Debug manifest audit, and three Android 16 emulator tests passed. A native emulator check installed a disposable APK from Downloads, found the installed app in Apps, reinstalled it from the original APK, and found the file in APKs again after restarting PureApps.
+
+## PureApps self-reinstall returns to Home · 4 December 2026
+
+A successful self-reinstall is recorded in History, then the recovered session clears the previous review and opens Home. The Debug and QA builds, app unit tests, lint, packaged Debug manifest audit, and four Android 16 emulator tests passed. A native same-version QA reinstall through Android’s Update confirmation reproduced the old result page before the fix. With the fix, the first reopen and a subsequent cold launch reached Home, and History showed the successful reinstall.
+
+## APKs filenames keep their original width · 4 December 2026
+
+APKs rows reserve the former Install button area for right-aligned badges. Rows without a badge leave that area empty. The Debug build, app unit tests, lint, packaged manifest audit, and four Android 16 emulator tests passed, including a comparison of filename bounds with and without the former Install action.
+
+## PureApps logo on first launch · 4 December 2026
+
+First and subsequent launches show the PureApps logo before Home. The activity declares the logo in Android’s starting theme and draws it in the first app frame while startup finishes. The Debug build, unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed. Emulator recordings show the centered logo on both a fresh QA install and a subsequent cold launch.
+
+## Phone-test APK with library updates · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04-library-updates.apk` includes the latest list and header layout, right-aligned badges, aligned Home and APKs results, responsive tab switching during scans, attributed share messages, and same-version reinstall from a matching local test APK. An identical copy was placed in Downloads. The Debug APK keeps package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the previous signing certificate. The build, unit tests, lint, manifest audit, signature, and 16 KB ZIP alignment checks passed. Six checks passed on the Android 16 emulator with the delivered bytes, which installed as an update and cold-launched. SHA-256 is `7fedd466f5f7fb8a513ef874574d6955f36297946c502089c5388348dd79fc05`.
+
+## System and version badges at the right edge · 4 December 2026
+
+The Apps and APKs rows place the System and version badges in the trailing space. Old is now Old version. Multiple badges stack when needed. The Debug build, unit tests, lint, manifest audit, and five Android 16 emulator tests passed, including narrow rows with long names.
+
+## Filter menu follows Refresh in library headers · 4 December 2026
+
+The Apps and APKs headers display Search, Refresh, and then Filter or Sort. The Debug build, unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed.
+
+## Directory empty state omits Choose a file · 4 December 2026
+
+The No package files found state in Directory displays the centered message and icon without a file picker action. The Debug build, unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed.
+
+## Install moved out of APKs list rows · 4 December 2026
+
+APKs rows open App details, where Install remains available. The APKs row content and dividers use the space freed by the removed button. The Debug build, unit tests, lint, packaged manifest audit, and five focused Android 16 emulator tests passed.
+
+## Reinstall a matching local PureApps APK · 4 December 2026
+
+Device-access builds show Open, Uninstall, and Reinstall when a local PureApps archive matches the installed version code and current signing certificates. The checks run again before Android installation. The Debug build, unit tests, lint, packaged manifest audit, and four Android 16 emulator tests passed. The exact previous phone-test APK showed the three actions and reached Android’s update confirmation on the emulator. The confirmation was canceled during verification.
+
+## Recent downloads matches the APKs inventory · 4 December 2026
+
+Home previews the first three packages from the same APKs inventory, using the active file-type filter and the shared Most recent order. Supported bundles and packages from every indexed folder can appear with their matching file icons. The Debug build, unit tests, lint, packaged manifest audit, and five Android 16 emulator tests passed. A native check confirmed that an APK in Downloads and an XAPK in Documents appeared in the same newest-first order on Home and APKs.
+
+## Tabs stay responsive during automatic scans · 4 December 2026
+
+Automatic scans show progress in the list area and defer composing the files until they are ready. Tab switching remains available and the scan continues across tabs. Manual refresh retains its full-screen input lock. The Debug build, unit tests, lint, packaged manifest audit, and six Android 16 emulator tests passed, including actual tab changes during an active scan.
+
+## Formatted app and package share messages · 4 December 2026
+
+The Android share sheet receives the app name and Google Play link or the original package attachment and its filename. Each message ends with Shared via PureApps Installer, with localized captions. The Debug build, unit tests, lint, packaged manifest audit, and four Android 16 emulator tests passed, including the chooser text and attachment read grant.
+
+## PureApps Installer appears in Apps · 4 December 2026
+
+The installed apps list includes this app's launcher entry. Its App details work with Files access off, and a matching APK on shared storage still produces one installed row. The Debug build, unit tests, lint, packaged manifest audit, and three focused Android 16 emulator tests passed.
+
+## Centered Recent downloads access prompt · 4 December 2026
+
+When Files access is needed, Home centers the short Recent downloads prompt above an outlined Grant access button. The button opens APKs permissions. The Debug build, unit tests, lint, packaged manifest audit, and five focused Android 16 emulator tests passed, including alignment and navigation with Files access turned off.
+
+## Phone-test APK with Apps and Directory updates · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04-apps-directory.apk` includes the rounded menus, installed app sorting, and Uninstall in App details. It also includes the internal folder shortcut and breadcrumbs, the download handoff in Android Open with, synchronized Recent downloads, and consistent date labels. This Debug APK matches the preceding phone-test APK's package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and signing certificate. The build, unit tests, lint, manifest audit, signature, and 16 KB ZIP alignment checks passed. Six smoke tests passed against the delivered bytes, which installed as an update and cold-launched on the Android 16 emulator. SHA-256 is `4842b3e0ea1ae3997a237729d1c5b3511928fa77e4588eec0e6c361631ad00b6`.
+
+## Uninstall moved out of the Apps list · 4 December 2026
+
+Installed app rows use the available width and open App details, where Uninstall can request Android confirmation. The APKs list keeps its Install action. The Debug build, unit tests, lint, packaged manifest audit, and five focused Android 16 emulator tests passed, including row navigation, APK installation actions, and the uninstall request from details.
+
+## Sort menu for installed Apps · 4 December 2026
+
+Apps uses the rounded options menu between Search and Refresh. It opens directly to Most recent, Name, and Largest first, with a checkmark for the current order. The Debug build, unit tests, lint, packaged manifest audit, and four focused Android 16 emulator tests passed, including all three Apps sort orders and the existing APKs and Directory menus.
+
+## Rounded APKs and Directory options menu · 4 December 2026
+
+APKs and Directory share a rounded menu with File type and Sort submenus. Each list offers its available package formats and shows checkmarks for the current choices. Both lists can sort by date, name, size, or format, and Directory keeps subfolders visible ahead of the file results. The Debug build, unit tests, lint, packaged manifest audit, and six focused Android 16 emulator tests passed. Native checks exercised the Directory XAPK filter and size sort, and screenshots of both menus were reviewed on the emulator.
+
+## Today and Yesterday date labels · 4 December 2026
+
+Recent downloads, Apps, APKs, Directory, App details, and History share the Today and Yesterday labels while keeping their existing calendar formats for older dates. The Debug build, unit tests, lint, packaged manifest audit, and five focused Android 16 emulator tests passed.
+
+## Installed PureApps row opens installed details · 4 December 2026
+
+When a saved PureApps APK matches the installed version, its Apps row opens installed app details directly. Explicit archive review still applies the existing self-update restriction. The Debug build, unit tests, lint, packaged manifest audit, and three focused Android 16 emulator tests passed, including navigation through both the Apps row and the selected self APK in Directory.
+
+## App details opens the containing folder in Directory · 4 December 2026
+
+The File location shortcut opens the containing folder inside PureApps using shared storage access or the current folder grant. Directory shows the folder's breadcrumbs and files, and Back from the entry folder returns to App details. The Debug build, unit tests, lint, packaged manifest audit, and five focused Android 16 emulator tests passed. A native check opened an XAPK from Android Downloads, tapped its folder shortcut, verified the XAPK appeared in PureApps Directory, and returned to App details.
+
+## Matching date, time, and size in app lists · 4 December 2026
+
+Apps, APKs, and Recent downloads share a formatter that puts the local date and time before the size and uses Today or Yesterday where applicable. Directory keeps its existing size-first order. The Debug build, unit tests, lint, packaged manifest audit, and three focused Android 16 emulator tests passed.
+
+## Recent downloads shares APKs discovery results · 4 December 2026
+
+Home and APKs use the same file discovery results, including batches published before the initial scan completes. Returning to Home checks for new files, and Recent downloads opens the APKs tab through View all. The Debug build, unit tests, lint, packaged manifest audit, and three focused Android 16 emulator tests passed. A native check added an APK while the app was backgrounded, saw it in Recent downloads on return, and found the same file in APKs after tapping View all.
+
+## Open with for downloads with generic file types · 4 December 2026
+
+The Open with entry now accepts Android content files labeled ZIP or generic binary alongside installer-specific types. The existing content read grant and package inspection remain in the review flow. The Debug build, app and core unit tests, lint, packaged manifest audit, and two Android 16 resolver tests passed. Android Files handed an XAPK labeled `application/octet-stream` to PureApps Installer, which showed its package ID and Install action on App details. A physical phone and browser-specific launcher were outside this verification.
+
+## Clickable Directory breadcrumbs · 4 December 2026
+
+Every visible breadcrumb has a 48 dp minimum touch height. Tapping a parent opens its folder, and tapping the current folder refreshes its contents. The Debug build, unit tests, lint, packaged manifest audit, and four focused Android 16 emulator tests passed. A native check refreshed a nested folder to reveal a new APK fixture, opened its parent to see a separate fixture, and returned to Internal storage.
+
+## Directory opens in Internal storage · 4 December 2026
+
+Browse directory initially lists folders and supported package files directly inside Internal storage. The Internal storage breadcrumb returns to that same listing from subfolders. The Debug build, unit tests, lint, packaged manifest audit, and three focused Android 16 emulator tests passed. A native emulator check opened a test subfolder, returned via the breadcrumb, and found a top-level APK fixture.
+
+## Stable Directory controls during loading · 4 December 2026
+
+Directory keeps the search box and breadcrumbs in place while folders load and omits the inline loading bar. Refresh and filter keep their positions while temporarily disabled. The Debug build, unit tests, lint, packaged manifest audit, and four focused Android 16 emulator tests passed.
+
+## Compact storage breadcrumbs · 4 December 2026
+
+Shared-storage paths start with a home icon and the volume label, such as Internal storage. Breadcrumb text, spacing, and chevrons are smaller, and long paths remain scrollable. The Debug build, unit tests, lint, packaged manifest audit, and two Android 16 emulator tests passed.
+
+## Home installer scan indicator · 4 December 2026
+
+The Installer files card shows an animated spinner with Scanning while the shared-file totals load. The Debug build, unit tests, lint, packaged manifest audit, and two Android 16 emulator tests passed.
+
+## APKs permissions and installed Apps · 4 December 2026
+
+The Apps tab lists installed apps using the existing Android package visibility declaration and skips Files access and Unknown sources setup. APKs retains both permission cards on the shared-storage build, and the Home Grant access shortcut opens APKs. The Debug build, unit tests, lint, packaged manifest audit, and eight focused Android 16 emulator tests passed. With both permissions off, a native check opened an installed app's details and then confirmed both permission cards appeared in APKs.
+
+## Phone-test APK with APKs tab and Directory updates · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04-directory-tabs.apk` includes separate APKs and Apps tabs, the smaller rating title with its star, and the Directory updates for breadcrumbs, package-format icons, file filtering, and date and time. It also includes the compact Home access action and omits the Choose a file icon from the Directory header. The Debug APK keeps package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the previous phone-test signing certificate. The build, manifest, signature, and 16 KB ZIP alignment checks passed. The exact APK installed as an update and cold-launched on the API 36 emulator. SHA-256 is `8751df8b6901a4e4e987ffc020d85c86733d4bbb963f8790f0a2a08bd5531f9d`.
+
+## Directory header cleanup · 4 December 2026
+
+The Directory header omits the Choose a file icon. Folder selection still opens app details, and the file chooser remains available in Directory fallback states. The Debug build, unit tests, lint, packaged manifest audit, and both focused Android 16 emulator tests passed.
+
+## Directory format filter · 4 December 2026
+
+The filter icon sits at the end of the Directory search box. Format choices come from the current folder, and an applied filter highlights the icon while keeping subfolders visible. The Debug build, unit tests, lint, packaged manifest audit, and five Android 16 emulator tests passed.
+
+## Directory heading and breadcrumbs · 4 December 2026
+
+The folder browser has a fixed Directory heading. A horizontally scrollable path sits below search, with tappable parent folders. The Debug build, unit tests, lint, packaged manifest audit, and four Android 16 emulator tests passed. Actual breadcrumb taps navigated from Download to Internal storage and then to storage locations.
+
+## Package format icons on directory rows · 4 December 2026
+
+Folder rows display one small icon per package format found directly in the folder. Folders without detected package files retain their arrow. Previews read one folder's metadata at a time and only start for rendered rows. The Debug build, unit tests, lint, packaged manifest audit, and 11 Android 16 emulator tests passed. An end-to-end check showed APK and XAPK icons on a disposable folder and opened it by tapping the row.
+
+## Date and time in directory and Apps rows · 4 December 2026
+
+The in-app directory and installed Apps rows show time beside the date after size. They use the device time zone and clock format. The Debug build, unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed.
+
+## Directory dates and newest-first Apps · 4 December 2026
+
+Directory rows display size followed by the file date. Shared storage uses Android's indexed added date when available, then file creation or modification time. Granted document providers supply modification time when available. Apps stays in newest-install order and shows dates without a prefix. The Debug build, unit tests, lint, packaged manifest audit, and ten focused Android 16 emulator tests passed.
+
+## Centered package empty states · 4 December 2026
+
+The empty-package sections in APKs and in the folder browser sit in the center of their content area. The Debug build, unit tests, lint, packaged manifest audit, and three focused Android 16 emulator tests passed.
+
+## Rating dialog heading · 4 December 2026
+
+The rating dialog uses the same 22 dp star as the Settings rate action and a smaller single-line title. The Debug build, unit tests, lint, packaged manifest audit, and both rating emulator tests passed. The tests checked enlarged text and confirmation from Home and Settings.
+
+## Separate APKs and Apps tabs · 4 December 2026
+
+The bottom tabs show Home, APKs, Apps, and History. APKs lists installable files, including same-version copies and older or newer versions kept on the device. Format filters apply to APKs. Apps lists installed apps, including system apps when enabled. Both tabs use the existing App details and Android confirmation flows.
+
+The Debug build, 50 unit tests, lint, packaged manifest audit, and 12 focused Android 16 emulator tests passed. A native APK install moved the installed version into Apps, kept a newer installer in APKs, and opened installed App details with Uninstall.
+
+## Compact Files access action on Home · 4 December 2026
+
+The Installer files card uses one **Grant access** action when Files access is missing. Removing the separate status line keeps the card shorter. The Debug build, unit tests, lint, packaged manifest audit, and both focused Android 16 emulator tests passed.
+
+## Phone-test APK with Home startup updates · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04-home-startup.apk` includes the Home Files access shortcut, installed-app storage preloading during launch, and the stable Largest app card. The Debug APK uses `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the same signing certificate as the previous phone-test APK. The build, manifest, signature, and 16 KB ZIP alignment checks passed. The exact delivered file installed as an update and cold-launched on the API 36 emulator. SHA-256 is `b70fb57dde4cd73a57758751f8e026edb52164fb178d29d2c8a9a8e475c2c402`.
+
+## Stable Largest app card on Home · 4 December 2026
+
+The Largest app card stays visible while data loads and uses placeholders when no size is available. The app name occupies one line so a long name does not move the controls below the card. The Debug build, unit tests, lint, packaged manifest audit, and three Android 16 emulator tests passed. The layout test checked that Browse apps keeps its position when the largest app arrives.
+
+## Installed app storage at launch · 4 December 2026
+
+Home preloads the visible installed-app count, total app-file size, and largest app while the launch screen is visible. It reuses the existing app index when available. A cold lookup queries launcher metadata and app-file sizes and loads only the largest app's label and icon. The startup wait for that lookup is capped at 400 ms. The full installer-file scan continues separately after startup.
+
+The regression reproduced missing installed-app totals before the foreground scan on the prior build. The Debug build, unit tests, lint, packaged manifest audit, and five Android 16 emulator tests passed. A cold launch with Files access off showed Installed apps and Largest app.
+
+## Files access shortcut on Home · 4 December 2026
+
+When Files access is missing, the Installer files card shows **No access** and a **Grant access** button that opens the Apps permission setup. Once the card can show its totals, it omits the shortcut. The Debug build, unit tests, lint, manifest audit, and three Android 16 emulator tests passed. The emulator exercised the shortcut with Files access absent and verified that the button disappears from the populated card.
+
+## Phone-test APK with compact Home cards · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04-compact-home.apk` includes the approved compact outlined cards, the matching Apps and unfilled APK icons, side-by-side browse actions at standard phone widths, and Recent downloads. Home shows up to three complete APKs from Downloads, sorted by date added with file modification time as fallback and tie-breaker. View all opens the primary Downloads folder inside the app. Choose a file is available from the directory toolbar.
+
+The Debug build, 50 unit tests, seven focused emulator tests, lint, manifest, signature and 16 KB alignment checks passed. On API 36, synthetic downloads appeared newest first, a bundle and an APK outside Downloads stayed out of Home, and tapping a recent APK opened Android's native confirmation. The delivered file installed as an update and uses `com.pureapps.installer.debug`, version `1.6.1-dev` (11), with the previous test signing certificate. SHA-256 is `798d14b6bf9b1f2d62439e2d8c215ee660e740e056058fe4370ec5bcdffc1a15`.
+
+## Phone-test APK with Home and directory browsing · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04-home-browser.apk` includes the Home storage overview and internal directory browser, independent APK rows with version badges, install source in App details, and filtering of incomplete packages in Apps. It uses package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the same signing certificate as the previous phone-test APK. The Debug build, packaged manifest, signature, and 16 KB ZIP alignment checks passed. The delivered file installed as an update and cold-launched on the API 36 emulator. SHA-256 is `b69530b4ae478c03aeb55e5825310b4c3efa2f0dc19eff1ab040b300687d7ba1`.
+
+## Phone-test APK with App details and APKM updates · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04-app-details.apk` includes the faster APKM preparation, the Home Rate star, the Old badge placement, and the App details changes for reinstall metadata, installed APK paths and identifier colors. The signed Debug APK keeps package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the previous phone-test signing certificate. The build, unit tests, lint, manifest, signature and ZIP alignment checks passed. SHA-256 is `6f9378213da4b55c6aa30b82e9045f761cea45b5936d22891b0c1e64f3a17946`.
+
+## Apps permission options
+
+The phone-test APK for the faster scan and animated loading message is `../output/PureApps-Installer-1.6.1-test-2026-12-04-faster-scan.apk`. It keeps package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the previous test build's signing certificate. Signature, packaged manifest and ZIP alignment checks passed. SHA-256 is `233013e3b52ed55e83082a58b6c1b2bd71582453d8ad1e9f20af2d5ff8cfe6a5`.
+
+The first Apps scan displays discovered package filenames before archive inspection finishes. File discovery runs alongside installed-app indexing, and archive previews use at most two workers. After **Show apps**, the animated **Scanning for package files…** indicator stays visible and blocks list input until the initial scan finishes. The setup screen continues to hide scan results while permissions are pending.
+
+Verified using `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug`, the APK manifest allowlist, and seven focused API 36 emulator tests. The synthetic APKM test observed the filename while the scan was active, then confirmed that the finished row contained the package identity, installed state and certificate fingerprints. All 45 unit tests and seven emulator tests passed. Lint reported zero errors and seven warnings. Physical-device scan time remains unmeasured.
+
+The updated phone-test APK is `../output/PureApps-Installer-1.6.1-test-2026-12-04-permission-stepper.apk`. The Debug APK keeps package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the previous phone test APK's signing certificate. Signature, packaged manifest and ZIP alignment checks passed. SHA-256 is `bd51e7bc3f566a10387b1a72bfdd13ce95c84ebc2c1e386aab43239d02c66765`.
+
+Compared both distributed APKs on the API 36 emulator using `adb install -r` and Android's permission controls. With Files access granted and Unknown sources still off, the earlier `-permissions.apk` displayed package and installed-app rows below the permissions card. The `-permission-stepper.apk` indexed a synthetic APK in the background and displayed only setup, even after backing out of Unknown sources settings. The fixture appeared after the second grant and a tap on **Show apps**. The one-permission screen is `../output/PureApps-permission-visibility-pending.png`.
+
+Each permission card keeps its button after Android grants access. The label changes to **Allowed** and the button becomes disabled. The Debug build, 45 unit tests, lint, manifest audit, and two targeted emulator UI tests passed. The tests check that both **Allowed** buttons stay visible and disabled while **Show apps** becomes available.
+
+First-time Apps setup shows a stepper below Unknown sources and enables **Show apps** once Android grants both permissions. The list opens when the user taps the button. The app remembers that choice for later launches. File discovery still starts after Files access and can finish while Android's Unknown sources settings are open.
+
+Verified on the API 36 emulator using Android's permission screens and a synthetic APK. Tapping **Show apps** before both grants had no effect. After both grants, the button opened the list with the discovered file. Restarting retained completed setup. The preview is `../output/PureApps-permission-stepper-preview.png`.
+
+Ran `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug`, the merged APK manifest allowlist, and three focused AndroidJUnitRunner tests. All 45 unit tests and all three emulator tests passed. Lint reported zero errors and seven warnings. The stepper has been checked on the emulator. Physical-device and TalkBack verification remain pending.
+
+The permission screen has more vertical space between and within the cards. Both permission layout tests passed on the emulator. The updated screenshot is `../output/PureApps-permission-cards-spaced.png`.
+
+Files access and Unknown sources now appear in separate cards. Their descriptions reserve the same number of lines at the current screen width and text size. The copy names all five supported package formats and explains that installation applies to files the user selects. The Debug build, unit tests, lint, manifest audit and two focused emulator tests passed, including the equal description height check at 320 dp.
+
+The phone test build is `../output/PureApps-Installer-1.6.1-test-2026-12-04-permissions.apk`. It keeps package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the signing certificate of the preceding phone APK. The packaged manifest and ZIP alignment checks passed. SHA-256 is `1c73baa672234e1ef86e0410c962e6e75ba55a020fd1ead9bfdf19b252af55bb`.
+
+Apps offers Files access and Unknown sources together with short descriptions. A granted permission displays the saved green checkmark style while the other is pending. File discovery starts as soon as Files access is granted and continues while Android's Unknown sources screen is open. A synthetic APK appeared in the private index with installation access still off and was listed after the second grant. The Debug build, unit tests, lint with zero errors and seven warnings, manifest audit, and three focused UI tests passed.
+
+## Combined phone test APK · 4 December 2026
+
+`../output/PureApps-Installer-1.6.1-test-2026-12-04.apk` includes the current main checkout, including patches 29–49 and the subsequent changes to Home, Apps loading, App details, APKM preparation, the Old badge, and History. It uses package `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the same debug signing certificate as the previous combined APK. SHA-256 is `3c98fb1165769568efaed956568c3ea2d0d674163256c20c88055e859aff995a`.
+
+The isolated Debug build, signature verification, ZIP alignment and manifest audit passed. All 45 unit tests and 15 focused emulator tests passed on the combined source. The APK installed over the existing emulator app. Lint reported zero errors and 11 warnings. Play Protect on the owner's phone is pending.
+
+## Review again from History
+
+History reuses the saved file metadata for App details and can queue an eligible Install tap while the file is verified. A regression test confirmed that an invalid saved APK still fails inspection without opening an installation session. Canceled entries with Review again have 6 dp less bottom padding before their divider. The Debug build, unit tests, lint, manifest audit and four focused emulator tests passed. The divider check covers standard and larger text.
+
+## Old badge placement
+
+The **Old** badge follows the end of the displayed title on the Apps page. If the title wraps, the badge sits beside the final line. The Debug build, unit tests, lint, merged-manifest audit and both targeted emulator tests passed. The narrow-screen test covers a short name, a wrapped `(Dev)` suffix, and a longer name.
+
+Apps displays “Old” beside the app name for archives with a lower version code than the installed app. The Debug build, unit tests, lint, manifest audit and both badge placement tests passed.
+
+## APKM install confirmation
+
+For a queued APKM install, the locked button shows **Unpacking…** until extraction finishes, then **Installing** while the remaining checks and Android installation proceed. Build, unit tests, lint, the manifest audit and four emulator tests passed. A recording of the synthetic compressed APKM showed both labels in order before Android confirmation, and confirming completed the install.
+
+User-selected APKMs now take priority over background file scanning. APKM split preparation and signature checks use up to two workers, and DEFLATE reads use the same 64 KiB buffer size as the staging writes. Archive size limits, CRC checks, staged-file digests, split compatibility, and signature checks still apply.
+
+On the API 36 emulator, tapping Install in Apps for a synthetic compressed three-split APKM (168 MiB on disk, 224 MiB expanded) opened the Android confirmation in 3.51 seconds before these changes, 3.04 seconds with parallel preparation, and 1.23–1.34 seconds with the larger decompression buffer. Measurements used Package Installer activity resume events. The final preview passed native cancel and successful install, the Debug build, all unit tests, lint, the APK manifest allowlist, and two targeted emulator integrity tests. Actual timing on the owner's phone remains unmeasured.
+
+Install reuses the verified private APK snapshot when its read-only file identity still matches. A changed or unavailable file identity triggers the full digest check. Bundles picked from resolvable shared-storage documents can stage their APK members directly after the selected URI's read grant is verified. The content-provider copy remains available for other documents. Android still presents the system install confirmation.
+
+On Android 16, the same synthetic 96 MiB APKM reached Android's displayed confirmation in 1,298 ms before the change and 973 ms after it, measured from tapping Install on App details. Cancel restored Install on both runs. The Debug build, unit tests, lint, manifest audit, and two emulator tests passed. The tamper test rejected a staged APK whose content changed with its size and modification time preserved. The delay on the owner's phone remains unmeasured.
+
+## App details header during installation
+
+App details retains the Play Store and Share icons from package review through first install, reinstall, and the result screen when package details are available. The actions are enabled on package review. The Debug build, unit tests, lint and three focused header tests passed on the Android emulator.
+
+## Folder icon for Google Play app locations
+
+App details uses the same compact path row and folder icon for Google Play's installed base APK location and browsable package files. The installed location icon opens the full path with a copy action. The browsable location icon still opens the containing folder. The Debug build, unit tests, manifest audit, lint and both focused location tests passed.
+
+## First Apps scan during install permission setup
+
+With Files access granted, an unfinished initial scan starts or continues while Android’s install permission screen is open. Initial loading clears once usable rows arrive and the remaining rows appear as indexing continues. Manual refresh keeps the page locked until it finishes. The Debug build, unit tests, lint, manifest audit and four focused Android emulator tests passed. The startup test covered a pending install permission and a partial scan of 96 synthetic package files. Physical phone timing remains unmeasured.
+
+## Apps loading input
+
+Whenever Apps displays its loading spinner, the page consumes taps and gestures, stops any existing list motion, and exposes only the loading status to accessibility services. The Debug build and manifest audit passed, all 45 unit tests passed, and lint reported zero errors and 11 warnings. Three Android emulator tests verified tap and scroll blocking for manual refresh, file scanning, and installed-app loading, plus spinner animation and input after loading.
+
+## One Home screen
+
+Home shows the Rate star beside Settings. The star opens the same rating popup as Settings, and its confirmation opens the Play Store listing. Share is available under Help & feedback in Settings. The Debug build, unit tests, lint, APK manifest audit, and four Home emulator tests passed.
+
+First launch and later launches use the same Home screen with Share and Settings in the header, file and folder actions, recent files, and labeled navigation. The former Welcome illustration is retained with the store-listing artwork. Rate remains in Settings. The debug APK and test APK compiled, all 45 unit tests and nine Home emulator tests passed, and lint reported zero errors and 11 warnings. The APK passed the device-access manifest, signature and alignment checks.
+
+## Changes since the last working phone APK
+
+1. Start APK scanning during permission setup, after file access is granted and while Unknown sources is pending. (Reverted)
+2. Fit the rating popup title on one line. (Restored in simple UI APK)
+3. Center the Apps empty search result message. (Restored in simple UI APK)
+4. Apply the saved light or dark appearance before the first screen. (Reverted)
+5. Preload App details in the background, including signing fingerprints, file locations, and installed-app permissions. Rolled back in r5. (Reverted)
+6. Scroll to show permission entries when Permissions is expanded. (Restored in simple UI APK)
+7. Show Reinstall for Play Store apps after verifying a matching local package. (Reverted)
+8. Show the base APK location for Play Store apps. (Reverted)
+9. Keep the Play Store and Share icons visible during reinstall. (Restored in simple UI APK)
+10. Show the Reinstall complete message. (Reverted)
+11. Return to App details with Install or Reinstall available after Android rejects a package. (Reverted)
+12. Remove the Apps search result count. (Restored in simple UI APK)
+13. Restore the Apps search and scroll position after viewing App details. (Reverted)
+14. Show the install source in Apps and App details. (Reverted)
+15. Add the APKM file icon. (Restored in simple UI APK)
+16. Group duplicate APKs of each version and label older versions. (Reverted)
+17. Show Install in green and Uninstall in muted red. (Restored in simple UI APK)
+18. Shorten the System app badge to System. (Restored in simple UI APK)
+19. Add permanent APK deletion from the Apps long-press menu. Rolled back in r4. (Reverted)
+20. Open Android’s email chooser from Settings → Feedback with `installer@pureapps.com` as the recipient. (Reverted)
+21. Add History dividers from app name to timestamp and correct the Apps divider placement. (Restored in simple UI APK)
+
+## Remaining patches grouped for phone testing
+
+**Main checkout integration · 4 December 2026.** Integrated all original patches 29–49 into the working tree on `main` using the December 3 baseline and the verified combined source. The existing privacy notice, website policy link and install-on-demand permission flow were carried forward. Apps still begins discovery after Files access is granted and can show results before the user grants installation access. Gradle defaults to `com.pureapps.installer.debug` and version `1.6.1-dev` (11) for debug, and the CI manifest checks expect the PureApps package names for debug and QA.
+
+The main Debug and QA builds passed. The Debug build passed 45 unit tests, 17 focused emulator tests, signature and alignment checks, and lint with zero errors and 11 warnings. The decoded Debug and QA manifests passed the appropriate audits, including the opt-in analytics configuration exercised in QA. On the emulator, Apps listed a new synthetic APK with installation access off. Tapping Install opened Android’s installation permission screen.
+
+**Combined patches 29–49 test build · 4 December 2026.** `../output/PureApps-Installer-1.6.1-test-patches-29-49.apk` applies the 21 original diffs from the patch manual in order to the December 3 baseline. Each extracted diff matched its numbered backup byte for byte. The combined source is saved in `../.android-dev/source-patches-29-49/`. The test APK uses `com.pureapps.installer.debug`, version `1.6.1-dev` (11), and the existing debug signing certificate.
+
+SHA-256 is `d68919ec1fd1b8c13a9b8552302846148f46c94b320b3a1e47229cfa9356fefe`. Gradle assembled the debug APKs, 45 unit tests passed, and lint finished with zero errors and seven warnings. APK signature, alignment and device-access manifest checks passed. The emulator installed the combined APK over the preceding test build and passed 15 focused tests covering rating, Feedback, system badges, install sources, search state, deletion, startup appearance, reinstall, and History layout. The phone Play Protect result is pending.
+
+**System badge test build.** `../output/PureApps-Installer-1.6.0-test-system-badge.apk` starts from the verified December 3 baseline and applies only the saved patch 46 badge text change. Apps shows “System” in English and “النظام” in Arabic. Only `resources.arsc` differs inside the APK. SHA-256 is `72e2a13686a110d495a691866f7116aab199cafb24bf2946459dbc3bf1fd3dff`. Gradle assembled both debug APKs, the product APK passed signature, alignment and manifest checks, and both focused badge tests passed on the Android emulator.
+
+The owner reported that Play Protect displayed a harmful-app warning with an “Install anyway” option for the System badge build. A fresh local comparison confirmed that the APK’s code, manifest, and debug signing certificate match the original December 3 APK. Google’s classification trigger remains unknown.
+
+Rechecked the flagged APK against [Google's warning guidance](https://developers.google.com/android/play-protect/warning-dev-guidance). APK Analyzer found no SMS, notification-listener or accessibility-service declarations and no `isAccessibilityTool` attribute. The packaged target is API 36 and the compile SDK is API 37. APK Signer verified Android Debug signing with APK Signature Scheme v2. The Gradle debug build does not run R8 minification. Its dependency inputs match the previously audited rating-only build, whose 122 resolved versions returned zero matching OSV advisories. The compiled Plausible site is empty, so analytics is disabled in this artifact.
+
+The owner confirmed that `PureApps-Installer-1.6.0-test-2026-12-03.apk` installs on their phone. It contains patches 01–28. The numbers below refer to the 49-patch archive.
+
+The [patch manual](FEATURE_PATCHES_29_49.md) embeds the complete source and test diffs for patches 29–49 and the four saved variants. Extracting the code blocks reproduced the saved files byte for byte. The original series and the UI-only sequence both applied to temporary copies of the working source.
+
+### Simple text and UI changes
+
+| Patch | Change |
+| --- | --- |
+| 30 | Fit the rating popup title on one line. |
+| 31 | Center “No matching files” in Apps. |
+| 34 | Scroll to show the first permission entries when Permissions expands. |
+| 37 | Keep the Share and Play Store icons visible during reinstall. |
+| 40 | Remove the search result count. |
+| 43 | Add the APKM file icon. |
+| 45 | Use green Install text and muted red Uninstall text. |
+| 46 | Shorten “System app” to “System.” |
+| 49 | Add History dividers and fix Apps divider alignment. |
+
+The simple UI APK restores all nine changes above. Patches 45, 46, and 49 were adapted to the working baseline and saved under `../.android-dev/rollback-49-feature-patches/simple-ui-first/`. The original numbered patches are preserved.
+
+### Larger behavior changes
+
+| Patch | Change |
+| --- | --- |
+| 29 | Start APK scanning before Unknown sources permission is granted. |
+| 32 | Apply the saved appearance before the first screen. |
+| 33 | Preload App details, including fingerprints, paths, and installed permissions. |
+| 35 | Offer Reinstall for Play Store apps after verifying a matching local installer. |
+| 36 | Read and show the installed base APK path for Play Store apps. |
+| 38 | Track completed reinstalls and display the completion message. |
+| 39 | Restore Install or Reinstall after Android rejects a package. |
+| 41 | Preserve Apps search and scroll position across App details navigation. |
+| 42 | Detect and display the install source. |
+| 44 | Group duplicate APK versions and label older versions. |
+| 47 | Add permanent package-file deletion from Apps. |
+| 48 | Replace the feedback page with Android’s email chooser. |
+
+## Changes included in the working phone baseline · 3 December 2026
+
+The 28 changes below were built before the 21 numbered changes above. The current checkout includes all 28 as its working baseline.
+
+### Apps list and search
+
+- Load and refresh the Apps list in the background from Home after both permissions are granted.
+- Improve scrolling performance for a long Apps list.
+- Discover APKM, APK+, and APKS alongside APK and XAPK, and offer only file formats currently present in the filter.
+- Scroll to the top and focus the search box when Search opens. Return to the first result when the query changes.
+- Close and clear Apps search when opening App details.
+- Save the selected file format across restarts and keep it selected when its files disappear.
+- Open Apps at the top after launch or when switching from another tab.
+- Move the System app badge beside the app name.
+- Hide Uninstall, Share, and the Play Store action for system apps.
+
+### App details and installation
+
+- Move Share from the Apps list to the right side of the App details header.
+- Replace the View on Play Store button with a header icon beside Share.
+- Remove the divider lines above and below the App details action buttons.
+- Show Share and Play Store actions as soon as their information is available. Share the original installer when available or the Play Store listing for a recorded Play Store install without a local installer.
+- Keep long version numbers on one line with an ellipsis. Tap to view the full version.
+- Show Android’s installed app details when an installer file in Apps is missing required split APKs.
+- Open Android’s uninstall confirmation faster for local bundles.
+- Open Android’s install confirmation faster from Apps.
+- Show App details and the Install button for uninstalled packages while verification continues.
+- Rename Modified to Last updated and place it after First installed when both dates are available.
+- Show a disabled gray Installing button with a leading animated spinner for Install and Reinstall.
+
+### Home, Settings, Help, and History
+
+- Use the full PureApps Installer name throughout app copy and project documentation.
+- Remove the gray backgrounds from the Home header’s Rate and Settings icons.
+- Remove Help from Home and the welcome screen. Keep Help in Settings.
+- Rename Hide installed apps to Show installed apps and enable it by default.
+- Give Package files, Installation, and Apps and history separate Help cards.
+- Replace Open email app on the feedback form with a disabled Send button and list `info@pureapps.com` while direct sending remains deferred.
+- Group Rate, Share, Help, and Feedback in that order under Help and feedback.
+- Show app logos in History and put the version next to the app name.
+
+## Play Protect investigation of the working APK and patch 30
+
+**Patch 30 version 1.6.1 debug update.** `../output/PureApps-Installer-1.6.1-test-patch-30-new-package.apk` uses the same source and debug package `com.pureapps.installer.debug` as the version 1.6.0 build below. The isolated brand configuration sets version name `1.6.1` and code `11`, which produces `1.6.1-dev`. SHA-256 is `9f75dbfa338763635601e4ce1f545f7f1c4997a6b5d19171f3528abb1b02635a`. All 44 unit tests and the signature, manifest and alignment checks passed. The emulator updated the installed app from version code 10 to 11 and cold-launched it successfully.
+
+**Patch 30 test build with the PureApps package name.** `../output/PureApps-Installer-1.6.0-test-patch-30-new-package.apk` uses the original rating-only source with both storage permissions restored. The isolated build sets `applicationId=com.pureapps.installer` in its local brand configuration, producing debug package `com.pureapps.installer.debug`. SHA-256 is `d113a30aa968bbeb644713a9b16757f2387285ba4ee5c5d3348b45f19be8bbc3`. All 44 unit tests passed, as did signature, alignment and manifest checks. On the emulator the new package installed alongside `com.example.installer.debug`, the rating title passed its single-line test, and a synthetic APK appeared after both Android grants. The phone Play Protect result is pending.
+
+**Patch 30 picker-only test build.** `../output/PureApps-Installer-1.6.0-test-patch-30-picker-only.apk` uses the rating-only source and turns off the debug build's shared-storage scanner. The packaged manifest removes `MANAGE_EXTERNAL_STORAGE` and `READ_EXTERNAL_STORAGE`. Package installation, removal, Terms and the private receiver retain their existing permissions. The build change is saved as `../.android-dev/rollback-49-feature-patches/simple-ui-first/after-30-picker-only.patch`.
+
+SHA-256 is `87a7d6f0eab9da8f13089249a84c97b382ced3c1a9179a6951d6025b321f9154`. Gradle built the debug APK and passed 44 unit tests. Signature, alignment and picker-only manifest checks passed. The welcome file and folder choices and the one-line rating title passed their emulator tests. Selecting a synthetic APK in Android's file picker opened App details with the expected filename and package ID. The phone Play Protect result is pending.
+
+**Permissions and privacy test build without patch 30.** `../output/PureApps-Installer-1.6.0-test-privacy-and-permissions-no-patch-30.apk` applies the saved privacy and permission changes to the December 3 baseline through patch 28. The compiled rating heading and dialog signatures match the December 3 APK. SHA-256 is `7237bb5534c65116ca26f388daa2ca7d5169f57979698c7f1d3308953aa5b399`. All 44 unit tests passed. Lint recorded zero errors and ten warnings. Signature, alignment and manifest checks passed, and the manifest matches the baseline byte for byte. The emulator listed the synthetic APK with installation access off and opened Android’s permission screen when Install was tapped. The phone Play Protect result is pending.
+
+**Permissions and privacy test build.** `../output/PureApps-Installer-1.6.0-test-privacy-and-permissions.apk` is based on the rating-only source. It permits Apps browsing with installation access off and keeps the permission check at installation. The file-access prompt explains automatic scanning and private storage. Settings includes a local data notice and a link labeled Website privacy policy. The same changes were applied to the development checkout. The original test artifacts are preserved.
+
+SHA-256 is `b1999352b848e7bff1296ea942dd7e3c7969c7b970bc73966cf1dcb4d8b7b6bb`. Gradle assembled the debug APK, all 44 unit tests passed, lint recorded zero errors and ten warnings, and signature, alignment and manifest checks passed. Two emulator UI tests passed. On emulator-5582, a newly added fixture was indexed and the Apps list was available with installation access off. Tapping Install then opened Android’s permission screen. The phone Play Protect result for this artifact is pending.
+
+The [full static security audit](PLAY_PROTECT_CODE_AUDIT.md) covers the flagged build's production sources, packaged permissions, all nine DEX files, four native libraries and debug runtime dependency advisory lookup. Verification used the archived build hash, APK Analyzer, APK Signer, baksmali, an offline Gradle runtime dependency report and the OSV batch API. The owner's phone verdict was not independently reproduced.
+
+The owner reported that the December 3 baseline installed from WhatsApp and that the patch 30 APK was blocked after accepting Google's scan prompt. The archived `PureApps-Installer-1.6.0-test-change-02-rating-only.apk`, which the owner previously reported installed successfully, matches the flagged patch 30 APK byte for byte. The file that WhatsApp delivered on the phone was unavailable for an independent hash check. The earlier phone photo shows “Harmful app blocked” for PureApps Installer (Dev) during the r2 test. Its message does not identify an API, permission, or malware family.
+
+| Local artifact | SHA-256 of the entire signed APK |
+| --- | --- |
+| `PureApps-Installer-1.6.0-test-2026-12-03.apk` | `6b232afc65415f95592bc5155093c95866c6eb2c197e915180c968705af669ba` |
+| `PureApps-Installer-1.6.0-test-change-02-rating-only.apk` | `c3482a9884285c431b67031a7b6910bf3da3c3170e9c855137de2083496b6ca2` |
+| `PureApps-Installer-1.6.0-test-patch-30-rating-title.apk` | `c3482a9884285c431b67031a7b6910bf3da3c3170e9c855137de2083496b6ca2` |
+
+**Latest phone retest.** The owner identified the two attachments by filename. Play Protect displayed the harmful-app warning for `PureApps-Installer-1.6.0-test-change-02-rating-only.apk`. The December 3 baseline installed without a warning. A fresh comparison of these attachments found that only `classes8.dex` differs among their 154 packaged entries. The change 02 attachment also matches the patch 30 file byte for byte. The baseline is the working reference for this pair.
+
+Both APKs contain 154 ZIP entries with unique names. Comparing every entry's uncompressed bytes found a single difference in `classes8.dex`. The other eight DEX files, four native libraries, compiled manifest, resources and dependency metadata match. ZIP integrity, 16 KB alignment, manifest allowlist and v2 signature checks passed for both. Both use the same Android Debug certificate, SHA-256 `18b45777c585147a4e89c12483afa8c5017d9124800066aa389846608fb0532e`, package `com.example.installer.debug`, version `1.6.0-dev` (10), minimum API 24 and target API 36.
+
+Disassembling all 664 classes in each copy of `classes8.dex` found identical class names. Ignoring debug positions, 63 class disassemblies differ, all in the app's presentation package. With debugging information included, 65 differ. Across that DEX, the only newly invoked external methods are Jetpack Compose's `TextAutoSize.StepBased`, `TextStyle.getFontSize` and the getter for `TextUnit.Unspecified`. Comparing string constants found no new URL. The production source diff is confined to `ProductScreen.kt`. The rating dialog opts into a single-line heading that can shrink to 10 sp and use an ellipsis. Changing the shared heading and dialog parameters also changes their compiled callers. The other changed source file adds an instrumentation test for large text, delivered separately from the app. [Full patch 30 code](FEATURE_PATCHES_29_49.md#patch-30)
+
+Tracing the shared code shows that the rating confirmation opens a Google Play listing through Android's view intent. In these debug builds the existing link resolves to the placeholder package `com.example.installer`. The file scanner enumerates local package files. The install gateway passes local files into an Ackpine system session with immediate Android confirmation. Uninstall delegates to Android's delete intent. Both APKs already request all-files access, legacy read access through API 29, permission to request installs and uninstalls, internet access, and the app's signature permission for private receivers. Neither declares SMS, call-log, overlay, notification-listener, accessibility-service or unrestricted package-query permissions.
+
+The comparison found no new privileged behavior in patch 30. It cannot identify Google's classification rule or reproduce the verdict on the owner's phone. An earlier successful install also does not establish that Google scanned that copy and gave it a clean verdict. Google documents several inputs to classification, including cloud analysis. If the owner disputes the classification, the appeal concerns the exact patch 30 SHA-256 above. No APK was uploaded or rebuilt during this investigation. [Google's warning guidance](https://developers.google.com/android/play-protect/warning-dev-guidance) · [How Google classifies apps](https://developers.google.com/android/play-protect/cloud-based-protections) · [Play Protect appeal form](https://support.google.com/googleplay/android-developer/contact/protectappeals)
+
+## Working APK and patch 31 comparison
+
+The original working December 3 APK and the patch 30 and 31 test APKs have byte-identical packaged manifests. Each declares `REQUEST_INSTALL_PACKAGES`, `REQUEST_DELETE_PACKAGES`, `MANAGE_EXTERNAL_STORAGE`, `READ_EXTERNAL_STORAGE` through API 29, `INTERNET`, and an app-specific signature permission for non-exported dynamic receivers. The manifests declare none of `QUERY_ALL_PACKAGES`, `SYSTEM_ALERT_WINDOW`, `BIND_ACCESSIBILITY_SERVICE`, or SMS and call-related permissions.
+
+All 11 available APK files verified with APK Signature Scheme v2 and the same debug certificate. Its SHA-256 fingerprint is `18b45777c585147a4e89c12483afa8c5017d9124800066aa389846608fb0532e`. The working and patch 31 builds both use app ID `com.example.installer.debug`, version `1.6.0-dev` (10), minimum API 24, target API 36, and compile API 37.
+
+Only `classes8.dex` differs between the working APK and patch 31. All class changes are in the app’s own namespace. The native libraries, dependency metadata, and seven compared Gradle and dependency configuration files match. The separately recorded December 3 r2 audit also found matching manifests, signatures, SDK settings, and native libraries.
+
+Patch 30 also changes only `classes8.dex` in the APK. It adds the one-line, auto-sized title option to `ProductHeading` and `ProductConfirmDialog` for the rating popup. Patch 31 changes `AppsFileList` to center the no-results message. The only class changed by both comparisons is `ProductFilesKt`. Patch 30 changes that class’s call to the shared `ProductHeading` signature, while patch 31 changes the Apps list layout itself. Neither comparison adds or removes a DEX class.
+
+## Alternate rating title test · Patch 30
+
+`../output/PureApps-Installer-1.6.0-test-rating-title-local.apk` uses the confirmed working source through patch 28. It renders a one-line, auto-sized title inside the rating dialog. `ProductHeading` and `ProductConfirmDialog` retain their original signatures. The saved variant is `../.android-dev/rollback-49-feature-patches/simple-ui-first/30-rating-title-local.patch`.
+
+The large-text title test failed on the baseline and passed with this change. The exact APK installed and cold-launched on the emulator. All nine Home tests, 44 unit tests, lint, signature verification, ZIP alignment, and the manifest audit passed. Only `classes8.dex` differs from the working APK, with 19 affected classes confined to the dialog's source file and its generated Compose code. SHA-256 is `006070a53a9c3e851853b5045bd217c212792dbfe910c49875192a7be45a4f30`. The owner reported the same Play Protect issue and requested a revert. The isolated source was restored to the verified working baseline and the byte-identical baseline APK was supplied again. Both patch 30 implementations remain saved.
+
+## One-at-a-time UI test · Patch 31
+
+`../output/PureApps-Installer-1.6.0-test-patch-31-centered-message.apk` uses the confirmed working source through patch 28 and adds only patch 31. The Apps empty search and filter message is centered. Patch 30 is reverted in this APK and preserved in the patch backup.
+
+The build, lint, signature, alignment, manifest audit, 44 unit tests, and two targeted Android emulator tests passed. The APK installed and cold-launched on the emulator. SHA-256 is `1c9ef9a9c2f6e7c86b2f3f6953c84d1f68f2866ff2ee6a1c9e907fc8fa8637bd`. The owner reported that Android requested a Play Protect scan and then flagged the APK as harmful. The owner requested that patch 31 be reverted. The isolated test source again matches the confirmed working baseline, and the exact original baseline APK was supplied for the next phone test. The owner confirmed that the baseline installed without an error. Patch 31 remains in the saved patches.
+
+## One-at-a-time UI test · Patch 30
+
+`../output/PureApps-Installer-1.6.0-test-patch-30-rating-title.apk` uses the confirmed working source through patch 28 with only patch 30 added. The rating popup title fits on one line. This fresh build matches the previously phone-confirmed rating-only APK byte for byte. The build, signature, alignment, manifest audit, 44 unit tests, and nine Android Home tests passed. The owner reported that Android requested a Play Protect scan and then flagged the APK as harmful. Patch 30 was dropped from the next isolated test. The APK and the earlier rating-only build that installed successfully match byte for byte, so the reason for the different results remains unconfirmed.
+
+## Phone test APK with the nine simple UI changes
+
+`../output/PureApps-Installer-1.6.0-test-simple-ui.apk` uses the phone-confirmed APK's source baseline through patch 28. It includes patches 30, 31, 34, 37, 40, 43, 45, 46, and 49. The checkout matches the tested source.
+
+The Debug build, lint, 44 unit tests, and 13 focused Android emulator tests passed. The delivered file installed and cold-launched on the emulator. Signature verification, 16 KB ZIP alignment, and the manifest audit passed. The signing certificate and merged manifest match the phone-confirmed baseline. SHA-256 is `ecf324935cc20ee6bf35a684340bcb0173774dcf7273c5bf31630fa853cdc43b`. The owner reported that this simple UI APK installed successfully.
+
+A fresh Gradle rebuild produced `../output/PureApps-Installer-1.6.0-test-simple-ui-r2.apk`. It is byte-for-byte identical to the first simple UI APK. The signature, ZIP alignment, and manifest audit passed. The owner reported a Play Protect block with this copy.
+
+A separate clean build produced `../output/PureApps-Installer-1.6.0-test-simple-ui-fresh.apk`. It also matches the original simple UI APK byte for byte. Signature verification, ZIP alignment, and the manifest audit passed.
+
+For phone testing without the nine UI changes, the owner requested the original `../output/PureApps-Installer-1.6.0-test-2026-12-03.apk`. This file matches the previously confirmed baseline byte for byte. The active UI source is preserved, and `../output/PureApps-Installer-nine-UI-patches-backup.zip` contains the nine patches verified against that baseline.
+
+## Rollback of all 49 changes · 3 December 2026
+
+This rollback returned the checkout to the source from before the first listed change. The rollback preserves earlier work and keeps the implementation history below.
+
+`../output/PureApps-Installer-before-49-change-rollback.tar.gz` holds the complete source from immediately before the rollback. `../output/PureApps-Installer-49-feature-patches.zip` and `../.android-dev/rollback-49-feature-patches/` hold the 49 patches in implementation order. Patches 01–28 recreate the earlier working phone baseline. Patches 29–49 correspond to the previously tracked points 1–21. All patches applied one at a time in a clean copy, and the first 28 reproduced the known working baseline's app and core source.
+
+The recovered source built successfully and passed 44 unit tests, 27 Home and Apps emulator tests, lint, and the manifest audit.
+
+The phone test APK is `../output/PureApps-Installer-1.6.0-test-all-49-reverted.apk`. It matches the APK tested on the Android 16 emulator. Signature verification and 16 KB ZIP alignment passed. SHA-256 is `0ad8fcc58bbbdd8e7eefa4f88683f8a6a0f2680545476715c25dbddcc3b982b2`. Phone verification is pending.
+
+## Phone test APK with changes 02–03 · 3 December 2026
+
+After the owner reported a harmful-app warning on the build with changes 03 and 04, change 04 was reverted. `../output/PureApps-Installer-1.6.0-test-changes-02-03.apk` keeps the single-line rating title and centered Apps no-results message. Early scanning remains reverted. The app and test source exactly match the baseline with patches 02 and 03 applied. Patch 04 remains saved for later use.
+
+The Debug build, lint, 44 unit tests, signature verification, ZIP alignment, and manifest audit passed. The exact delivered APK installed and cold-launched on the Android 16 emulator. All 11 focused Home and Apps tests passed. The manifest and signing certificate match the phone-confirmed rating-only APK. SHA-256 is `72870088b95c0b8ff4809074cca894a6e6a1ace5216838084e440c7e9a6ac35c`. Phone verification is pending.
+
+## Phone test APK with changes 03–04 restored · 3 December 2026
+
+`../output/PureApps-Installer-1.6.0-test-changes-02-03-04.apk` keeps the phone-confirmed one-line rating title from change 02. Changes 03 and 04 center the no-results message in Apps and apply the saved appearance before the first Home screen. Early scanning from change 01 remains reverted.
+
+The build, lint, 44 unit tests, and 12 focused Android tests passed. Emulator cold starts displayed Home in the saved Dark and Light appearances even when Android used the opposite appearance. A new synthetic APK appeared only after both permissions were granted. The merged manifest and signing certificate match the phone-confirmed rating-only APK. ZIP alignment and the manifest audit passed. SHA-256 is `1634aeed4cdc9924bfbf4ac7591167a433335bdda7d5946380340b5953c75ae0`. The owner reported a Play Protect harmful-app warning with this build.
+
+## Phone test APK with change 02 only · 3 December 2026
+
+`../output/PureApps-Installer-1.6.0-test-change-02-rating-only.apk` restores the single-line “Rate PureApps Installer” popup title. Early APK scanning is reverted. Compared with the working source baseline, the only changed source files are the rating dialog and its Android test. The 21 numbered restoration patches are also stored in `../.android-dev/rollback-feature-patches/`.
+
+The signed Debug build, lint, 44 unit tests, ZIP alignment, and manifest audit passed. The merged manifest and signing certificate match the working baseline. Only `classes8.dex` differs among the packaged entries. SHA-256 is `c3482a9884285c431b67031a7b6910bf3da3c3170e9c855137de2083496b6ca2`. The exact delivered APK installed and cold-launched on the Android 16 emulator. All nine Home tests passed, including the one-line title at 160% text scale. A new synthetic APK appeared only after both permissions were granted. The owner initially reported a successful phone installation. Their [latest phone retest](#play-protect-investigation-of-the-working-apk-and-patch-30) produced a harmful-app warning for this file.
+
+## Phone test APK with changes 01–02 restored · 3 December 2026
+
+The owner confirmed the original rollback APK installed successfully on their phone. `../output/PureApps-Installer-1.6.0-test-changes-01-02.apk` restores early APK scanning while Android’s Unknown sources permission is pending and the single-line rating popup title. Apply two numbered changes per phone-test build and record the phone result before moving on to the next pair.
+
+The Debug build, lint, 44 unit tests, and nine Android rating and Home tests passed. On the Android 16 emulator, the Apps list stayed hidden until both permissions were granted. A synthetic APK entered the index after Files access was granted, while Unknown sources was still off. It appeared on Apps after the second grant without a loading indicator.
+
+The delivered APK installed and cold-launched on the emulator. Signature verification, ZIP alignment, and the manifest audit passed. The APK uses the baseline app ID, version code, signing certificate, and merged manifest. SHA-256 is `5aae97879a15e873bb7fdf37cfd4cc632bb9f5b2f9c00001f3a9aa1c6b12becf`. The owner reported that Play Protect marked this APK harmful and blocked installation.
+
+## Phone test APK with all 21 changes reverted · 3 December 2026
+
+`../output/PureApps-Installer-1.6.0-baseline-test-2026-12-03.apk` is a byte-for-byte copy of the original APK the owner installed successfully from WhatsApp. Its SHA-256 is `6b232afc65415f95592bc5155093c95866c6eb2c197e915180c968705af669ba`. The APK passed signature verification, the manifest audit, 16 KB ZIP alignment, and installation and cold launch on the Android 16 emulator.
+
+The local source is restored to the same baseline. The Debug APK and test APK builds, 44 app and core unit tests, and lint passed. All 100 Android tests passed on the exact delivered APK. All 154 entries inside the source rebuild match the original APK byte for byte, and the signing certificate matches. The complete APK files have different hashes because the ZIP containers differ. The delivered APK uses the exact original phone-test bytes.
+
+`../output/PureApps-Installer-21-feature-patches.zip` contains one numbered patch per item above. All 21 patches applied in order to a disposable copy of the recovered source, and the app and Android test source compiled with the changes reapplied. Apply one patch and record the phone result before applying the next. `../output/PureApps-Installer-r6-source-checkpoint.tar.gz` preserves the complete source before this rollback.
+
+The owner reported the same Play Protect warning after the cumulative r4, r5, and r6 rollbacks. The specific trigger remains unconfirmed.
+
+## Phone test APK with early scanning reverted · 3 December 2026
+
+`../output/PureApps-Installer-1.6.0-test-2026-12-03-r6.apk` waits for installation permission before starting a scan. The direct-download build also checks Files access for its device-wide scan. The APK uses the existing test identity and signing certificate, and its merged manifest matches r5. SHA-256 is `e47a93e88b7f47164e49c9e128a885dd3d53c6ada56c01d0b51bac1c2b271ddd`.
+
+The Android 16 permission flow indexed a new APK with only Files access granted on r5. On r6 the new APK entered the index after both grants and appeared in Apps. The Debug build, app and core unit tests, lint, signature verification, ZIP alignment, manifest audit, and seven emulator tests passed. The owner reported the same Play Protect warning on the affected phone with r6.
+
+## Phone test APK with App details loaded on demand · 3 December 2026
+
+`../output/PureApps-Installer-1.6.0-test-2026-12-03-r5.apk` keeps file discovery, the basic Apps index, and APK version grouping. Opening App details loads the file location, folder shortcut, verified signer fingerprints, installed app permissions, and installed APK location as applicable. The background scan reads bounded manifest metadata. A large compressed bundle whose identity falls outside that preview limit remains listed and is inspected when selected. The index migrates version codes from earlier builds without using their cached App details. The permanent deletion rollback remains in this build.
+
+Ten targeted emulator tests passed, including deferred details, older index migration, foreground scanning, and signature verification. A native install confirmed the Apps list still groups duplicate versions and shows the older copy. The Debug build, app and core unit tests, lint, signature, 16 KB ZIP alignment and manifest audit passed. SHA-256 is `9f5f03efd60a32b0ec4f445ed5cbbba3f3b4190ac234faee8b22f20461242111`. The owner reported that the affected phone still shows the same Play Protect warning with r5.
+
+## Phone test APK with permanent file deletion reverted · 3 December 2026
+
+`../output/PureApps-Installer-1.6.0-test-2026-12-03-r4.apk` removes the Apps long-press Delete file action, its confirmation and write-access picker, and the storage deletion implementation. The APK uses the existing test app ID, version, and signing certificate. Its SHA-256 is `9899e2b88bc7d0725625b3d8020f7defb100fc9625877016a20cedda018c5a64`.
+
+The packaged code check confirmed removal of the deletion entry points. The Debug build, app and core unit tests, lint, signature verification, ZIP alignment, and manifest audit passed. Android 16 installed and cold-launched the exact delivered APK. Six emulator tests covered long press, the Apps and History dividers, the feedback chooser, APK version grouping, and Android uninstall confirmation. The owner reported the same Play Protect warning on the affected phone with r4. Removing permanent deletion alone did not clear the block.
+
+## Play Protect comparison with the working APK
+
+The owner retested the attached original December 3 debug APK through WhatsApp without a warning. Its SHA-256 matched the archived build record (`6b232afc65415f95592bc5155093c95866c6eb2c197e915180c968705af669ba`). The flagged APK matched the r2 and r3 hash. A fresh comparison with `apkanalyzer`, `apksigner` and Baksmali found matching merged manifests, signing certificates, app IDs, SDK settings and native libraries. The modified dependency classes were AndroidX resource-ID classes. Both APKs have an empty analytics site.
+
+- Permanent APK deletion is the strongest candidate for review. This capability is new in the flagged APK. The confirmed Apps action deletes the selected archive directly using granted shared-storage access, or via `DocumentsContract.deleteDocument` when the Android document provider grants access. The direct path uses an in-app confirmation, while the build specification calls for system-backed confirmation.
+- Earlier and broader metadata loading is a secondary candidate. The Apps scan now uses the existing storage grant to inspect nested APKs and cache signer fingerprints, version codes, install sources, installed APK locations and granted permissions for visible packages.
+- The installer gateway and staged-file verification were identical in the disassembly. Both full-inspection paths use APK signature verification and the Android installer confirmation. The install-session changes include a local flag to show the reinstall success message. Feedback launches a user-selected email app. The remaining changes cover the Apps and History presentation, sorting, labels, search, and file grouping.
+
+The comparison identifies the behavior added between the two tested files. Google’s generic [Play Protect warning](https://developers.google.com/android/play-protect/warning-dev-guidance#harmful-app-blocked) leaves the specific trigger unconfirmed.
+
+## Rebuilt phone test APK · 3 December 2026
+
+Running Gradle `assembleDebug --rerun-tasks` produced `../output/PureApps-Installer-1.6.0-test-2026-12-03-r3.apk`. The result is byte-identical to r2, with SHA-256 `70bd5cb781238eb2505bc12edb976aae9f68fc04ce14e28f5d6b5d29aca5ac18`. Signature verification, ZIP alignment, the manifest audit, and installation and cold launch on the Android 16 emulator passed. Play Protect review remains pending.
+
+## Play Protect block on the r2 phone test APK
+
+The phone showed “Harmful app blocked” for `PureApps-Installer-1.6.0-test-2026-12-03-r2.apk` opened from WhatsApp. The earlier test build opened from the same source without the warning, per the owner. The dialog gives a generic risk message. [Google’s warning guidance](https://developers.google.com/android/play-protect/warning-dev-guidance#harmful-app-blocked)
+
+The flagged APK’s SHA-256 is `70bd5cb781238eb2505bc12edb976aae9f68fc04ce14e28f5d6b5d29aca5ac18`. Signature verification, ZIP integrity, 16 KB ZIP alignment, and the packaged manifest audit passed. Both APKs have the same merged manifest, Android Debug signing certificate, package ID, version code, and target SDK. The archive comparison found app code and resource changes. Native library entries matched, and the APK contained zero files with package archive extensions.
+
+The exact r2 APK opened Android’s native confirmation for a selected synthetic APK on the AOSP Android 16 emulator. The emulator lacks Google Play services, so classification review is pending. Google’s appeal form asks for the VirusTotal hash of the exact submitted APK. [Play Protect appeal form](https://support.google.com/googleplay/android-developer/contact/protectappeals)
+
+The appeal is pending authorization to share the APK and a contact address. The release configuration check also confirmed that this checkout lacks the approved production identity and signing setup. [VirusTotal submission and sharing details](https://docs.virustotal.com/docs/how-it-works)
+
+## Updated phone test APK · 3 December 2026
+
+The latest phone test build is `../output/PureApps-Installer-1.6.0-test-2026-12-03-r2.apk`. It includes the current workspace through the History row dividers. The package ID (`com.example.installer.debug`), version code (`10`), and signing certificate match the preceding test APK. Android 16 installed the delivered file with `adb install -r` and successfully launched it from a cold start.
+
+The Debug APK and test APK builds, app and core unit tests, lint, signature, 16 KB ZIP alignment and manifest audit passed. SHA-256 is `70bd5cb781238eb2505bc12edb976aae9f68fc04ce14e28f5d6b5d29aca5ac18`.
+
+All 109 tests in `ProductFlowTest`, `ProductHomeTest`, `ProductLibraryTest` and `ProductStartupTest` passed on the installed APK.
+
+## History row dividers
+
+Entries within each date group use the Apps divider style. The line starts at the app name and ends at the timestamp. At larger text sizes, the timestamp sits on a separate line at the trailing edge. Apps dividers render beneath their rows with the long-press menu available.
+
+Eight emulator checks passed, including divider alignment in History with light and dark themes and larger text, Apps divider placement, and the long-press menu. The Debug build, app and core unit tests, lint, and the packaged manifest audit passed.
+
+## Feedback opens the email chooser
+
+Settings → Feedback opens Android’s chooser for email apps. The chosen app opens a draft addressed to `installer@pureapps.com`, where the user can write and send it. Returning from the email app restores Settings. [Android email intent guidance](https://developer.android.com/guide/components/intents-common#Email)
+
+On Android 16, two synthetic email apps appeared in the chooser, and the selected app received the expected address. All nine `ProductHomeTest` checks passed. Gradle `assembleDebug`, `assembleDebugAndroidTest`, app and core `testDebugUnitTest`, and `lintDebug` passed, along with the packaged manifest audit.
+
+## Delete a package file from Apps (Reverted)
+
+Long-press an available package file, tap Delete file, and confirm the named file. A confirmed deletion removes the archive from storage and updates Apps, including saved shortcuts for that source. The direct storage path validates the current file against the displayed file. For documents that need write access, the Android picker requires selection of the same document and the provider must support deletion. [Android storage access guidance](https://developer.android.com/training/data-storage/shared/documents-files#delete-file)
+
+On Android 16, the native install and delete flow showed that Cancel preserved the APK and Delete removed it from storage while preserving the installed app and a neighboring APK. Five targeted emulator tests passed, including checks for changed files and saved shortcuts. The Gradle `assembleDebug`, `assembleDebugAndroidTest`, app and core `testDebugUnitTest`, and `lintDebug` tasks passed, along with the packaged manifest audit. Picker reauthorization remains unverified on-device.
+
+## System badge
+
+The Apps list labels system apps System. Both emulator checks passed, covering the settings toggle and badge placement on narrow screens. Gradle `assembleDebug` and `assembleDebugAndroidTest` and the packaged manifest audit passed.
+
+## Apps action colors
+
+Apps uses green text for Install and the theme's red for Uninstall on transparent buttons. Both labels exceed 4.5:1 contrast against the page background in light and dark themes. The light-theme emulator preview showed both colors, and the two Apps layout tests, Gradle `assembleDebug` and `lintDebug`, and the packaged manifest audit passed.
+
+## Duplicate APK versions in Apps
+
+After installation, Apps keeps one readable APK per package ID and Android version code. Unavailable copies for installed packages are hidden. Older APKs show an Older version tag and keep the Install action, which opens Android confirmation.
+
+On Android 16, installing one of two identical APKs with an older APK alongside them produced three Uninstall actions before the fix. The updated list showed one Uninstall action and one Older version row with Install. Tapping Install opened Android's confirmation for the older APK. Nine selected emulator tests passed, including a saved entry with expired access and a separate XAPK for the same version. The Gradle `assembleDebug`, `assembleDebugAndroidTest`, app and core `testDebugUnitTest`, and `lintDebug` tasks passed, along with the packaged manifest audit.
+
+## APKM file icon
+
+APKM files use a folded-page vector with APKM lettering. The Android 16 emulator showed the new icon on both the Apps row and App details for an APKM fixture. The two selected icon and format-filter tests, the Debug build, unit tests, lint and the packaged manifest audit passed.
+
+## Installed app source
+
+Apps shows the install source alongside an installed app’s size and date. App details shows the same source under Installed from. The Apps index caches Android’s reported source for installed packages, including those with a matching local archive. Source labels distinguish Google Play, APK files, other stores and unknown sources.
+
+On Android 16, a native install from a local APK showed APK file on both screens. The UI and cache regression tests used simulated Google Play attribution. All 29 selected emulator tests, the source classifier unit test, the Debug build, lint and packaged manifest audit passed.
+
+## Return to Apps search from App details
+
+Opening a result keeps the Apps search query and list position saved. Back restores the filtered list with the search field ready to edit and the keyboard dismissed.
+
+All five selected `ProductLibraryTest` checks passed on Android 16, including exact scroll position after returning and editing the restored query. A native Back action from a real APK’s App details also restored the query and matching row. The Debug build, unit tests, lint and packaged manifest audit passed.
+
+## Search match counts
+
+Apps search, format filters and folder search show matching package rows directly. Empty results still show “No matching files” where applicable.
+
+The previous build reproduced the numbered label in Apps and folder search. All five selected `ProductLibraryTest` checks passed on the Android 16 emulator, including the centered empty state. The Debug build, unit tests, lint and packaged manifest audit passed.
+
+## App details after an Android rejection
+
+When Android rejects an APK as invalid or refuses a downgrade, PureApps records the failed attempt in History and returns to the original App details review. The Install or Reinstall button is available for another user-initiated Android confirmation. Restored sessions reopen the saved package selection when it remains available.
+
+On the Android 16 emulator, `uiautomator` reproduced the old rejection screen for `INSTALL_FAILED_INVALID_APK` and `INSTALL_FAILED_VERSION_DOWNGRADE`. The updated build restored Install and Reinstall respectively, and both buttons opened native confirmation again. All 26 selected startup and App details tests passed, along with the Debug build, unit tests, lint and packaged manifest audit.
+
+## Reinstall completion message
+
+PureApps Installer keeps a local record of Min SDK and the earliest known installation date for apps the user inspects, installs, or uninstalls. It matches records using the package ID and signing fingerprints. The verified APK details can display both fields while the app is uninstalled and after a fresh install. Clear History also clears the retained records.
+
+Verified with Android's native uninstall and install dialogs on an API 36 emulator. Both fields remained visible immediately after uninstalling and after restarting PureApps. Android reported a new installation time for the fresh install, while the retained original timestamp in PureApps stayed the same. The Debug build, 49 unit tests, lint, manifest audit, and two focused emulator UI tests passed.
+
+App details retains the installed app's Min SDK and First installed date through an in-place reinstall. When Android returns incomplete package information, the review uses the last known values for that package. Fresh Android values and granted permissions take precedence when available.
+
+Ran the Debug build, 47 unit tests, lint, the packaged manifest audit, and three focused review UI tests. The API 36 emulator reinstalled a synthetic APK through Android's confirmation. Min SDK and First installed matched before reinstall, after reinstall, and after restarting PureApps Installer and reopening App details.
+
+PureApps shows “Reinstall complete” after Android reports a successful reinstall and the installer records the result. The active session remembers that it was a reinstall, so the completion message can also be delivered after the app restores the session.
+
+On the Android 16 emulator, `uiautomator events` captured the completion toast after confirming a native reinstall. Cancel returned to App details without a completion toast. The previous build completed the same reinstall without announcing it. All 24 selected startup and reinstall tests, the Debug build, unit tests, lint and packaged manifest audit passed.
+
+## Play Store and Share icons during Reinstall
+
+App details keeps the Play Store and Share icons in place as a reinstall moves from review through preparation, Android confirmation and installation. The actions become available again when the app returns to review.
+
+The previous build failed the header visibility check at the start of Reinstall. All five selected `ProductFlowTest` checks passed on the Android 16 emulator, including checks of both icons’ positions and disabled states during reinstall. The native confirmation test checked that the icons were available after both canceling and completing a reinstall. The Debug build, unit tests, lint and packaged manifest audit passed.
+
+## Installed base APK location
+
+App details now shows the base APK path reported by Android for Play Store apps. Installed-only entries show it under File location. Entries with a local archive show its folder separately from Installed APK location. Tapping the base APK opens the full path and the Copy path action. The Apps scan caches the path, and older indexes obtain it from Android when opening details.
+
+The previous build reproduced a missing location in both the UI and the first cached review state. All 28 selected `ProductFlowTest` and `ProductStartupTest` checks passed on the Android 16 emulator using simulated Play Store attribution and the installed APK path reported by Android. The Debug build, unit tests, lint and packaged manifest audit passed.
+
+## Reinstall for Play Store apps
+
+App details keeps Open and Uninstall available while checking a local archive for a Play Store app. Reinstall appears only after the archive passes verification and matches the installed app. The installed-only view opens without Reinstall when the local archive is missing required split files.
+
+The emulator tests reproduced the initial Reinstall button and verified the first review frame, the verified-archive action and the cached Play Store source. All 28 selected `ProductFlowTest` and `ProductStartupTest` tests passed. A native base-only split fixture also opened the installed-only details. The emulator image lacks Google Play, so the source-specific tests used simulated Play Store attribution. The Debug build, unit tests, lint and packaged manifest audit passed.
+
+## Permissions expansion scroll
+
+Expanding Permissions in App details scrolls just far enough to reveal the first two granted permissions once the section opens. The Android 16 emulator test reproduced a clipped second row on the previous build and verified both rows fit in the viewport after tapping the heading. All three targeted `ProductFlowTest` permission checks, the Debug build, unit tests, lint and the packaged manifest audit passed.
+
+## Preloaded App details (Reverted)
+
+The background Apps scan stores file locations, folder shortcuts, certificate fingerprints and installed-app permission details in the private Apps index. Unchanged archives reuse their saved metadata by size and modification time. Installed permission grants are refreshed from Android during the scan. App details can show the indexed fields immediately while the existing package verification prepares the install or uninstall action.
+
+On the Android 16 emulator, the regression reproduced a missing folder shortcut on the previous build. `ProductStartupTest` checks the first details state for an installed APK, permission and version details restored from the index, and signing details from both stored and compressed bundles. `adb shell input` and `uiautomator` confirmed that a cached bundle opens the native installer, installs successfully and returns to App details with Reinstall. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Saved appearance on cold launch
+
+The launcher restores the saved appearance before loading the Apps index. The first app frame uses the selected theme for Home, the window background and the system bar icons.
+
+On the Android 16 emulator, `adb shell am start -W` confirmed cold launches with Dark selected on a light system and Light selected on a dark system. The `adb shell screenrecord` captures showed Home in the saved theme from its first appearance. The startup regression failed on the previous build and passed on the fix. All 31 `ProductHomeTest` and `ProductStartupTest` tests passed through `adb shell am instrument`. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Centered no-results message in Apps
+
+Apps centers “No matching files” below the search and filter controls when a search or format filter returns zero results.
+
+All 25 `ProductLibraryTest` tests passed on the Android 16 emulator, including the centered message for both search and format filters. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Single-line rating prompt title
+
+The rating popup fits “Rate PureApps Installer” to the available width on a single line. It sizes the title independently of the message and buttons.
+
+All nine `ProductHomeTest` tests passed on the Android 16 emulator, including the full title fitting on one line at 160% font scale and the rating flow from both Home and Settings. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Preload Apps during permission setup (Reverted)
+
+Granted file access starts the device scan and allows the private Apps index to load and save while Android’s Unknown sources permission is pending. The permissions screen remains visible until both grants are in place. Apps can then show the scan results already available as the scan finishes in the background.
+
+On the Android 16 emulator, `adb shell input` and `uiautomator` followed both Android settings screens with a new sample file. The old build left the file unindexed while Unknown sources was off. The updated build indexed the file with that permission still off, then showed it on Apps without a loading indicator when installation access was granted.
+
+All 23 selected `ProductStartupTest` and `ProductLibraryTest` tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Consolidated phone test APK · 3 December 2026
+
+An isolated offline rebuild from the December 3 source snapshot produced the same APK byte for byte. The fresh file is at `../output/PureApps-Installer-1.6.0-test-2026-12-03.apk` and has SHA-256 `6b232afc65415f95592bc5155093c95866c6eb2c197e915180c968705af669ba`. Gradle assembled the debug APK and passed all 44 app and core unit tests. The APK passed signature, ZIP alignment and manifest checks, then installed and cold-launched on the Android 16 emulator.
+
+The updated device-access APK is `../output/PureApps-Installer-1.6.0-test-2026-12-03.apk`. It includes the current workspace changes through the gray Installing buttons. Its package ID (`com.example.installer.debug`), version code (`10`), and signing certificate match the earlier local test build. `adb install -r` accepted the exact output file on Android 16, and `adb shell am start -W` reported a successful cold launch.
+
+The `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` build, `apksigner verify`, `zipalign -c -P 16 4`, and packaged manifest audit passed. SHA-256 is `6b232afc65415f95592bc5155093c95866c6eb2c197e915180c968705af669ba`.
+
+All 100 `ProductFlowTest`, `ProductHomeTest`, `ProductLibraryTest`, and `ProductStartupTest` tests passed on the installed APK using the Android 16 emulator.
+
+## Gray Installing buttons with an animated spinner
+
+Install and Reinstall show the same disabled gray Installing state with a leading animated spinner. Both keep their button dimensions during the handoff to Android. Five `ProductFlowTest` tests passed on the Android 16 emulator, including checks of the gray fill, spinner position and animation, and disabled taps. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Last updated date in App details
+
+App details labels the modification date Last updated and places it immediately after First installed when both dates are available. The six selected App details tests passed on the Android 16 emulator, including the horizontal order and Added date preference. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Immediate App details for uninstalled packages
+
+The Apps scan saves bounded version and minimum Android hints with the file size and dates. App details uses those hints on its first render and fills in verified information in place. An Install tap during inspection shows Installing at the same position and queues one request. Android presents confirmation after the package passes verification. Bundles that need separate consent still present that choice first.
+
+On Android 16, `adb shell input` opened App details for an uninstalled APK and tapped Install shortly afterward. The app's private scan index contained the package version and minimum SDK. Android presented one confirmation and Cancel returned to App details with Install available.
+
+All 25 selected `ProductStartupTest` and `ProductFlowTest` tests passed, including manifest previews, the queued Install action, the disabled Installing button, rejection of invalid packages, and separate consent for extra data. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Faster Android install confirmation from Apps
+
+Tapping Install in Apps opens App details with the disabled Installing button immediately. Local bundles stage the APK payloads directly from the archive. An immediate install reuses the verified, read-only private snapshot when its file identity and change time match. Any change falls back to the full digest check.
+
+On the Android 16 emulator, `adb shell input` and the `wm_activity_launch_time` event measured the time from tapping Install until Android drew its confirmation. The same 96 MiB APK improved from 1,515 ms to 1,282 ms. The same 320 MiB APKS improved from 1,448 ms to 722 ms. Cancel restored Install on App details for both. Confirming the APKS installed the disposable fixture and returned to App details with Reinstall.
+
+The 23 selected `ProductStartupTest` and `ProductFlowTest` tests passed, including first-frame Installing and rejection of a modified staged APK with its original size and a restored modification time. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Faster Android uninstall confirmation for local bundles
+
+Local APKM, APK+, and APKS bundles use the same in-place archive inspection as XAPK on the Apps page and in App details. PureApps stages the APK payloads for verification before handing off to Android.
+
+On Android 16, `adb shell input`, `logcat` activity timestamps, and `uiautomator` measured 3,708 ms before and 221 ms after from tapping Uninstall on the same 320 MiB APKS to the native uninstaller resuming. App details handed off in 152 ms on the updated build. Android Back canceled the uninstall and kept the fixture installed. An APKM with a conflicting signer stayed in Apps and showed the mismatch.
+
+The 19 selected `ProductStartupTest` and `ProductLibraryTest` tests passed, including the local APKS verification and the system-app restriction. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Settings action group
+
+The Settings help and feedback card lists Rate, Share, Help, and Feedback in order. The four actions use the same row alignment and fill the card width.
+
+All eight `ProductHomeTest` tests passed on the Android 16 emulator, including row order and each of the four actions. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Feedback form Send button
+
+The feedback form shows a disabled Send button and lists `info@pureapps.com` as the interim contact. The topic and details fields remain available. In-app delivery and the sent confirmation are deferred until the mail service is connected. Show confirmation after the service accepts the request.
+
+All eight `ProductHomeTest` tests passed on the Android 16 emulator, including the feedback form with both fields filled in. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Separate cards for Help topics · 3 December 2026
+
+Package files, Installation, and Apps and history have separate rounded cards with shaded headers and inset question dividers. Questions open one at a time and keep their full-width tap targets.
+
+The Android 16 emulator verified the three headers, expanding and collapsing answers, preserving the open answer during activity recreation, and the shared permission rows. All 11 selected `ProductHomeTest` and `ProductFlowTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Show installed apps · 3 December 2026
+
+Settings uses the Show installed apps switch, which defaults to on. Existing visibility preferences carry over. Switching it off hides installed apps, and the Apps empty state points to the new switch label in English and Arabic.
+
+The Android 16 emulator verified that the switch was on with no saved preference and that switching it off survived a cold relaunch. All 33 `ProductHomeTest` and `ProductLibraryTest` emulator tests passed, including hiding and restoring installed rows. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Apps opens at the top · 3 December 2026
+
+Apps opens at the top after launch and when selected from another tab. A scan that inserts files above the first visible row keeps the start of the list in view. Back from App details preserves the current scroll position.
+
+The Android 16 emulator reproduced both scroll jumps in the previous build. After the fix, the newest sample archive was visible after returning through Home and after an `adb shell am force-stop` and cold launch. All 42 `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Help under Settings · 3 December 2026
+
+Removed the Help buttons from Home and the first-run welcome screen. Settings opens the offline Help page.
+
+Android 16 tests reproduced both buttons on the old build and verified their removal. They also opened Help from Settings, checked its expandable answers across recreation, and returned to Settings. All eight `ProductHomeTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Plain Rate and Settings icons on Home · 3 December 2026
+
+The Home header draws the Rate and Settings icons directly on the header background.
+
+The Android 16 emulator test detected the gray surface on the old build and verified that the background beside each icon matched the header after the change. The test also tapped both actions. All eight `ProductHomeTest` tests passed, along with the packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug`.
+
+## Full product name in app copy · 3 December 2026
+
+English and Arabic app copy uses PureApps Installer in ratings, permissions, help, history, installer messages, and the analytics notice. The README and current product and release copy use the full product name as well.
+
+`aapt dump --values resources` verified the English and Arabic strings in the packaged Debug app. All 55 `ProductHomeTest`, `AnalyticsChoiceTest` and `ProductFlowTest` emulator tests passed, including the rating dialog. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Remember the Apps file format filter · 3 December 2026
+
+PureApps saves the selected file format across restarts. The filter stays applied when no files match, and All files clears it. The filter menu offers the formats currently represented in Apps.
+
+On Android 16, `adb shell am force-stop` and `uiautomator` verified that XAPK remained selected after a cold launch and excluded a separate APK. Switching to All files restored both files and survived another cold launch. The regression test verified that the selection survived the last matching file disappearing and applied again when it returned. All 23 `ProductLibraryTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Close Apps search after opening App details · 3 December 2026
+
+Opening App details from Apps closes the search box and clears its text. Returning to Apps shows the list without the previous search term.
+
+The Android 16 regression reproduced the restored search box and query on the old build. On the updated build, the test opened a matching app, returned from details, and verified that the search box was closed and both original rows were visible. All 23 `ProductLibraryTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Home storage overview and directory browser · 4 December 2026
+
+Home provides Browse apps, Browse directory, and direct file selection. It shows visible installed user-app count and package-file sizes, the largest measured app, and installer-file count and size from shared storage. Installed app sizes cover base APKs and split APKs. App data and cache are outside the total. Installed app figures can load before Files access is granted. Installer-file figures use the existing shared-storage scan.
+
+The directory browser lists shared storage locations and their readable folders on builds with Files access. Builds without shared-storage access ask Android for a folder grant and then list that folder and its subfolders inside the app. Parent navigation and returning from package review preserve the directory. The browser lists supported installer files and opens package content through the existing review and install flow.
+
+The Debug build, 50 unit tests, lint, packaged manifest audit, and 12 focused API 36 emulator tests passed. The managed-folder tests cover nested document providers and reject a different tree. Release verification stopped at the project's existing owner branding and signing configuration check.
+
+On the API 36 emulator, Home showed installed-app figures before Files access. Browse directory stayed in PureApps Installer while permission was pending. After granting access, the browser navigated four levels, skipped an unrelated text file, and opened Android's native confirmation for a synthetic APK. Canceling the prompt and pressing Back restored the directory. Home displayed the installer storage figures after the scan.
+
+## Independent APK versions in Apps · 4 December 2026
+
+Apps keeps each available, complete archive as a separate row, including multiple files with the same package and version. The current install has one Uninstall action. Apps uses the archive recorded for the current install when available. When the app came from a store, or its recorded archive is gone, an available installed-app row represents it. Where Android reports an installed version without a recorded archive or known store, a stable matching row represents it. System apps retain their Uninstall restriction.
+
+Other files keep Install in Apps and on their App details screen. Android version code comparison shows Old or Newer next to the filename. Same-version copies show Install without a version badge. After removal, the remaining files all offer Install.
+
+Built with `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug`. The Debug manifest audit, 50 unit tests and six focused Android 16 emulator tests passed. The grouping regression reproduced missing duplicate rows on the previous build.
+
+On Android 16, installed one of two same-version APKs alongside an older and a newer file. Apps gave the selected file the single Uninstall action, kept the same-version copy available with Install, and displayed both version badges. A native update moved the Uninstall action to the newer file. Native uninstall restored Install on all four files.
+
+## Install source in App details · 4 December 2026
+
+Apps rows show size and date. App details keeps Installed from and shows Google Play or the recorded file format, including APK, XAPK, APKM, APKS and APK+. A successful install records the inspected format in the local installer journal. On later launches, the app uses that journal entry when Android attributes the install to PureApps Installer and the installed package's update time matches the operation. Older entries can supply the format from the recorded filename. Android file installs without a matching format use Package file.
+
+Built with `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug`. The packaged Debug manifest audit, 50 unit tests, and four focused API 36 emulator tests passed. The Apps regression first reproduced the source label on the previous build. The details tests cover Google Play, APK and the three requested bundle formats.
+
+A synthetic APKM installed through Android's native confirmation on the API 36 emulator. After removing the original archive and restarting, the installed app's Apps row omitted the source and its App details still showed APKM file.
+
+## Hide incomplete package files in Apps · 4 December 2026
+
+Apps hides unavailable installer files and downloads it identifies as missing required APK parts, whether or not the app is installed. The scan checks package manifests for standalone splits, missing base APKs, and required split dependencies. An installed app with a launcher can still appear with its installed-app actions. If full inspection later identifies missing parts in an indexed download, Apps hides that file for the current device configuration until the file changes.
+
+On the API 36 emulator, Apps hid a standalone base requiring splits, a standalone split, a base-only APKM, an APKS without a base, and an XAPK without APKs. A complete APK and APKM remained visible with Install, and the installed test app retained Uninstall. The Debug build, 49 unit tests, four focused emulator tests, lint, and the packaged manifest audit passed.
+
+## Installed app details with incomplete installer files · 3 December 2026
+
+For Play Store apps, complete downloads with a different version use their own filenames and installer actions. If a standalone APK declares required splits and the installed Play Store app already has a launcher entry, Apps shows that installed entry instead of duplicating it with the incomplete APK. A pending installed-app preview hides cached archive certificate details.
+
+Verified on the API 36 emulator using a synthetic Play Store-attributed split app, an older base-only APK, and a complete older APK. The installed row opened with Open and Uninstall and no certificate. The complete older archive displayed Old and Install under its filename. The incomplete archive did not appear in Apps. The Debug build, unit tests, lint, manifest audit, and four targeted emulator tests passed.
+
+When an Apps row points to an installed package and its saved installer is missing required APK parts, App details reads the installed app’s metadata from Android. Directly opening the incomplete installer still reports the missing parts.
+
+On Android 16, a synthetic app was installed with its matching split via `adb install-multiple`, then its base APK alone was copied to Downloads. `adb shell input` and `uiautomator` reproduced the missing-parts screen on the old build. The updated build showed the installed version, Open and Uninstall, and selecting the same incomplete APK directly still reported missing parts. All 39 `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## System app actions · 3 December 2026
+
+PureApps hides Uninstall for system apps in Apps and App details. The App details header omits Share and Play Store for system apps. Open is available for apps with a launcher, and a verified compatible installer can offer Reinstall.
+
+Android 16 emulator tests reproduced the old Uninstall controls and verified the updated Apps and App details with Android Settings. The tests checked that the uninstall confirmation was rejected for Settings and exercised a synthetic system app with a compatible installer. All 85 `ProductFlowTest`, `ProductLibraryTest` and `ProductStartupTest` tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## System app badge beside the name · 3 December 2026
+
+The Apps page places the System app badge to the right of the app name. Long names can use two lines beside the badge.
+
+An Android 16 regression reproduced the old badge position and verified side-by-side alignment for short and long names at 320 dp. All 22 `ProductLibraryTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Start Apps search at the top · 3 December 2026
+
+Opening Search returns the Apps list to the top and focuses the search field. Editing the search term returns the filtered list to its first result.
+
+The Android 16 regression used 48 files and reproduced the retained scroll position on the old build. The updated test verified the first row after opening Search and the first match after editing the term while scrolled. All 21 `ProductLibraryTest` emulator tests passed, including the search animation and autofocus checks. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Long versions in App details · 3 December 2026
+
+The Version field uses its allotted width in the horizontally scrolling detail row. Long values stay on one line and end with an ellipsis. Tapping a shortened value opens a dialog with the full, selectable version.
+
+On Android 16 at 320 dp, the focused test reproduced the shift in App size with `2.0.4-ForGoogleAndroidDevices` on the old build. The updated test verified the fixed position, single-line ellipsis and full value in the dialog. All 65 `ProductFlowTest` and `ProductLibraryTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Immediate Share and Play Store actions · 3 December 2026
+
+App details can open Google Play as soon as the package ID is known and share the original installer as soon as it has read access. For installed apps with a recorded Google Play install source and no local installer, Share opens Android’s share sheet with the store link. The Apps cache retains installation source for this decision.
+
+The Android 16 regression reproduced both missing actions during inspection on the old build. The updated tests verified that the header actions were visible and enabled during inspection, that early Share handed off the original file, and that a simulated Google Play install immediately offered its listing link. All 89 `ProductFlowTest`, `ProductLibraryTest`, `ProductHomeTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+A touchscreen check with `adb shell input`, `uiautomator` and `dumpsys activity` confirmed that the header Share icon opened Android’s share sheet for a synthetic APK.
+
+## App details action dividers · 3 December 2026
+
+Removed the horizontal rules above and below the App details action buttons.
+
+On Android 16, `uiautomator` and `adb exec-out screencap` identified the Install button and measured three divider-pixel rows in each gap before the change and zero in both gaps after it. All 44 `ProductFlowTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Play Store icon in App details · 3 December 2026
+
+App details shows the Play Store icon just before Share in the header when the selected package’s identity is known. The icon opens that package’s Google Play listing. Share stays at the far right when an installer file is available.
+
+The focused Android 16 test reproduced the missing header icon on the old build and verified the new icon’s position and actions at 320 dp. All 88 `ProductFlowTest`, `ProductLibraryTest`, `ProductHomeTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+A touchscreen check used `adb shell input`, `uiautomator` and `dumpsys activity` to tap the icon beside Share. The browser fallback opened the Google Play address for the synthetic APK’s exact package ID.
+
+## APKM, APK+ and APKS in Apps · 3 December 2026
+
+Apps discovers APK, XAPK, APKM, APK+ and APKS files on allowed storage, regardless of extension case. APK+ archives use the existing checks for ZIP-based split APK bundles. Filters offer only formats represented in Apps and return to All files when a refresh removes the selected format. Standalone installed apps appear under All files.
+
+The discovery unit test reproduced the missing extensions and then passed. Android 16 tests verified that the chips appeared, disappeared and filtered rows as the list changed. All 50 `ProductLibraryTest`, `PickerFolderReaderTest`, `ProductStartupTest` and `ProductHomeTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+A touchscreen check used `adb shell input`, `uiautomator` and `adb shell pm list packages` with disposable mixed-case fixtures. The device scan identified all three formats and their package IDs, skipped a `.apk+.zip` lookalike, and opened Android’s install confirmation for each bundle. Android installed the APK+ fixture after confirmation.
+
+## Smoother Apps scrolling · 3 December 2026
+
+Apps reuses file metadata formatting and lazy row content as items come into view. Installed app names use a single text layout and the scrollbar caches fixed dimensions. During background refresh, the Apps page uses the completed scan to determine whether previously selected device files are still listed. File actions continue to validate availability when tapped.
+
+On Android 16, `adb shell cmd input swipe` and `adb shell dumpsys gfxinfo` measured three passes over 57 synthetic rows on each build. The median 90th-percentile frame time went from 101 ms to 81 ms and the median share of janky frames went from 83% to 64%. Slow frames were still visible on the debug emulator. Physical-device performance remains unverified. All 43 `ProductHomeTest`, `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Prepare Apps from Home · 3 December 2026
+
+With both permissions granted, PureApps restores the last completed Apps list on launch and checks shared storage in the background from Home. Opening Apps can show the saved list while automatic refresh adds or removes files. The first uncached scan and manual Reload still show their progress indicator. The disposable index is stored privately outside Android backup.
+
+On Android 16, the focused tests verified that a fresh launch displayed cached entries without a spinner, found newly added files and dropped removed files, and retained the loading state during the first uncached scan. A native cold-launch check verified through `uiautomator` and the private index that Home refreshed both additions and removals before Apps opened. All 43 `ProductHomeTest`, `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Updated phone test APK · 3 December 2026
+
+The updated device-access test APK is `../output/PureApps-1.6.0-test-2026-12-03.apk`. The `:app:assembleDebug` build, `apksigner verify`, `zipalign -c -P 16 4` and the packaged manifest audit passed. The package ID, version code and signer match the previous phone test APK. `adb install -r` accepted the exact delivered file on Android 16 and the app launched successfully. SHA-256 is `a553edd392321401b02a6ed0fe51b96169f26cb448b599fea0fbf374b02f96e5`.
+
+## Package sharing from App details · 3 December 2026
+
+Removed package sharing from the Apps rows and the wide Apps preview. The far-right Share icon in App details opens Android’s share sheet when the original installer file is available.
+
+The focused Android 16 regression checked available installed and uninstalled archives and verified that an app without an installer file has no Share action. A touchscreen check used `adb shell input`, `uiautomator` and `dumpsys activity` to open Android’s share sheet for a synthetic APK from the App details header. All 42 `ProductLibraryTest`, `ProductHomeTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## App logos and inline versions in History · 3 December 2026
+
+History shows the app icon beside its name and places the version immediately after the name. New records save a bounded 48-pixel icon when Android provides one. Uninstall captures the installed version and icon before opening Android’s confirmation. Older entries can load the current icon for an installed package. Entries with no available logo use the outcome icon.
+
+On Android 16, the focused tests verified inline version placement, rendered a saved logo for a removed package and checked the fallback icon’s alignment. A disposable app installed and uninstalled through Android showed version 7.1.1 on both History rows and kept both logo snapshots after restarting PureApps. All 67 `ProductFlowTest`, `ProductHomeTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## History includes confirmed uninstalls · 2 December 2026
+
+The page heading is History. A successful uninstall through PureApps appears in the same dated list as installation results. The entry uses the app name and “App uninstalled” with a trash icon. Cancel and failed removals add no entry. The centered empty state and Clear history copy cover both kinds of records.
+
+On Android 16, `adb shell input` and `uiautomator` verified that Cancel left the disposable app installed without adding a record, while OK added exactly one dated uninstall entry that survived a restart. The journal unit test verified mixed install and uninstall persistence and duplicate-result handling. All 66 `ProductFlowTest`, `ProductHomeTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Apps input lock during manual reload · 2 December 2026
+
+The Apps screen ignores taps on rows, header actions and bottom tabs while a manual reload spinner is visible. Screen readers get the loading status during the scan, and input resumes as soon as the spinner clears.
+
+On Android 16, the old build opened App details from a tap during reload. A touchscreen check using `adb shell cmd input tap` and `uiautomator` confirmed that the updated build ignored taps on an app row, Search and History during reload, and accepted a normal tap afterward. The focused test also checked Install, Filter and repeated Reload taps. All 42 `ProductLibraryTest`, `ProductStartupTest` and `ProductHomeTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Spinner in the Reinstall button · 2 December 2026
+
+Reinstall uses the existing rotating spinner beside “Installing” in the same disabled button while PureApps prepares the package, waits for Android confirmation and installs. The same behavior applies to Reinstall without extra data. The button keeps its place even when its original label wraps.
+
+The Android 16 focused tests verified the spinner during queued inspection, preparation, confirmation and installation. They checked button bounds and disabled taps at 320 and 390 dp. A disposable APK returned to App details with Reinstall enabled after both Cancel and a completed native reinstall. All 76 `ProductFlowTest`, `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Uninstall completion animation · 2 December 2026
+
+Once Android returns a successful uninstall result, PureApps shows its rotating progress indicator with “Finishing uninstall…” while it refreshes the current screen. The confirmed result also clears stale installed-app information for the removed package. Cancel returns without showing the indicator.
+
+On Android 16, `adb shell input`, `uiautomator` and `screenrecord` verified Cancel and OK with a disposable emulator app. The app stayed installed on Cancel and was removed on OK. Video frame analysis detected the spinner moving over 28 frames after OK and zero spinner frames after Cancel. All 41 `ProductStartupTest`, `ProductLibraryTest` and `ProductHomeTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Faster native uninstall handoff · 2 December 2026
+
+Apps can confirm that a local APK is identical to Android’s installed copy without staging it again. For a local XAPK, PureApps reads the bundle in place and snapshots only its APK payloads, including when opening details for an installed app. Package and signer verification still protect the handoff to Android’s confirmation.
+
+On Android 16, `adb shell input`, Android activity timestamps from `logcat` and `uiautomator` verified the handoff and Cancel. For the same 320 MiB XAPK, the system uninstaller resumed in 1,612 ms before the change and 148 ms after it. App details handed off in 58 ms. The conflicting-signer fixture stayed in Apps and showed the mismatch. All 74 `ProductFlowTest`, `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Apps row long presses · 2 December 2026
+
+Holding an installed app or an installer file on the Apps page and releasing leaves the user on the same list. A regular tap opens App details, where tapping a shortened filename can still show its full name.
+
+The Android 16 focused emulator test reproduced the old Source file popup. A touchscreen check using `adb shell input` and `uiautomator` verified that a long press followed by release stayed on Apps for an installed app and an uninstalled APK, and a regular tap opened App details for both. All 19 `ProductLibraryTest` and selected `ProductFlowTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Centered empty Installation History · 2 December 2026
+
+The empty History message, illustration and description are centered in the space between the page heading and the bottom tabs. Populated History continues to list records from the top.
+
+The focused Android 16 emulator test detected the old top-aligned position and passed with the centered layout at 320 dp. All 50 `ProductFlowTest` and `ProductHomeTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Bottom-tab touch highlight · 2 December 2026
+
+The bottom tabs switch without the gray touch highlight. The selected tab still has a green marker, and tabs still expose their selected state and keyboard focus.
+
+An Android 16 touchscreen check used `adb shell input swipe`, `adb exec-out screencap` and `uiautomator` to compare the tab background during six presses and verify selection on release. The old build showed an intermittent gray highlight. The updated build showed no background change in the sampled area on any press. All 39 `ProductHomeTest`, `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Smooth Apps search opening · 2 December 2026
+
+The Apps search box expands and fades in while the list moves with it. Opening the keyboard keeps the spacing above the list steady, and Search still receives focus automatically.
+
+On Android 16, the focused regression reproduced the immediate row jump on the old build and verified intermediate movement on the updated build. A touchscreen check using `adb shell input` and `uiautomator` confirmed autofocus, filtering, closing Search, and stable positions for the field and first row as the keyboard was hidden and shown. All 39 `ProductLibraryTest`, `ProductStartupTest` and `ProductHomeTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Shorter permission headings · 2 December 2026
+
+App details uses concise localized names for common Android permissions. When an unmapped label is too wide, it uses the readable permission ID suffix if that is shorter. The full permission ID remains under the heading.
+
+The Android 16 focused test checked compact headings at 320 dp without ellipses, including Foreground data sync, Selected photos and videos, and a shortened custom heading. All 41 `ProductFlowTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Permissions heading taps · 2 December 2026
+
+The Permissions heading in App details expands and collapses without a gray tap highlight.
+
+An Android 16 screen capture check verified that the heading stayed clear through three taps that expanded and collapsed the list. All 49 `ProductFlowTest` and `ProductHomeTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Responsive installed-app actions in App details · 2 December 2026
+
+Open, Reinstall and Uninstall respond as soon as App details shows a recognized installed package. Open launches the installed app immediately. A Reinstall or Uninstall tap made during inspection waits for a verified match to the selected installed package, then follows the normal Android flow. The screen accepts one pending action, and Back cancels it.
+
+The Android 16 checks verified the initial button positions, early Open, cancellation on Back, a deferred uninstall effect for the verified package, and a deferred reinstall reaching Android’s native confirmation. The reinstall was canceled in Android. All 71 `ProductFlowTest`, `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Immediate Install button in App details · 2 December 2026
+
+For an uninstalled APK or XAPK, App details shows the Install button as soon as the screen opens. The button stays disabled during package verification and enables in place when verification succeeds.
+
+The Android 16 regression verified that APK and XAPK details each show the button during inspection at the same position as the enabled button, with no progress bar in that area. A native check opened Android’s installation confirmation and verified that canceling returned to App details with Install enabled. All 55 `ProductFlowTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Loading indicator for the first Apps scan · 2 December 2026
+
+Apps keeps the animated spinner visible through the initial scan, including while it displays partial batches. The spinner disappears when the complete results are published. After the first scan completes, automatic refreshes continue in the background and manual refreshes retain their spinner.
+
+On Android 16, the first-scan regression reproduced the premature dismissal on the old build. The updated build kept loading through partial results and cleared it after all 96 synthetic files were listed. All 30 `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Granted checkmark in Apps permissions · 2 December 2026
+
+When one of the required Apps permissions is granted, its row uses Installation History’s circular checkmark. It sits at the leading edge, centered beside the heading and description.
+
+The Android 16 test verified the circular background, its position beside both text lines and its center alignment with either permission granted first. All 56 `ProductLibraryTest` and `ProductFlowTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## View an app on Google Play · 2 December 2026
+
+App details shows View on Play Store below the existing actions after the app’s package ID is known. This works for installed entries and APK or XAPK reviews. The handoff targets the Play Store app and falls back to the browser when it is unavailable.
+
+On the Android 16 emulator, the browser fallback opened the Google Play URL with the exact package ID from a downloaded synthetic APK. All 61 `ProductFlowTest`, `ProductHomeTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Share original installer files · 2 December 2026
+
+Apps shows Share beside Install or Uninstall when the original installer file is available. The wide Apps layout offers Share original in the file panel, and App details offers sharing when a single original file is readable. Installed entries without a matching installer file have no Share action. Android’s share sheet receives the original file through a temporary read-only grant.
+
+On Android 16, the focused tests verified row actions, original APK and XAPK content, sharing from App details, and a file removed after discovery. A touchscreen check opened the native share sheet with a downloaded synthetic APK. All 76 `ProductFlowTest`, `ProductHomeTest`, `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Send feedback from Settings · 2 December 2026
+
+Send feedback opens a form with Installation issue, Apps list issue, Feature request and Other feedback. The user selects a topic and enters details before opening an email draft. The subject contains the chosen topic, and the body contains the entered details. The draft uses the configured support address or PureApps’ published `hello@pureapps.com` inbox. The user sends it from their email app.
+
+The Android 16 test verified required fields and the email recipient, subject, and multiline body, including an ampersand in the body. A touchscreen check verified the unavailable-email-app message and that the form keeps the draft. All 35 `ProductHomeTest`, `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Share the PureApps listing from Settings · 2 December 2026
+
+Share app opens Android’s share sheet with the app name, a short APK and XAPK installer description, and the same Google Play URL as Rate us. The development build uses the existing placeholder listing.
+
+The Android 16 instrumentation test verified the text and listing URL. A touchscreen check opened the native share sheet, showed PureApps in its preview, and returned to Settings when dismissed. All 34 `ProductHomeTest`, `ProductLibraryTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Rate PureApps from Home or Settings · 2 December 2026
+
+The Home star beside Settings and the Rate us row in Settings open the same rating popup. Its Rate us button targets a Google Play listing by app ID and opens the web listing if the Play Store app is unavailable. The current development build uses the placeholder `com.example.installer`. Owner-configured builds use the configured app ID.
+
+The Android 16 emulator test verified both entry points, dismissal and the targeted Google Play intent. A touchscreen check also opened the browser fallback because this emulator lacks the Play Store app. All 57 `ProductHomeTest`, `ProductFlowTest` and `ProductStartupTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Optional system apps in Apps · 2 December 2026
+
+Settings includes a saved Show system apps switch, off by default. Enabling it adds system launcher apps Android makes visible to PureApps under the existing package queries. Their rows show a System app badge, including when a matching APK or XAPK already represents the installed app. The switch controls the standalone entries, and Hide installed apps continues to hide installed rows.
+
+The Android 16 emulator test verified the saved preference, an Android Settings row with the badge, and removal of that row through either switch. All 71 `ProductLibraryTest`, `ProductStartupTest`, `ProductHomeTest` and `ProductFlowTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Updated phone test APK · 2 December 2026
+
+The requested APK is `../output/PureApps-1.6.0-test-2026-12-02.apk`. The `:app:assembleDebug` build, `apksigner verify`, `zipalign -c -P 16 4` and the packaged manifest audit passed. The app ID, version code and signing certificate match the preceding phone test APK. `adb install -r` accepted the exact output file on the Android 16 emulator. SHA-256 is `8041dce1ccfbbf39333d17b704daab4eb19664dac67fcdbf6d669be2a93f9256`.
+
+## Help question taps · 2 December 2026
+
+Help questions expand and collapse without the gray press background. Their chevrons still indicate the expanded state, and the rows retain keyboard focus feedback.
+
+The Android 16 screen capture check detected the background on the old build and verified the updated questions open and close through touchscreen taps without it. All 44 `ProductHomeTest` and `ProductFlowTest` emulator tests passed. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Installation History rows · 2 December 2026
+
+Installation History shows the app name, its version when available, the time and the result. Each result icon centers vertically alongside the complete entry, including rows with a retry action.
+
+On the Android 16 emulator, Android’s native confirmation installed a synthetic APK, and History showed the app label and installed status without the source filename. All 44 `ProductFlowTest` and `ProductHomeTest` emulator tests passed, including APK and XAPK filename visibility and icon alignment on a row with a retry action. The packaged Debug manifest audit and `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Immediate Apps status after installation · 2 December 2026
+
+When Android confirms an installation, PureApps updates the installed status for that package before showing the completed App details view. It cancels any scan that may have observed the earlier state so the first Apps list shown after Back can offer Uninstall while a fresh scan runs.
+
+On the Android 16 emulator, a native install-and-return check reproduced the stale Install button before the fix and verified Uninstall in the first Apps state after Back with the fix. All 26 Apps and startup instrumentation tests, `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the packaged Debug manifest audit passed.
+
+## Apps discovery without a downloaded package · 2 December 2026
+
+Apps refreshes its list of user-installed launcher apps from Android when PureApps resumes or the user taps Refresh. All files includes those apps alongside APK and XAPK files. A matching available archive represents the installed app in the list. Standalone entries show Android’s installed app details and offer Open and native Uninstall. The APK and XAPK filters and Hide installed apps apply to the combined list. When the list is already at the top in Most recent, it keeps the top in view as a new launcher app appears.
+
+On Android 16, a synthetic launcher app installed while PureApps was in the background appeared on return with no shared-storage APK. The live check opened App details, opened and canceled native Uninstall, and verified one row after copying a matching APK into Downloads. All 63 package-flow, Apps and startup instrumentation tests, `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the packaged Debug manifest audit passed. The install-and-return check used an emulator fixture.
+
+## Min SDK position in App details · 2 December 2026
+
+The App details summary places the installed app's Min SDK directly after Requires and before the file date. Android 16 tests verified the order and the partially visible next field in the horizontal row. All 36 package-flow tests, `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the packaged Debug manifest audit passed.
+
+## Headings for unlabeled granted permissions · 2 December 2026
+
+App details gives the app's unlabeled private broadcast receiver permission a readable heading and formats other unlabeled permission IDs as headings. The full technical ID still appears beneath each heading. Android 16 verified both cases in the granted list. All 36 package-flow tests, `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the packaged Debug manifest audit passed.
+
+## Granted permission count · 2 December 2026
+
+App details shows the granted-permission count at the trailing edge of the Permissions heading in both disclosure states. The zero-count cases still identify whether the installed app requested no permissions or was granted none. Android 16 verified the count and placement. All 41 package-flow and Home tests, `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the packaged Debug manifest audit passed.
+
+## History checkmark for granted permissions · 2 December 2026
+
+Granted permissions in App details use the same circular checkmark and size as successful History entries. Android 16 verified the background and placement to the left of each granted permission. All 36 package-flow tests, `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the packaged Debug manifest audit passed.
+
+## Installed app actions in the first App details view · 2 December 2026
+
+App details shows Reinstall and Uninstall for packages recognized as installed in Apps, plus Open when Android provides a launcher. Apps records launchability with the installed label and icon. The buttons are disabled during package verification and enable in place if verification succeeds.
+
+The Android 16 tests verified the first view, disabled taps during inspection, and the buttons enabling at the same coordinates after verification. All 48 package-flow and startup tests, `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the packaged Debug manifest audit passed.
+
+## Two-line File location · 2 December 2026
+
+For Play Store APKs installed under `/data/app`, App details shows `/data/app` on the first line and the APK filename on the second. Tapping the text still opens the exact path and **Copy path**. The folder button is available only for locations that can open in Android's file picker. The Debug build, unit tests, lint, packaged manifest audit, and four emulator layout and interaction tests passed.
+
+App details limits the File location preview to two lines. A final folder name that wraps gets both lines. Otherwise the first line shows the shortened parent path and the second shows the final folder. Tapping the preview shows the original path with Copy path, and the folder icon opens the location when Android provides a browsable folder.
+
+The Android 16 regression test verified the line limits and full-path popup at 320 dp. All 35 package-flow tests, `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the packaged Debug manifest audit passed.
+
+## Uninstalled App details filename popup · 2 December 2026
+
+App details uses the filename as the heading for uninstalled single packages. Long names stay on one line with a middle ellipsis. Tapping the heading opens the selectable full filename in the same dialog used by the Apps list. Installed packages continue to show their app name, including during inspection.
+
+Android 16 tests verified ellipsis and the popup for APK and XAPK at 320 dp. The final rerun passed all five affected App details tests. The other package-flow and Apps tests passed on the same app build. `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the packaged Debug manifest audit passed.
+
+## App details opens during package inspection · 2 December 2026
+
+App details opens directly for installed and uninstalled packages. It displays the name, size, date and installed icon when available from the list, then fills in verified metadata on the same page. The toolbar Back action cancels inspection, and install actions still wait for verification.
+
+On Android 16, the APK and XAPK regression tests observed App details as the first page. Live checks opened verified details for the synthetic Trail Notes APK and Focus Timer XAPK and opened and canceled Android’s installation confirmation for Trail Notes. All 58 selected startup, Apps and package-flow tests passed. `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the packaged Debug manifest audit passed.
+
+## Apps refresh position and New labels · 2 December 2026
+
+A completed manual refresh returns the Apps list to the top and replaces the New labels with the files first found in that refresh. Most recent shows those files first, even when their stored dates are older. Search, the format filter and the selected sort stay active. Background scans preserve the list position and do not add New labels.
+
+On Android 16, a regression test added an XAPK while Apps was scrolled down, confirmed that refresh returned to the top with one New label, and verified that another refresh cleared the label. All 25 selected Apps and startup tests passed. `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the packaged Debug manifest audit passed.
+
+## Faster Apps scans · 2 December 2026
+
+The Apps scan reads a bounded, checksum-verified APK manifest to identify the package and match its installed label and icon. Full archive and signer validation still runs for installation and removal. The XAPK reader retains its existing bounds and selection logic.
+
+An Android 16 emulator benchmark used 45 APK and XAPK files, including 36 synthetic packages, alongside 5,400 unrelated files. The first benchmark entry appeared after about 0.35 seconds, down from 3.7 seconds. The full scan went from 4.1 seconds to 0.52–0.60 seconds across two optimized runs. A separate manual refresh went from 3.3 seconds to 0.61–0.65 seconds, including the minimum spinner time. Phone timing remains to be measured.
+
+All 57 selected Apps, startup and package-flow instrumentation tests passed. `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug :core:lintDebug` and the packaged Debug manifest audit passed.
+
+## Apps header active backgrounds · 2 December 2026
+
+Search and Filter use a circular theme-colored background and report their selected state while their panel is open. The Android 16 test verified the rendered backgrounds and selected states when opening Filter, switching to Search, and closing Search. All 12 Apps instrumentation tests passed. `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Apps refresh spinner with Android animations disabled · 2 December 2026
+
+The Apps spinner rotates using display frame time while a scan is active. Android 16 reproduced the stationary spinner at animation scale zero before the fix. Live refresh recordings after the fix showed rotation at scales zero and one. The automated test clicked Refresh, measured three quarter turns at scale zero, and verified that the spinner disappeared when the scan ended. All 12 selected Apps and startup tests passed. `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Apps row spacing · 2 December 2026
+
+The Apps list uses 12 dp side margins and gives the app information an 8 dp gap before the Install or Uninstall action. On Android 16, the layout test failed against the old margins and passed with the new spacing at 320 dp. All 11 Apps instrumentation tests passed, including the aligned action labels and divider endpoints. `:app:assembleDebug :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed.
+
+## Full-card Settings press highlights · 2 December 2026
+
+The Help and Hide installed apps cards include their insets in their tappable rows. Press highlights reach the card edges and clip to the rounded borders, with the same label and icon spacing. The app and core unit tests and Debug lint passed. Android 16 verified that both rows share the same full-width tap target and that the Help press highlight reaches all four edges inside the card. All 17 selected Home, Apps and Terms instrumentation tests passed. The updated phone test APK passed signature, ZIP alignment and manifest checks.
+
+## Direct browser transition from Terms · 2 December 2026
+
+The Terms toolbar back arrow launches the homepage first. PureApps returns to Settings when its activity resumes after the browser visit. The app and core unit tests and Debug lint passed. The updated Debug APK passed the manifest, signature and ZIP alignment checks. The Android 16 regression test passed, and the live emulator opened the homepage in its default browser and showed Settings on return. The recorded transition contained 43 frames without a Settings flash.
+
+## Hide installed apps press highlight · 2 December 2026
+
+The Hide installed apps row extends its press highlight and tap target to the full settings card width, with its label and switch inset. The app and core unit tests and Debug lint passed. The Android alignment check compiled, with device verification pending.
+
+## Home header · 2 December 2026
+
+The main and first-launch Home screens show the Home title and tab icon using the same header layout as Apps. The app and core unit tests and Debug lint passed. The Android assertions for the title and the separate Home tab compiled, with device verification pending.
+
+## Apps search focus · 2 December 2026
+
+Tapping the Search icon focuses the Apps search field and requests the keyboard immediately. The focus request is consumed after the field gains focus. The app and core unit tests and Debug lint passed, and the updated Android focus assertions compiled. Device verification is pending.
+
+## Full-width Apps filter spacing · 2 December 2026
+
+The Apps filter controls spread across the available row with Sort at the trailing edge. The row keeps a minimum gap between controls and scrolls horizontally when they need more space. The app and core unit tests and Debug lint passed. The updated Android regression test compiled, with device verification pending.
+
+## Collapsible permissions · 2 December 2026
+
+App details starts with the granted permissions list collapsed. The accessible Permissions heading and its leading chevron toggle the list. Empty permission summaries stay aligned on the right. The app and core unit tests and Debug lint passed. The Android regression test for the collapsed, expanded and re-collapsed states compiled, with device verification pending.
+
+## Permission heading capitalization · 2 December 2026
+
+App details capitalizes the initial letter of permission headings using the current locale and preserves the permission IDs and the rest of each heading. The app and core unit tests and Debug lint passed. The updated Android regression test compiled, with device verification pending.
+
+## Leading permission checkmarks · 2 December 2026
+
+App details places a green checkmark before each granted permission. The app and core unit tests and Debug lint passed, and the Android regression test for checkmark alignment compiled. Device verification is pending.
+
+## Installed app name in Technical details · 2 December 2026
+
+Technical details shows App name for matching installed apps, using the installed Android label when available. Uninstalled packages show File name, and File location stays available for single archives. The app and core unit tests and Debug lint passed, and the Android regression tests compiled. Device verification is pending.
+
+## Filter button in the Apps header · 2 December 2026
+
+The Apps header places Filter between Search and Refresh. Filter opens the existing single row of options, and switching back to Search restores the query. The header stays visible while entering search text. The app and core unit tests and Debug lint passed. After installing the updated Debug build on Android 16, the live check verified button placement, opening the filter, selecting XAPK and restoring All files. All 13 selected Apps and App details instrumentation tests passed, along with the packaged Debug manifest, signature and ZIP alignment checks.
+
+## Installed app names in Apps · 2 December 2026
+
+Installed entries display the Android app label when available. Other entries show the package filename. Apps search accepts either name, name sorting uses the visible title, and the original filename remains available in App details and the long-press preview. The app and core unit tests and Debug lint passed, and the Android regression tests compiled. Device verification is pending.
+
+## Apps scrollbar · 2 December 2026
+
+The Apps list draws a scrollbar on its trailing edge during scrolling and fades it shortly after scrolling stops. The thumb follows the list position and stays hidden when all rows fit. `./gradlew :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` passed. Device verification is pending.
+
+## First Apps scan · 2 December 2026
+
+The initial device scan prioritizes Downloads and publishes the first checked APK or XAPK, then additional batches as scanning continues. Installed status is resolved before each batch appears. The app and core JVM suites passed 43 tests, including coverage for Downloads priority and the first batch returning before the directory walk finishes. Debug lint passed. The spinner rotation test passed on the Android 16 emulator using the existing installed build. First-scan timing and the reported stalled animation on the phone remain unverified.
+
+## Older APKs and Android confirmation · 2 December 2026
+
+App details offers Reinstall for a matching APK with a lower version code. On Android 16, an installed fixture at version code 3 and its signed version-code-1 APK reached Android’s Update prompt. After confirmation, Android reported `INSTALL_FAILED_VERSION_DOWNGRADE`. PureApps displayed its Android rejection message and the installed fixture stayed at version code 3. All 43 App details and startup tests passed, along with the Debug build, app and core JVM tests, app lint, packaged Debug manifest audit, and phone APK signature and ZIP alignment checks.
+
+## Inset Apps dividers · 2 December 2026
+
+The Apps row dividers start at the filename and end at the Uninstall label’s trailing edge. The Android 16 pixel check matched both endpoints for an installed and an uninstalled row. All 26 Home, Apps and startup tests, the Debug build, JVM tests, lint, and the phone APK signature and ZIP alignment checks passed.
+
+## First-launch tabs · 2 December 2026
+
+The Install from a file screen shows Home, Apps and History in the bottom bar, with Home selected. The header contains Help. Android 16 verified tab placement, direct navigation to Apps and History, return to Home, and persistence of the first-run state. All 25 Home, Apps and startup tests passed. The clean build passed `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug`, and the packaged Debug manifest, signature and ZIP alignment checks passed.
+
+## Direct uninstall from Apps · 2 December 2026
+
+The Apps row’s Uninstall action keeps the list visible while verifying the selected package, then opens Android’s uninstall confirmation. Android 16 showed the confirmation directly for both APK and XAPK samples, returned to Apps on Cancel, and displayed an in-view error for a mismatched signer. All 21 selected Apps, startup and App details instrumentation tests passed. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug`, the packaged Debug manifest audit, and the phone APK signature and ZIP alignment checks passed.
+
+## Settings homepage shortcut · 2 December 2026
+
+Removed the standalone pureapps.com row from Settings → About. The Android 16 tests checked that the row is absent, Terms of Service is visible, and its toolbar back action still targets the homepage. All 14 Home and startup tests, the Debug build and lint, and the phone APK signature and ZIP alignment checks passed.
+
+## In-app Terms of Service · 2 December 2026
+
+Settings now opens the live Terms page inside PureApps. Android 16 verified the native heading and back arrow, the homepage opening in the default browser from that arrow, and Android’s system Back returning directly to Settings. All 14 Home and startup instrumentation tests passed, along with `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug`, the Debug and configured QA manifest audits, and the phone APK signature and ZIP alignment checks.
+
+## Terms of Service link · 2 December 2026
+
+Settings lists Terms of Service under About. The Android 16 emulator opened https://pureapps.com/terms/ from that row and displayed the page. `./gradlew :app:assembleDebug :app:lintDebug` and the phone APK signature and ZIP alignment checks passed.
+
+## Hide installed apps · 2 December 2026
+
+Settings includes a Hide installed apps switch, off by default and saved across launches. The Android 16 preview verified that an installed fixture disappeared, an uninstalled fixture stayed visible, the setting survived a restart, and turning it off restored the installed row. All 22 Home, Apps and startup tests passed, along with `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug` and the phone APK signature and ZIP alignment checks.
+
+## Settings shortcuts · 2 December 2026
+
+Removed the Apps and Installation history links from Settings. Four Android 16 navigation tests passed, including an assertion that both links are absent. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks passed.
+
+## Apps search and filters · 2 December 2026
+
+The Apps header shows Search beside Refresh. Search opens a field with a filter button beside it. The filter button swaps the field for one horizontal row containing All files, APK, XAPK, and Sort. Closing Search clears the text query. The Android 16 live preview verified switching to XAPK and returning to All files. All 13 Home and Apps tests passed, along with `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks.
+
+## Apps permission setup · 2 December 2026
+
+Apps shows Files access and Unknown sources before discovery starts. Both actions open their Android settings, and the setup shows a checkmark for each granted permission while another grant is pending. Once both are granted, Apps loads automatically. The Play configuration keeps scoped file selection and shows only the installation setting. App details retains its normal actions, and a package opened directly can reach missing installation access by tapping Install or Reinstall.
+
+The Android 16 emulator verified returning without a grant, the first checkmark, package discovery after the second grant, and native update confirmation and cancellation from App details. All 50 Apps, Home, Review, and startup tests passed. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug`, the Debug and Play merged manifest audits, and the phone APK signature and ZIP alignment checks passed. Native permission setup on Android 7 remains unverified.
+
+## Animated Apps refresh indicator · 2 December 2026
+
+The centered Apps spinner rotates at a steady speed. A quick manual scan keeps it visible for at least 600 milliseconds so the movement is easy to see. The Android 16 test measured three consecutive quarter turns in the rendered frames. All 15 Apps and startup tests passed, along with `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks.
+
+## Background refresh when returning to Apps · 2 December 2026
+
+Returning from App details shows the current Apps list immediately and applies discovery updates in the background. Tapping Refresh still shows the centered indicator. The Android 16 test checked that Back keeps existing entries visible and that a new file appears when the background scan finishes. All 14 Apps and startup tests passed, along with `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks.
+
+## Immediate details for installed apps · 2 December 2026
+
+Tapping an installed row in Apps opens App details with the cached app name and icon and the known file information. Package inspection continues on that screen. The action buttons appear after verification, and Back cancels an in-progress inspection. All 38 Review and startup tests passed on Android 16, and the live preview verified that the installed Unit Converter sample reached its three actions. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`, the merged manifest audit, and the phone test APK signature and ZIP alignment checks passed.
+
+## Apps action alignment · 2 December 2026
+
+Install and Uninstall share a centered action column sized for the localized labels and the current font size. Nine Apps and Home tests passed on Android 16. The alignment test compared the rendered label centers at a 320 dp width. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks passed.
+
+Apps shows a thin gray divider below each row. All eight Apps tests passed, and the Android 16 live preview showed eight divider lines below its eight visible rows. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks passed.
+
+## Long filenames in the Apps list · 2 December 2026
+
+Uninstalled APK and XAPK rows use one line for the filename. Android shortens long names in the middle while the full filename remains available to accessibility services and on long press. Eight Apps and Home tests passed on Android 16, including both package formats at a 320 dp width. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` passed, and the phone test APK passed signature and ZIP alignment verification.
+
+## Dates in the Apps list · 2 December 2026
+
+Apps shows the date after the file size, for example 12.69 kB · Dec 2, 2026. It uses the added date when available and falls back to the modified date. Five Android 16 tests passed for Apps and the App details date headings. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` passed, and the phone test APK passed signature and ZIP alignment verification.
+
+Size and date in Apps share the App details size color. Four Android 16 tests passed, including a comparison of the text color across the two screens. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks passed.
+
+## Android confirmation from App details · 2 December 2026
+
+The Install button starts Android confirmation once the selected package is ready. The reviewed package stays visible, with preparation, recovery and the outcome shown in App details. A restored session can show its status when the review is unavailable. On Android 16, one tap on the synthetic Unit Converter APK opened Android's installation dialog over App details. Canceling returned to the same details and Android confirmed the APK remained uninstalled. All 37 Review and startup tests passed, along with the Debug build, unit tests, lint and the merged manifest audit.
+
+The normal handoff now uses the original button with the Installing label. Android cancellation restores Install on the same review. A canceled attempt retains the verified private package so the next tap can start a fresh Android session. The Android 16 emulator confirmed two consecutive cancel-and-retry cycles and an identical button size in the layout test. All 37 Review and startup tests, the Debug build, unit tests, lint and the manifest audit passed.
+
+Installing stays disabled throughout the active attempt. A focused UI test verifies that a tap is ignored even when Android confirmation can resume, that the button keeps its size, and that Install is enabled when the review returns. Four focused Review tests passed on Android 16 along with the Debug build and lint.
+
+After Android reports success and PureApps verifies the installed match, App details uses the regular installed-app buttons for the same selected package. The Android 16 emulator verified a fresh installation, a reinstall, and launching the synthetic Unit Converter only after tapping Open. Completing the Android uninstall returned to the same details with Install available again. All 37 Review and startup tests passed. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` and the merged Debug manifest audit passed.
+
+## File location breadcrumb · 2 December 2026
+
+File location shows the parent folders in a muted breadcrumb above the current folder. Primary shared storage is displayed as Internal storage. Tapping the breadcrumb opens the original location, and Copy path places that value on the clipboard. The folder icon opens the containing folder. The Android 16 preview showed the nested Downloads example. Four focused Review tests verified the layout, original clipboard text and folder action. The Debug APK, Android test APK, and Debug lint checks passed.
+
+## Technical details layout · 2 December 2026
+
+File name, Package ID, and certificate fingerprint values use the same theme color in Technical details. The Debug build, unit tests, lint, APK manifest audit, and two focused emulator tests passed. The color test checked short and wrapped values in both light and dark mode.
+
+Technical details uses muted labels and trailing values in rows with dividers. The file name and location stack on narrow screens and with larger text. The certificate fingerprint uses a full-width selectable value below its label. Permission rows show the Android identifier, a friendly name when available, and grant status. The Android 16 phone preview verified the layouts at 1080 and 840 pixels, including a wrapped folder path. The folder icon opened the containing directory. Seven focused Review tests and `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` passed.
+
+Package ID stays on the right when the label and value fit on a single line. If the row would wrap, the ID uses the same full-width selectable layout as the certificate fingerprint. Four focused Review tests passed, including a check that the same ID changes layout with the available width. The Debug build and lint checks passed.
+
+Long filenames now appear beneath File name in the same full-width selectable style as the certificate fingerprint. Four Android 16 Review tests passed, covering long and short filenames, Package ID alignment, and the folder action. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks passed.
+
+The Technical details heading now aligns with the field labels beneath it. Three focused Android 16 tests passed, along with `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks.
+
+## App details button styling · 2 December 2026
+
+The installed-app action row shows Reinstall, Uninstall, and Open in that order. On the Android 16 phone preview, the left and center buttons had gray outlines and the right button had a green fill. Six focused Review tests and `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` passed.
+
+At narrow widths, Open spans the first row and the outlined Reinstall and Uninstall buttons share the second row. The Android 16 emulator showed the layout at 840 pixels wide. Five focused Review tests and the Debug build and lint checks passed.
+
+## Scrollable App details summary · 2 December 2026
+
+The App details summary shows one horizontally scrollable row. When the facts overflow, the row fits as many complete fields as space allows and shows part of the next field at the edge. The Android 16 preview showed part of the file date at 1080 pixels and part of Requires at 840 pixels. Swiping revealed Min SDK and First installed on the same row. Six focused Review tests and `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` passed.
+
+At the start of the row, the Version label and value are centered under the app logo. The Android 16 preview verified the alignment. Three focused summary tests and the Debug build and lint checks passed.
+
+Short flicks now settle closer to the release point, and the row stops cleanly at either edge. Six Android 16 summary tests passed, covering the shorter glide, full swipes in both directions, and the partially visible next field. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks passed.
+
+The App details summary scrolls across the available screen width. The leading inset scrolls with the row and aligns Version with the app logo at the start. Eight focused Android 16 tests passed, including the viewport bounds, the final scroll position, and logo alignment. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks passed.
+
+## Reinstall from App details · 2 December 2026
+
+App details offers Reinstall for an eligible package that matches an installed app. Reinstall starts Android confirmation with the selected file, and Reinstall without extra data requires consent when the expansion data is unsupported. The Android 16 emulator completed same-version reinstalls of the synthetic Icon Test Notes APK and the split Pocket Notes XAPK. Android reported a later update time for each app and the same version and first-install time. The Pocket Notes installation included its English split. Six focused Review tests, `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`, and the Debug merged manifest audit passed.
+
+## Open installed apps from App details · 2 December 2026
+
+App details offers Open beside Uninstall when the reviewed package matches an installed app and Android resolves a launch activity. The screen rechecks the installed package signature before requesting the launch. On the Android 16 emulator, Open launched the synthetic Pocket Notes app and Back returned to its details. The uninstalled Focus Timer fixture showed no Open action. Six focused Review tests and `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` passed.
+
+## Selected files in App details · 2 December 2026
+
+Removed the Files selected for installation row and its APK count from Technical details. When users pick separate APKs together, the selection summary still appears below the app name and installation requires an explicit action. All 27 `ProductFlowTest` cases passed on Android 16, as did `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`.
+
+## Open containing folder from App details · 2 December 2026
+
+On Android 8 and later, a folder icon beside File location opens the system file browser at the containing folder when Android can resolve it. The Android 16 emulator opened the shared Downloads sample folder and returned to the original Focus Timer review after leaving the browser or selecting a file. A clean Debug APK and Android test build passed, Debug lint completed, and all three focused Review tests passed.
+
+## Installed permissions in App details · 2 December 2026
+
+The Permissions section in Technical details lists the permissions requested by a verified matching installed app. PureApps shows Android's display labels when available and reads the grant state from the installed package flags. For an empty list, No permissions requested appears on the right of the heading.
+
+The Android 16 emulator showed Granted for the synthetic app's network-state permission and Not granted for Camera, matching Android's package report. A clean Debug APK and Android test build passed, Debug lint completed, and all four focused Review tests passed.
+
+App details now lists granted permissions with short, single-line descriptions such as Approximate location. The Android permission IDs use the same color as the Android version in the summary. Five focused Android 16 tests passed, including the grant filter, the description line limit, the ID color, and the empty states. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks passed.
+
+Each granted permission now has a trailing checkmark with an accessible Granted label. Three focused Android 16 tests passed, including the per-row checkmarks and absence of visible grant text. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks passed.
+
+## First installation date in App details · 2 December 2026
+
+The App details summary shows First installed immediately after Min SDK when Android reports an installation date for a matching installed app. The summary displays the selected file's Added or Modified date in its own field. The Android 16 emulator confirmed that the installation date moved from Technical details into the summary. Five focused Review tests and `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` passed.
+
+## Installed minimum SDK in App details · 2 December 2026
+
+The App details summary shows Min SDK as a number such as 24 immediately after the file date when Android reports a level for a verified matching installed app. Requires describes the selected package. Three focused Review tests cover the numeric value, the field order, and details without a matching installed app. The Debug APK and Android test build and Debug lint passed.
+
+## Always-visible package details · 2 December 2026
+
+Review shows Technical details without a disclosure control. Single packages show File name and File location. Shared-storage records show their directory when available, and opaque document providers can fall back to their display label. The Android requirement appears only in the summary.
+
+The Android 16 emulator showed a real APK's filename and shared-storage directory without a tap. All 22 `ProductFlowTest` cases passed, as did `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest`.
+
+Review prints the certificate fingerprint without grouping spaces and omits the signer-check instruction. The Debug APK built, and the Android 16 preview showed all 64 hexadecimal characters without spaces.
+
+The Copy fingerprint button was removed from Review. The Debug APK built and the Android 16 preview displayed the fingerprint without the button.
+
+The focused Review metadata test passed on Android 16 with Requires in the summary and no minimum API row in Technical details.
+
+The package review heading is now App details. The Debug APK built and the heading was verified in the Android 16 preview.
+
+## Source filename in package review · 2 December 2026
+
+The filename for a single package appears as Source file in Technical details. The loose APK selection summary remains visible on Review. A clean Debug and Android test build passed, along with three emulator tests for source filename visibility, loose APK counts and review actions.
+
+The source folder label was removed from Review. The Debug APK built and the Android 16 preview confirmed the folder label is absent with Technical details collapsed and expanded.
+
+## Package review action layout · 2 December 2026
+
+Update and Uninstall share a row when space permits. The actions stack on narrow layouts or with larger text. The Android 16 emulator confirmed both layouts, and all 21 `ProductFlowTest` cases passed after `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`.
+
+## Installed app icons in package review · 2 December 2026
+
+Review uses the same Android app icon as Apps when inspection verifies that the file matches an installed app. On the Android 16 emulator, the custom APK fixture and the Pocket Notes XAPK both showed their installed icons on Apps and Review. `./gradlew :app:assembleDebug :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug :core:lintDebug` passed.
+
+The fallback APK and XAPK icons now appear directly on the App details background. Four focused Android 16 tests passed, including pixel comparisons for both icon formats. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` and the phone APK signature and ZIP alignment checks passed.
+
+## Package review facts · 2 December 2026
+
+An adaptive section beneath the app name shows version, package size, the minimum Android version and the file date. The date prefers Added and falls back to Modified. If neither date is available, the section displays Unknown.
+
+The Android 16 preview showed Modified for an APK and Added for an XAPK. All 21 `ProductFlowTest` cases passed, and the three new metadata cases passed again after the final spacing adjustment. The Debug APK and test APK built, the app and core JVM tests passed, and Debug lint completed.
+
+The section uses the page background, thin dividers between fields and labels centered over their values. The Android 16 preview confirmed the layout, and all three metadata tests passed after the styling change.
+
+The light theme uses the reference image’s heading gray (`#B1B1B3`) and value gray (`#8E8E92`). The Debug APK rebuilt and the rendered colors were measured in the Android 16 preview.
+
+## Package discovery on launch · 2 December 2026
+
+Builds with device discovery start scanning shared storage when PureApps opens or returns to the foreground with file access granted. The scan runs while the current screen stays open and updates Apps when the results arrive. A new Android test observes the scan reading a fixture while Home is still displayed.
+
+The Android 16 emulator showed newly copied APK and XAPK fixtures on both a cold launch and a return to the existing process, with no manual refresh. All seven `ProductStartupTest` cases passed with storage access granted. `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug :core:lintDebug` and the packaged Debug manifest audit passed.
+
+## Package review subtitle · 2 December 2026
+
+Review shows the version and file size beneath the app name. The Android 16 preview showed `Version 1.0 · 12.76 kB` for the APK fixture and `Version 1.2 · 21.86 kB` for the XAPK fixture. `./gradlew :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest` and all 18 `ProductFlowTest` cases passed.
+
+Review omits the update explanation and source-trust reminder above the actions. The Android 16 preview showed Update app and Uninstall with both messages absent for an APK and an XAPK. `./gradlew :app:assembleDebug :app:testDebugUnitTest :core:testDebugUnitTest` passed.
+
+## Package review uninstall · 2 December 2026
+
+Package review offers Uninstall for a matching installed app, including when the selected file is an older version. It rechecks the installed signer before launching Android’s uninstall confirmation and refreshes the same review when Android returns. Android 16 testing with Pocket Notes verified that cancel kept the action available, and confirmation removed the app, hid Uninstall, and left the original XAPK intact. Reinstalling through Android restored the action on Review.
+
+`./gradlew :app:assembleDebug :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug :core:lintDebug :app:connectedDebugAndroidTest :core:connectedDebugAndroidTest` passed with 41 unit tests and 38 Android 16 instrumentation tests. The packaged Debug manifest passed `scripts/check-product-manifest.py` with `--device-access`. Native confirmation for this entry point was exercised on the Android 16 emulator.
+
 ## GitHub sync · 1 December 2026
 
 Fast-forwarded local `main` to `26227d78` and reapplied the local Apps changes. The pre-sync edits remain in the stash titled `PureApps local Apps work before syncing 26227d78`. The combined checkout preserves the Apps workflows and adds the upstream opt-in Plausible analytics. The configured QA manifest combines storage discovery with the analytics permission and marker. The default Debug, QA and Direct builds keep analytics off.

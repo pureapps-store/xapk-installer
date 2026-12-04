@@ -8,6 +8,13 @@ const val MAX_SELECTED_APKS = 128
 
 enum class PackageFormat { APK, XAPK, APKS, APKM, APK_SET }
 
+val packageFileFormats: Set<String> = setOf("APK", "XAPK", "APKM", "APK+", "APKS")
+val packageBundleFormats: Set<String> = packageFileFormats - "APK"
+
+/** The filename extension is a hint. Inspection still determines the actual contents. */
+fun packageFileFormat(fileName: String): String? =
+    fileName.substringAfterLast('.', "").uppercase().takeIf { it in packageFileFormats }
+
 enum class InstalledRelation { UNKNOWN, UPDATE, REINSTALL, DOWNGRADE, SIGNATURE_CONFLICT }
 
 class PackagePlan internal constructor(
@@ -24,10 +31,31 @@ class PackagePlan internal constructor(
     val targetSdk: Int?,
     val apkFiles: List<File>,
     val signerFingerprints: List<String>,
+    internal val signerHistory: Set<String>,
     val installedRelation: InstalledRelation,
     val obbCount: Int,
     internal val fileDigests: Map<String, ByteArray>,
+    internal val stagedApkStamps: Map<String, StagedApkStamp>,
+    internal val sourceStamp: PackageSourceStamp? = null,
     val launchActivity: String? = null,
 ) {
     val source: Uri get() = sources.first()
 }
+
+internal data class StagedApkStamp(
+    val device: Long,
+    val inode: Long,
+    val size: Long,
+    val changeSeconds: Long,
+    val changeNanos: Long,
+)
+
+internal data class PackageSourceStamp(
+    val device: Long,
+    val inode: Long,
+    val size: Long,
+    val changeSeconds: Long,
+    val changeNanos: Long,
+    val modifiedSeconds: Long,
+    val modifiedNanos: Long,
+)

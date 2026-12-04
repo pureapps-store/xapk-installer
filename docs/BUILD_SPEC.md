@@ -12,7 +12,7 @@
 
 ## Product amendment · 1 December 2026
 
-From version 1.6, the owner requested optional in-app usage metrics including opens and the installation journey. The [analytics specification](ANALYTICS.md) supersedes the original v1 telemetry exclusion solely for those events. Package inspection, installation and history continue to work offline. An unconfigured build has no Internet permission. A configured build requires affirmative consent before analytics transmission. Existing boundaries around selected files, package identities, native confirmation, signing and public release continue to apply.
+From version 1.6, the owner requested optional in-app usage metrics including opens and the installation journey. The [analytics specification](ANALYTICS.md) supersedes the original v1 telemetry exclusion solely for those events. Package inspection, installation and history continue to work offline. All builds use Internet permission for the in-app Terms of Service. A build configured for analytics requires affirmative consent before analytics transmission. Existing boundaries around selected files, package identities, native confirmation, signing and public release continue to apply.
 
 ## 0. How to use this file
 
@@ -44,7 +44,7 @@ No final brand assets, company name, package ID, signing credentials, support do
 | Configuration | Development placeholder | Production requirement |
 |---|---|---|
 | App display name | `App Installer` | Owner-approved unique brand |
-| Application ID | `com.example.installer` | Unique owner-approved reverse-domain ID; permanent after publication |
+| Application ID | `com.pureapps.installer` | Debug adds `.debug` and QA adds `.qa`. Release requires an explicitly configured application ID. |
 | Publisher/developer | `YOUR_COMPANY` | Verified Play developer identity |
 | Brand accent | `#4338CA` | Owner-approved accessible color palette |
 | Launcher logo | Original simple package glyph | Approved original artwork, adaptive + monochrome icon |
@@ -83,7 +83,7 @@ Centralize identity in resources/configuration and Gradle, not duplicated string
 | Installation history | P0 | Local persisted outcomes, timestamps, retry when file still readable; clear on user request |
 | Light/dark + tablets | P0 | Native adaptive Material 3, system theme default, no mandatory orientation or fixed aspect ratio |
 | Batch installation | P2 | Defer; separate explicit user approvals if ever introduced |
-| File-linked uninstall | In | A Files row can request Android uninstall confirmation for its installed package |
+| File-linked uninstall | In | An Apps row or package review can request Android uninstall confirmation when the reviewed package matches an installed app |
 | App inventory, backup | Out | Use limited Android package visibility to match Files rows against installed packages |
 | Privileged backends / spoofing | Out | No root, Shizuku, Dhizuku, Porter, shell commands, silent install, downgrade bypass, installer impersonation, verification bypass |
 | URL downloading / local server | Out | No app store, remote catalog, sharing server, bundled third-party APK distribution or automatic download |
@@ -268,11 +268,11 @@ Keep `Home`, `Files` and `Settings` accessible through a simple top-level naviga
 
 **Home**
 
-- App name / original launcher mark in top app bar; settings icon with accessible label.
+- The top bar shows Home beside its tab icon. The settings icon on the main Home screen has an accessible label.
 - Heading: **Install an app**. Supporting copy: “Choose an app file from your device.”
 - Full-width primary button **Choose file** on phones; constrained content width on tablets.
 - Recent files and a small **See all files** action when there is history. List shows app icon if verified metadata can be read safely, filename, file type, size and recency. No fake files or invented previews in release.
-- First run: real empty state “No recent files” and optional hint “You can also open app files from your file manager.” No request for storage or install permission on startup.
+- First run: **Install from a file** offers file and folder choices and the bottom Home, Apps and History tabs. Home is selected. No request for storage or install permission on startup.
 - Source-file details/actions (open for review, share original file, remove from list) are explicit. No delete from storage by default. Show system file picker for locating more files.
 
 **File intake / inspection**
@@ -281,24 +281,30 @@ Keep `Home`, `Files` and `Settings` accessible through a simple top-level naviga
 - Accept user-initiated Open with/Share flows and send to the same review screen. Never install directly from an inbound intent.
 - For slow or remote content providers show “Reading app file…” and cancel. For lost access offer “Choose file again”. Show accessible progress only when measurable.
 
+**Apps permissions**
+
+- Show the Permissions setup on Apps while a required grant is missing. The Files access and Unknown sources sections open their Android settings and show a checkmark for each granted permission. Device discovery begins when both grants are present. Builds with scoped file access show only the Unknown sources section because file selection uses Android's picker.
+
 **Review**
 
 - App icon, app label, version and size when known. Use safe fallback icon/name for malformed resources and truncate hostile/long labels safely. Show source filename, package ID and signer fingerprint in expandable details. Label identity as file-provided, not verified publisher identity.
-- Main content: “Ready to install” only when detectable prerequisites are met. If a conflict or unknown exists, communicate it plainly. Show “Update app” if verified to be an update; otherwise use “Install app”.
+- Main content: “Ready to install” only when detectable prerequisites are met. If a conflict or unknown exists, communicate it plainly. Use “Reinstall” for a verified matching installed app and “Install” for an eligible new package.
 - Automatic split selection. Do not make users pick ABI or DPI by default. Advanced details read-only in v1; manual split selection as a separately tested optional path.
 - Show a visible caution: “Only install apps from sources you trust.” Do not claim “safe”, “virus free” or “verified” without an actual evidence basis.
 - For OBB required but blocked, make the limitation clear before commit. Offer a safe alternative such as obtain a compatible package or approved official distribution; if allowing APK-only install, require explicit informed selection and never imply the full app is ready.
-- Primary CTA **Install app** or **Update app**. Bottom actions respect safe area and scroll/font scale. Back/cancel available. When unknown-sources permission is needed, explain it at the moment of use, then open Android settings on explicit action. On return re-check and restore review; no surprise auto-install.
+- Primary CTA **Install** or **Reinstall**. Bottom actions respect safe area and scroll/font scale. Back and cancel are available. If a package is opened directly and installation access is still missing, tapping the primary action opens Android settings. Return to the same review and require another tap to start Android confirmation.
+- A matching package with a lower version code offers **Reinstall**. Android evaluates the request through its normal installation flow.
 
-**Installation**
+**Installation from App details**
 
-- Show package identity and current stage: “Preparing app files”, “Confirm installation in Android”, “Installing app”, or “Adding app data”. Indeterminate indicator when exact progress is unknown. Determinate percentage only from meaningful byte or session progress; no synthetic percentage or simulated completion.
+- Keep the reviewed package visible in App details. The Install action changes its label to Installing, stays disabled while in progress, and opens Android’s confirmation as soon as the package is ready. Canceling restores the original action and lets the user retry the same reviewed package. Show recovery controls when a session’s status cannot be established.
 - During system confirmation, do not draw a fake Android dialog or overlay it. Preserve state when the user leaves, rotates, enters multi-window or returns later. Provide a clear return-to-confirmation action if the OS/engine supports it.
 - Cancel only when technically safe; before commit abandon owned session and clean staging, after commit present actual platform state. Never promise cancellation after the system may have installed the app.
 
 **Success / partial / failure**
 
-- Full success: **App installed**; name and “Ready to use” only when all required known package data is installed. Primary action **Open app** if a launch intent can be resolved; secondary **Done**. No auto-launch or auto-delete. For non-launchable apps show Done as primary.
+- Full success with a verified matching app keeps the same App details open and shows **Reinstall**, **Uninstall**, and **Open** when Android resolves a launch activity. Reinstall uses the same reviewed package and starts a new Android confirmation.
+- When the review or a verified installed-app match is unavailable, show the **App installed** result with **Open app** when available and **Done**. App launch always requires a tap.
 - Partial: **App installed, data incomplete**; explain what failed, consequences, and legitimate recovery. Do not present as green full success. Retry assets only if supported without installing the APK again; avoid re-copy when already present and verified. Never delete the installed app automatically.
 - Failure: plain-language title and short recovery suggestion, Retry only when it can plausibly help. Expandable technical details with sanitized copy action. Distinguish cancel from failure. No dead-end error codes or blame.
 
@@ -306,12 +312,15 @@ Keep `Home`, `Files` and `Settings` accessible through a simple top-level naviga
 
 - Actual user-selected package files only; searchable by name/format; useful sort (recent/name/size). Show revoked/missing file state; reselect instead of assuming access.
 - History shows install result and date, including partial outcomes; use local persistence, with explicit clear history action and confirmation. No tracking of unrelated installed apps.
+- The Apps row’s Uninstall action verifies the selected file while the list stays visible, then opens Android’s uninstall confirmation for the matching installed app.
 - Explicit remove from library does not delete original. If source deletion is implemented later, require a separate, clearly labeled system-backed confirmation and never offer it as automatic default.
 
 **Settings**
 
-- Theme, supported formats/help, manage or clear local history, privacy policy, open-source licenses, corresponding source link, about/version and support contact. No advanced settings clutter.
-- All external links open only on user interaction. Links must be real before release. Settings remain usable offline except external content.
+- Theme, supported formats/help, privacy policy, terms of service, open-source licenses, corresponding source link, about/version and support contact. No advanced settings clutter.
+- Show installed apps is on by default and keeps its saved value across launches. Switching it off hides installed apps from the Apps list.
+- Terms of Service loads inside the app after a tap. Its toolbar back arrow opens the PureApps homepage in the browser and returns to Settings once PureApps Installer resumes. Android’s system Back returns directly to Settings.
+- All external links open only on user interaction. Links must be real before release. Settings remain usable offline except web content.
 
 ### 5.4 Adaptivity and accessibility
 
@@ -332,7 +341,8 @@ Keep `Home`, `Files` and `Settings` accessible through a simple top-level naviga
 | SDK too high / blocked old target | This version can't be installed on your Android version | Find a supported version |
 | Insufficient storage | Not enough free space | Free up space and try again |
 | Conflicting signature | This update doesn't match the installed app | Get an update from the original source; no automatic uninstall |
-| Downgrade or restricted update | Android won't allow this update | Choose an allowed version |
+| Android rejects a lower version code | Android’s installer reports the outcome | Return to App details |
+| Local update of the Google Play build | Update through Google Play | Manage updates in Google Play |
 | Permission declined | Installation permission is off | Open Android settings when you want to continue |
 | Confirmation canceled | Installation canceled | Return to review or choose another file |
 | OS / OEM / admin block | Android blocked the installation | Follow device settings or contact your administrator |
@@ -418,7 +428,7 @@ Change app label, launcher/monochrome/adaptive icons, splash, theme, app/about c
 | `MANAGE_EXTERNAL_STORAGE` | Remove; prefer user-selected documents and private storage. Do not add solely for OBB or discovery. |
 | `QUERY_ALL_PACKAGES` | Excluded from all builds. Use scoped launcher and uninstall intent queries, automatic visibility and actual OS results. |
 | `READ/WRITE_EXTERNAL_STORAGE`, media permissions | Avoid; native picker with explicit grants. No legacy broad access unless a separately justified tested compatibility exception, reviewed before release. |
-| Internet, networking, analytics SDKs | Remove if not necessary; opening external browser links doesn't require in-app networking. |
+| Internet, networking, analytics SDKs | Internet permission supports the in-app Terms of Service and configured, opt-in analytics. |
 | Notifications | Optional, only if required for genuine install status/resume; API 33+ contextual opt-in; continue safely when denied. Verify foreground service/background behavior for current target. |
 | Overlay / Accessibility Service / install-without-user-action / privileged flags | Absent. Use native system confirmation. |
 | Camera, location, contacts, microphone, advertising ID | Absent. |

@@ -1,26 +1,39 @@
 package app.pwhs.universalinstaller.presentation.product
 
+import android.Manifest
 import android.content.ClipData
-import android.content.ClipboardManager
-import android.text.BidiFormatter
+import android.os.Environment
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -28,163 +41,502 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.pwhs.universalinstaller.R
+import java.text.NumberFormat
+import java.util.Locale
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+private val detailColumnSpacing = 16.dp
+internal val compactResultIconSize = 34.dp
+private const val DETAIL_VALUE_WEIGHT = 0.66f
+private const val REVIEW_FACTS_FLING_SCALE = 0.7f
 
 @Composable
-internal fun ProductReviewContent(page: ProductPage.Review, onAction: (ProductAction) -> Unit) {
-    val file = page.packageReview
-    val appOnly = file.assets == ProductAssets.Unsupported
-    var consent by rememberSaveable(file.packageName, file.fileName, file.version, file.sizeBytes) { mutableStateOf(false) }
-    val scroll = rememberScrollState()
-    LaunchedEffect(page.settingsReturnCount) {
-        if (page.settingsReturnCount > 0) scroll.scrollTo(0)
-    }
-
-    ProductColumn(scroll) {
-        ReviewIdentity(file)
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        val problem = file.problem
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+internal fun ProductReviewContent(
+    page: ProductPage.Review,
+    onAction: (ProductAction) -> Unit,
+    progress: ProductPage.Progress? = null,
+    result: ProductResult? = null,
+) {
+    ProductColumn(maxWidth = Dp.Unspecified, horizontalPadding = 0.dp) {
+        val installed = result?.outcome == ProductOutcome.Installed || result?.outcome == ProductOutcome.Partial
+        ReviewIdentity(page.packageReview, installed)
+        Column(
+            Modifier.align(Alignment.CenterHorizontally).widthIn(max = productColumnMaxWidth).fillMaxWidth()
+                .padding(horizontal = productColumnHorizontalPadding),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
             when {
-                problem != null -> ReviewWarning(problem.title(), problem.detail(), error = true)
-                appOnly -> {
-                    ReviewWarning(R.string.product_assets_unsupported_title, R.string.decision_assets_detail)
-                    if (!page.permissionNeeded) {
-                        Row(
-                            Modifier.fillMaxWidth().productFocusRing().toggleable(
-                                value = consent, role = Role.Checkbox, onValueChange = { consent = it },
-                            ).heightIn(min = 48.dp).padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Checkbox(checked = consent, onCheckedChange = null)
-                            Text(stringResource(R.string.product_assets_consent), style = MaterialTheme.typography.bodyLarge)
-                        }
+                progress?.phase == ProductPhase.StatusUnavailable -> ProductProgress(progress, onAction, inline = true)
+                result != null -> ProductResultContent(result, onAction, inline = true)
+                else -> ReviewActions(page, onAction, progress)
+            }
+            val folderEnabled = result == null && progress == null && !page.inspecting
+            val folderButton: (@Composable () -> Unit)? = if (page.packageReview.canBrowseFileLocation) {
+                {
+                    IconButton(
+                        onClick = { onAction(ProductAction.OpenFileLocation) },
+                        modifier = Modifier.productFocusRing(CircleShape),
+                        enabled = folderEnabled,
+                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                    ) {
+                        Icon(painterResource(R.drawable.library_folder), stringResource(R.string.flow_review_open_folder))
                     }
                 }
-                file.relation == ProductRelation.Update -> Text(
-                    stringResource(R.string.product_update_known), style = MaterialTheme.typography.bodyLarge,
-                )
-            }
-
-            if (problem == null) {
-                if (file.assets == ProductAssets.Supported) ProductSupportingText(stringResource(R.string.product_assets_included))
-                if (page.permissionJustGranted) {
-                    Text(
-                        stringResource(R.string.flow_permission_granted),
-                        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                if (page.permissionNeeded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(R.string.decision_permission_title), style = MaterialTheme.typography.titleMedium)
-                        ProductSupportingText(stringResource(R.string.flow_permission_explanation))
-                    }
-                } else ProductSupportingText(stringResource(R.string.flow_review_caution))
-                val actionLabel = when {
-                    page.permissionNeeded -> R.string.product_open_android_settings
-                    appOnly && file.relation == ProductRelation.Update -> R.string.flow_update_without_data
-                    appOnly && file.relation == ProductRelation.Unknown -> R.string.flow_continue_without_data
-                    appOnly -> R.string.product_install_only
-                    file.relation == ProductRelation.Update -> R.string.product_update_app
-                    file.relation == ProductRelation.New -> R.string.product_install_app
-                    else -> R.string.flow_continue_in_android
-                }
-                ProductButton(actionLabel, enabled = page.permissionNeeded || !appOnly || consent) {
-                    if (page.permissionNeeded) onAction(ProductAction.OpenInstallSettings)
-                    else onAction(if (appOnly) ProductAction.InstallWithoutData else ProductAction.Install)
-                }
-                if (appOnly) SecondaryAction(R.string.product_choose_again) { onAction(ProductAction.ChooseFile) }
-            } else {
-                ProductButton(R.string.product_choose_again) { onAction(ProductAction.ChooseFile) }
-            }
+            } else null
+            val showCertificate = result?.reviewFailure != true && (!page.inspecting ||
+                page.packageReview.signerFingerprints.isNotEmpty() &&
+                !(page.packageReview.installedOnDevice && page.packageReview.installedFromPlayStore))
+            PackageDetails(page.packageReview, folderButton, showCertificate = showCertificate)
         }
-
-        Disclosure(R.string.flow_technical_details) { PackageDetails(file) }
     }
 }
 
 @Composable
-private fun ReviewIdentity(file: ProductReview) {
-    val colors = MaterialTheme.colorScheme
-    val scale = LocalDensity.current.fontScale
-    val bidi = BidiFormatter.getInstance(LocalConfiguration.current.locales[0])
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val narrow = maxWidth < 68.dp + 168.dp * scale
-            val content: @Composable () -> Unit = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ProductHeading(file.appLabel)
-                    val format = if (file.format == "APK SET") stringResource(R.string.flow_apk_set) else file.format
-                    val facts = listOfNotNull(
-                        file.version?.let { stringResource(R.string.product_version, it) },
-                        format, fileSize(file.sizeBytes),
-                    ).joinToString(" · ") { bidi.unicodeWrap(it) }
-                    Text(facts, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+private fun ReviewActions(page: ProductPage.Review, onAction: (ProductAction) -> Unit, progress: ProductPage.Progress?) {
+    val file = page.packageReview
+    val idle = progress == null && page.requestedAction == null
+    val uninstallLabel = if (page.requestedAction == ProductAction.UninstallReviewedApp) {
+        R.string.product_uninstalling
+    } else R.string.library_uninstall
+    val checkingPlayStoreArchive = page.inspecting && file.installedOnDevice && file.installedFromPlayStore &&
+        page.requestedAction != ProductAction.Install
+    if (file.installedOnly || checkingPlayStoreArchive) {
+        if (file.systemApp && !file.canOpenApp) return
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!file.systemApp) {
+                ReviewOutlinedAction(uninstallLabel, Modifier.weight(1f), enabled = idle) {
+                    onAction(ProductAction.UninstallReviewedApp)
                 }
             }
-            if (narrow) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PackageIcon(file, 44.dp)
-                    content()
+            if (file.canOpenApp) {
+                ProductButton(R.string.flow_review_open_app, Modifier.weight(1f), enabled = idle) {
+                    onAction(ProductAction.OpenReviewedApp)
+                }
+            }
+        }
+        return
+    }
+    val appOnly = file.assets == ProductAssets.Unsupported
+    val installed = file.hasMatchingInstall || (page.inspecting && file.installedOnDevice)
+    val actionsReady = idle && (!page.inspecting || installed)
+    var consent by rememberSaveable(file.packageName, file.fileName, file.version, file.sizeBytes) { mutableStateOf(false) }
+    val problem = file.problem
+    val uninstall = { onAction(ProductAction.UninstallReviewedApp) }
+    val open = { onAction(ProductAction.OpenReviewedApp) }.takeIf { file.canOpenApp }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        when {
+            problem != null -> ReviewWarning(problem.title(), problem.detail(), error = problem != ProductProblem.PlaySelfUpdate)
+            appOnly -> {
+                ReviewWarning(R.string.product_assets_unsupported_title, R.string.decision_assets_detail)
+                Row(
+                    Modifier.fillMaxWidth().productFocusRing().toggleable(
+                        value = consent, role = Role.Checkbox, onValueChange = { consent = it },
+                        enabled = actionsReady && !page.inspecting,
+                    ).heightIn(min = 48.dp).padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Checkbox(checked = consent, onCheckedChange = null)
+                    Text(stringResource(R.string.product_assets_consent), style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
+
+        if (problem == null) {
+            if (file.assets == ProductAssets.Supported) ProductSupportingText(stringResource(R.string.product_assets_included))
+            val actionLabel = when {
+                appOnly && installed -> R.string.flow_reinstall_without_data
+                appOnly -> R.string.product_install_only
+                installed -> R.string.product_reinstall_app
+                else -> R.string.library_install
+            }
+            val primaryAction = if (appOnly) ProductAction.InstallWithoutData else ProductAction.Install
+            val progressLabel = when {
+                page.inspecting && page.unpackingBundle && (!installed || page.requestedAction == ProductAction.Install) ->
+                    R.string.product_unpacking
+                (progress != null && !progress.confirmationDismissed) || page.requestedAction == ProductAction.Install ->
+                    R.string.product_installing
+                page.inspecting && !installed -> R.string.product_reading_details
+                else -> null
+            }
+            ReviewActionButtons(
+                actionLabel,
+                reinstall = installed,
+                enabled = actionsReady && (!appOnly || consent),
+                secondaryEnabled = actionsReady,
+                progressLabel = progressLabel,
+                uninstallLabel = uninstallLabel,
+                onPrimary = { onAction(primaryAction) },
+                onUninstall = uninstall.takeIf { installed && !file.systemApp },
+                onOpen = open.takeIf { installed },
+            )
+            if (appOnly) SecondaryAction(R.string.product_choose_again) { onAction(ProductAction.ChooseFile) }
+        } else if (problem != ProductProblem.PlaySelfUpdate) {
+            ProductButton(R.string.product_choose_again) { onAction(ProductAction.ChooseFile) }
+        }
+    }
+}
+
+@Composable
+private fun ReviewActionButtons(
+    @StringRes label: Int,
+    reinstall: Boolean,
+    enabled: Boolean,
+    secondaryEnabled: Boolean,
+    @StringRes progressLabel: Int?,
+    @StringRes uninstallLabel: Int,
+    onPrimary: () -> Unit,
+    onUninstall: (() -> Unit)?,
+    onOpen: (() -> Unit)?,
+) {
+    if (!reinstall) {
+        ProductButton(label, enabled = enabled, progressLabel = progressLabel, onClick = onPrimary)
+        return
+    }
+    val installing = progressLabel != null
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val longReinstall = label == R.string.flow_reinstall_without_data
+        val minimumRowWidth = when {
+            onOpen != null && onUninstall != null && longReinstall -> 460.dp
+            onOpen != null && onUninstall != null -> 326.dp
+            longReinstall -> 328.dp
+            else -> 236.dp
+        }
+        val sideBySide = maxWidth >= minimumRowWidth * LocalDensity.current.fontScale
+        val openInRow = onOpen.takeIf { sideBySide }
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!sideBySide && onOpen != null) {
+                ProductButton(R.string.flow_review_open_app, enabled = secondaryEnabled, keepEnabledColors = installing, onClick = onOpen)
+            }
+            if (sideBySide || onOpen != null) {
+                val reinstallWeight = when {
+                    !longReinstall -> 1f
+                    openInRow != null -> 2f
+                    else -> 1.5f
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ReviewOutlinedAction(
+                        label, Modifier.weight(reinstallWeight), enabled = enabled,
+                        progressLabel = progressLabel, onClick = onPrimary,
+                    )
+                    if (onUninstall != null) {
+                        ReviewOutlinedAction(
+                            uninstallLabel, Modifier.weight(1f), enabled = secondaryEnabled,
+                            keepEnabledColors = installing, onClick = onUninstall,
+                        )
+                    }
+                    if (openInRow != null) {
+                        ProductButton(
+                            R.string.flow_review_open_app, Modifier.weight(1f), enabled = secondaryEnabled,
+                            keepEnabledColors = installing, onClick = openInRow,
+                        )
+                    }
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PackageIcon(file, 52.dp)
-                    content()
+                ReviewOutlinedAction(label, enabled = enabled, progressLabel = progressLabel, onClick = onPrimary)
+                if (onUninstall != null) {
+                    ReviewOutlinedAction(uninstallLabel, enabled = secondaryEnabled, keepEnabledColors = installing, onClick = onUninstall)
                 }
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            SelectionContainer { FileName(file.fileName) }
-            file.sourceLabel?.let { source ->
-                Text(stringResource(R.string.decision_source, bidi.unicodeWrap(source)),
-                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ReviewOutlinedAction(
+    @StringRes label: Int,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    keepEnabledColors: Boolean = false,
+    @StringRes progressLabel: Int? = null,
+    onClick: () -> Unit,
+) {
+    val shape = MaterialTheme.shapes.medium
+    val colors = MaterialTheme.colorScheme
+    val canClick = enabled && progressLabel == null
+    val buttonColors = ButtonDefaults.outlinedButtonColors().let {
+        when {
+            progressLabel != null -> it.withInstallingColors()
+            keepEnabledColors -> it.copy(disabledContentColor = it.contentColor)
+            else -> it
+        }
+    }
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).productFocusRing(shape),
+        enabled = canClick,
+        shape = shape,
+        border = BorderStroke(1.dp, if (canClick || keepEnabledColors) colors.outline else colors.outlineVariant),
+        colors = buttonColors,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        if (progressLabel != null) {
+            InstallingButtonContent(label, progressLabel)
+        } else {
+            Text(stringResource(label))
+        }
+    }
+}
+
+@Composable
+internal fun ButtonColors.withInstallingColors(): ButtonColors = copy(
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+)
+
+@Composable
+internal fun InstallingButtonContent(@StringRes label: Int, @StringRes progressLabel: Int) {
+    val previewing = progressLabel == R.string.product_unpacking || progressLabel == R.string.product_reading_details
+    Box(contentAlignment = Alignment.Center) {
+        // Preserve the height of labels that wrap, such as Reinstall without extra data.
+        Text(stringResource(label), Modifier.alpha(0f).clearAndSetSemantics {})
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProductAnimatedSpinner(size = 14.dp, strokeWidth = 2.dp, color = LocalContentColor.current)
+            Text(
+                stringResource(progressLabel),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                maxLines = if (previewing) 1 else Int.MAX_VALUE,
+                overflow = if (previewing) TextOverflow.Ellipsis else TextOverflow.Clip,
+                autoSize = if (previewing) TextAutoSize.StepBased(
+                    minFontSize = 10.sp, maxFontSize = MaterialTheme.typography.labelLarge.fontSize,
+                ) else null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReviewIdentity(file: ProductReview, installedAfterReview: Boolean) {
+    val showFilename = file.fileName.isNotBlank() && file.format != "APK SET" &&
+        !installedAfterReview && !file.installedOnDevice && file.relation != ProductRelation.Update &&
+        file.problem != ProductProblem.SignatureConflict
+    val scale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        val contentInset = productColumnHorizontalPadding + (maxWidth - productColumnMaxWidth).coerceAtLeast(0.dp) / 2
+        val narrow = maxWidth - contentInset * 2 < 68.dp + 168.dp * scale
+        val iconSize = if (narrow) 44.dp else 52.dp
+        val headerModifier = Modifier.fillMaxWidth().padding(horizontal = contentInset)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (narrow) {
+                Column(headerModifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PackageIcon(file, iconSize)
+                    ReviewTitle(file, showFilename)
+                }
+            } else {
+                Row(headerModifier, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PackageIcon(file, iconSize)
+                    ReviewTitle(file, showFilename)
+                }
+            }
+            ReviewFacts(file, iconSize, contentInset)
+            if (file.format == "APK SET" && file.fileName.isNotEmpty()) {
+                SelectionContainer(Modifier.padding(horizontal = contentInset)) { FileName(file.fileName) }
             }
         }
+    }
+}
+
+@Composable
+private fun ReviewTitle(file: ProductReview, showFilename: Boolean) {
+    if (!showFilename) {
+        ProductHeading(file.appLabel)
+        return
+    }
+    var showFullName by rememberSaveable(file.fileName) { mutableStateOf(false) }
+    Text(
+        file.fileName,
+        modifier = Modifier.productFocusRing()
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.library_show_filename)) { showFullName = true }
+            .heightIn(min = 48.dp).wrapContentHeight().semantics { heading() },
+        style = MaterialTheme.typography.headlineMedium.copy(textDirection = TextDirection.Content),
+        maxLines = 1,
+        overflow = TextOverflow.MiddleEllipsis,
+    )
+    if (showFullName) FullTextDialog(R.string.product_file_name, file.fileName) { showFullName = false }
+}
+
+@Composable
+private fun ReviewFacts(file: ProductReview, iconSize: Dp, contentInset: Dp) {
+    val colors = MaterialTheme.colorScheme
+    val dividerColor = colors.outline.copy(alpha = 0.45f)
+    val lightSurface = colors.surface.luminance() >= 0.5f
+    val labelColor = if (lightSurface) Color(0xFFB1B1B3) else colors.onSurfaceVariant
+    val valueColor = colors.packageMetadataColor
+    var versionTruncated by remember(file.version) { mutableStateOf(false) }
+    var showFullVersion by rememberSaveable(file.version) { mutableStateOf(false) }
+    val date = file.addedAtMillis ?: file.modifiedAtMillis
+    val dateLabel = when {
+        file.addedAtMillis != null -> R.string.flow_review_date_added
+        file.modifiedAtMillis != null -> R.string.flow_review_date_last_updated
+        else -> R.string.flow_review_date
+    }
+    val dateFact = Triple(dateLabel, date?.let { localizedFileDate(it) }.orEmpty(), 1.12f)
+    val isLastUpdated = dateLabel == R.string.flow_review_date_last_updated
+    val installedSdk = file.installedMinSdk?.let { "%d".format(LocalConfiguration.current.locales[0], it) }
+    val firstInstalled = file.firstInstalledAtMillis?.let { localizedFileDate(it) }
+    val facts = listOfNotNull(
+        Triple(R.string.flow_review_version, file.version.orEmpty(), 0.75f),
+        Triple(R.string.flow_review_size, file.sizeBytes?.let { fileSize(it) }.orEmpty(), 0.95f),
+        Triple(R.string.flow_minimum_android, file.minSdk?.let { androidRequirement(it) }.orEmpty(), 1.18f),
+        installedSdk?.let { Triple(R.string.flow_review_minimum_sdk, it, 1.14f) },
+        dateFact.takeUnless { isLastUpdated },
+        firstInstalled?.let { Triple(R.string.flow_review_first_installed, it, 1.24f) },
+        dateFact.takeIf { isLastUpdated },
+    )
+    val scrollState = rememberScrollState()
+    val platformFling = ScrollableDefaults.flingBehavior()
+    val fling = remember(platformFling) {
+        object : FlingBehavior {
+            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                val remaining = with(platformFling) { performFling(initialVelocity * REVIEW_FACTS_FLING_SCALE) }
+                return remaining / REVIEW_FACTS_FLING_SCALE
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        val dividerWidth = 1.dp
+        val minimumColumnWidth = 84.dp * LocalDensity.current.fontScale
+        val totalWidthRatio = facts.sumOf { it.third.toDouble() }.toFloat()
+        val centeredWidth = maxWidth - contentInset * 2
+        val fittedColumnWidth = (centeredWidth - dividerWidth * facts.lastIndex) / totalWidthRatio
+        val needsScroll = fittedColumnWidth < minimumColumnWidth
+        val columnWidth = if (!needsScroll) {
+            fittedColumnWidth
+        } else {
+            // Show as many complete fields as space allows, plus half of the next field.
+            var completeWidthRatio = facts.first().third
+            var widthWithPartialField = minimumColumnWidth
+            for (index in 1..facts.lastIndex) {
+                val nextWidthRatio = facts[index].third
+                val previewRatio = completeWidthRatio + nextWidthRatio / 2
+                val dividers = dividerWidth * index
+                if ((centeredWidth - dividers) / previewRatio < minimumColumnWidth) break
+                widthWithPartialField = (maxWidth - contentInset - dividers) / previewRatio
+                completeWidthRatio += nextWidthRatio
+            }
+            widthWithPartialField
+        }
+        val typography = MaterialTheme.typography
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(scrollState, overscrollEffect = null, flingBehavior = fling)
+                .padding(start = contentInset),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            facts.forEachIndexed { index, (label, value, widthRatio) ->
+                if (index > 0) {
+                    VerticalDivider(Modifier.height(26.dp), thickness = dividerWidth, color = dividerColor)
+                }
+                val isVersion = label == R.string.flow_review_version
+                val fieldWidth = columnWidth * widthRatio
+                val textModifier = if (isVersion) Modifier.widthIn(min = iconSize) else Modifier
+                val fieldModifier = if (isVersion) {
+                    Modifier.width(fieldWidth.coerceAtLeast(iconSize))
+                        .padding(end = (fieldWidth - iconSize).coerceIn(0.dp, 6.dp))
+                } else Modifier.widthIn(min = fieldWidth).padding(horizontal = 6.dp)
+                val versionAction = if (isVersion && versionTruncated && file.version != null) {
+                    Modifier.productFocusRing().clickable(
+                        role = Role.Button,
+                        onClickLabel = stringResource(R.string.flow_review_show_full_version),
+                    ) { showFullVersion = true }
+                } else Modifier
+                Column(
+                    modifier = fieldModifier.then(versionAction).semantics(mergeDescendants = true) {},
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = if (isVersion) Alignment.Start else Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        stringResource(label), color = labelColor, style = typography.labelMedium,
+                        modifier = textModifier, textAlign = TextAlign.Center, maxLines = 1,
+                    )
+                    Text(
+                        value, color = valueColor, style = typography.titleSmall,
+                        modifier = textModifier, textAlign = TextAlign.Center, maxLines = 1,
+                        overflow = if (isVersion) TextOverflow.Ellipsis else TextOverflow.Clip,
+                        onTextLayout = if (isVersion) { layout -> versionTruncated = layout.isLineEllipsized(0) } else null,
+                    )
+                }
+            }
+        }
+    }
+    if (showFullVersion && file.version != null) {
+        FullTextDialog(R.string.flow_review_version, file.version) { showFullVersion = false }
     }
 }
 
 @Composable
 private fun PackageIcon(file: ProductReview, size: Dp) {
-    if (file.icon == null) PackageMark(size, packageFileGlyph(file.format))
-    else Image(file.icon, null, Modifier.size(size).clip(MaterialTheme.shapes.medium))
+    if (file.icon == null) {
+        val showBackground = when (file.format) {
+            "APK", "XAPK", "APKM" -> false
+            else -> true
+        }
+        PackageMark(size, packageFileGlyph(file.format), showBackground = showBackground)
+    } else {
+        Image(file.icon, null, Modifier.size(size).clip(MaterialTheme.shapes.medium))
+    }
 }
 
 @Composable
@@ -209,47 +561,397 @@ private fun Disclosure(@StringRes label: Int, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun PackageDetails(file: ProductReview) {
-    val context = LocalContext.current
-    var copied by rememberSaveable(file.packageName, file.fileName) { mutableStateOf(false) }
-    DetailField(R.string.product_package_id, file.packageName)
-    val api = file.minSdk
-    val version = api?.let { androidReleaseNames.getOrNull(it - 1) }
-    val minimum = when {
-        api == null -> stringResource(R.string.product_unknown_value)
-        version != null -> stringResource(R.string.flow_android_version, version, api)
-        else -> stringResource(R.string.flow_android_api, api)
-    }
-    DetailField(R.string.flow_minimum_android, minimum)
-    if (file.splitCount > 0 || file.format == "APK SET") {
-        val count = file.splitCount + 1
-        DetailField(R.string.product_selected_parts, pluralStringResource(R.plurals.flow_apk_count, count, count))
-    }
-    val fingerprints = file.signerFingerprints
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(R.string.product_certificate_fingerprint), style = MaterialTheme.typography.labelLarge)
-        if (fingerprints.isEmpty()) ProductSupportingText(stringResource(R.string.product_unknown_value))
-        else {
-            val clipboardLabel = stringResource(R.string.product_certificate_fingerprint)
-            for (digest in fingerprints) {
-                SelectionContainer {
-                    Text(
-                        digest.chunked(4).joinToString(" "),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
-                    )
-                }
+private fun PackageDetails(
+    file: ProductReview, folderButton: (@Composable () -> Unit)?, showCertificate: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val inline = maxWidth >= 300.dp * LocalDensity.current.fontScale
+        val widthPx = constraints.maxWidth
+        Column {
+            Text(
+                stringResource(R.string.flow_technical_details),
+                modifier = Modifier.padding(top = 18.dp, bottom = 6.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+            )
+            val appName = file.installedAppLabel ?: file.appLabel.takeIf { file.relation == ProductRelation.Update }
+            if (appName != null) {
+                DetailField(R.string.flow_review_app_name, appName, inline)
+            } else if (file.format != "APK SET" && file.fileName.isNotEmpty()) {
+                AdaptiveTechnicalField(R.string.flow_review_file_name, file.fileName, widthPx, allowInline = inline)
             }
-            ProductSupportingText(stringResource(R.string.product_file_provided_identity))
-            TextButton(modifier = Modifier.productFocusRing(), onClick = {
-                context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
-                    clipboard.setPrimaryClip(ClipData.newPlainText(clipboardLabel, fingerprints.joinToString("\n")))
-                    copied = true
-                }
-            }) {
-                Text(stringResource(if (copied) R.string.flow_copied else R.string.flow_copy_fingerprint))
+            file.installSource?.let { source ->
+                DetailField(R.string.flow_review_install_source, stringResource(source.label), inline)
+            }
+            if (file.format != "APK SET" && !file.installedOnly) {
+                DetailField(
+                    R.string.flow_review_file_location,
+                    file.fileLocation.orEmpty(),
+                    inline,
+                    folderButton = folderButton,
+                )
+            }
+            if (file.installedOnly || file.installedFromPlayStore) file.installedBaseApkPath?.let { path ->
+                val label = if (file.installedOnly && file.installedFromPlayStore) R.string.flow_review_file_location
+                    else R.string.flow_review_installed_apk_location
+                val parentPreview = "/data/app".takeIf { path.startsWith("$it/") }
+                DetailField(label, path, inline, parentPreview = parentPreview)
+            }
+            val packageName = file.packageName
+            if (packageName != null) AdaptiveTechnicalField(R.string.product_package_id, packageName, widthPx)
+            if (showCertificate && !file.installedOnly) {
+                TechnicalIdentifier(R.string.product_certificate_fingerprint, file.signerFingerprints)
+            }
+            if (packageName != null && file.installedPermissions != null) {
+                HorizontalDivider(color = colors.outlineVariant)
+                InstalledPermissions(packageName, file.installedPermissions)
             }
         }
     }
+}
+
+@Composable
+private fun AdaptiveTechnicalField(@StringRes label: Int, value: String, widthPx: Int, allowInline: Boolean = true) {
+    val labelText = stringResource(label)
+    val style = MaterialTheme.typography.bodyMedium
+    val measurer = rememberTextMeasurer()
+    val gap = with(LocalDensity.current) { detailColumnSpacing.roundToPx() }
+    val rowWidth = (widthPx - gap).coerceAtLeast(0)
+    val valueWidth = (rowWidth * DETAIL_VALUE_WEIGHT).roundToInt()
+
+    fun fitsOnOneLine(text: String, width: Int): Boolean = !measurer.measure(
+        text, style, maxLines = 1, constraints = Constraints(maxWidth = width),
+    ).hasVisualOverflow
+
+    if (fitsOnOneLine(labelText, rowWidth - valueWidth) && fitsOnOneLine(value, valueWidth)) {
+        DetailField(label, value, inline = allowInline)
+    } else {
+        TechnicalIdentifier(label, listOf(value))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+@Composable
+private fun TechnicalIdentifier(@StringRes label: Int, values: List<String>) {
+    val typography = MaterialTheme.typography
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(label), color = colors.onSurfaceVariant, style = typography.bodyMedium)
+        for (value in values) {
+            SelectionContainer {
+                Text(
+                    value,
+                    color = colors.onSurface,
+                    style = typography.bodySmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailField(
+    @StringRes label: Int,
+    value: String,
+    inline: Boolean,
+    folderButton: (@Composable () -> Unit)? = null,
+    parentPreview: String? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val labelContent: @Composable (Modifier) -> Unit = { modifier ->
+        Text(stringResource(label), modifier, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+    }
+    if (inline) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(detailColumnSpacing),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            labelContent(Modifier.weight(1f - DETAIL_VALUE_WEIGHT))
+            DetailValue(label, value, TextAlign.End, Modifier.weight(DETAIL_VALUE_WEIGHT), folderButton, parentPreview)
+        }
+    } else {
+        Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            labelContent(Modifier)
+            DetailValue(label, value, TextAlign.Start, Modifier.fillMaxWidth(), folderButton, parentPreview)
+        }
+    }
+    HorizontalDivider(color = colors.outlineVariant)
+}
+
+@Composable
+private fun DetailValue(
+    @StringRes label: Int,
+    value: String,
+    alignment: TextAlign,
+    modifier: Modifier,
+    folderButton: (@Composable () -> Unit)?,
+    parentPreview: String?,
+) {
+    if (label == R.string.flow_review_file_location || label == R.string.flow_review_installed_apk_location) {
+        FileLocationValue(label, value, alignment, modifier, folderButton, parentPreview)
+    } else {
+        SelectableDetailValue(value, alignment, modifier, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
+private fun SelectableDetailValue(
+    value: String,
+    alignment: TextAlign,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+) {
+    SelectionContainer(modifier) {
+        Text(value, Modifier.fillMaxWidth(), color = color, style = MaterialTheme.typography.bodyMedium, textAlign = alignment)
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun FileLocationValue(
+    @StringRes label: Int,
+    value: String,
+    alignment: TextAlign,
+    modifier: Modifier,
+    folderButton: (@Composable () -> Unit)?,
+    parentPreview: String?,
+) {
+    val primaryStoragePath = Environment.getExternalStorageDirectory().path
+    val displayPath = if (value == primaryStoragePath || value.startsWith("$primaryStoragePath/")) {
+        stringResource(R.string.flow_review_internal_storage) + value.removePrefix(primaryStoragePath)
+    } else value
+    val folders = displayPath.split('/').filter(String::isNotEmpty)
+    var showLocation by rememberSaveable(value) { mutableStateOf(false) }
+    val hasLocation = folders.isNotEmpty()
+    val showFullLocation = { showLocation = true }
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (hasLocation) {
+            BoxWithConstraints(
+                Modifier.weight(1f).heightIn(min = 48.dp).productFocusRing().clickable(
+                    onClickLabel = stringResource(R.string.flow_review_show_full_location),
+                    role = Role.Button,
+                    onClick = showFullLocation,
+                ),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                val folder = folders.last()
+                val folderStyle = MaterialTheme.typography.bodyMedium
+                val measurer = rememberTextMeasurer()
+                val showParents = folders.size > 1 && !measurer.measure(
+                    folder, folderStyle, maxLines = 1, constraints = Constraints(maxWidth = constraints.maxWidth),
+                ).hasVisualOverflow
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (showParents) {
+                        Text(
+                            parentPreview ?: folders.dropLast(1).joinToString(" › "), Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall, textAlign = alignment,
+                            maxLines = 1, overflow = TextOverflow.StartEllipsis,
+                        )
+                    }
+                    Text(
+                        folder, Modifier.fillMaxWidth(), style = folderStyle, textAlign = alignment,
+                        maxLines = if (showParents) 1 else 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else {
+            SelectableDetailValue(value, alignment, Modifier.weight(1f))
+        }
+        folderButton?.invoke()
+    }
+    if (showLocation) {
+        val clipboard = LocalClipboard.current
+        val scope = rememberCoroutineScope()
+        val locationLabel = stringResource(label)
+        AlertDialog(
+            onDismissRequest = { showLocation = false },
+            title = { Text(locationLabel) },
+            text = { SelectableDetailValue(value, TextAlign.Start, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(locationLabel, value)))
+                            showLocation = false
+                        }
+                    },
+                    modifier = Modifier.productFocusRing(),
+                ) { Text(stringResource(R.string.flow_review_copy_path)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLocation = false }, modifier = Modifier.productFocusRing()) {
+                    Text(stringResource(R.string.product_done))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun InstalledPermissions(packageName: String, permissions: List<InstalledPermission>) {
+    val colors = MaterialTheme.colorScheme
+    val locale = LocalConfiguration.current.locales[0]
+    val granted = permissions.filter { it.granted == true }
+    val count = remember(locale, granted.size) { NumberFormat.getIntegerInstance(locale).format(granted.size) }
+    val permissionCount: @Composable () -> Unit = {
+        Text(count, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+    }
+    if (granted.isEmpty()) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.flow_review_installed_permissions),
+                modifier = Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Box(Modifier.weight(2f), contentAlignment = Alignment.CenterEnd) {
+                Text(
+                    stringResource(if (permissions.isEmpty()) R.string.flow_review_no_permissions
+                        else R.string.flow_review_no_granted_permissions),
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.End,
+                )
+            }
+            permissionCount()
+        }
+        return
+    }
+
+    var expanded by rememberSaveable(packageName) { mutableStateOf(false) }
+    var revealOnOpen by remember(packageName) { mutableStateOf(false) }
+    val firstPermissions = remember(packageName) { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    val expansion = Modifier.animateContentSize(tween(160)) { _, _ ->
+        if (revealOnOpen) {
+            revealOnOpen = false
+            scope.launch { firstPermissions.bringIntoView() }
+        }
+    }
+    Column(expansion) {
+        DisclosureButton(
+            R.string.flow_review_installed_permissions,
+            expanded,
+            onToggle = {
+                expanded = !expanded
+                revealOnOpen = expanded
+            },
+            modifier = Modifier.semantics { heading() },
+            labelStyle = MaterialTheme.typography.titleSmall,
+            chevronAtStart = true,
+            showPressHighlight = false,
+            trailing = permissionCount,
+        )
+        if (!expanded) return@Column
+        Column(Modifier.bringIntoViewRequester(firstPermissions)) {
+            for ((index, permission) in granted.take(2).withIndex()) {
+                if (index > 0) HorizontalDivider(color = colors.outlineVariant)
+                InstalledPermissionRow(packageName, permission, locale)
+            }
+        }
+        for (permission in granted.drop(2)) {
+            HorizontalDivider(color = colors.outlineVariant)
+            InstalledPermissionRow(packageName, permission, locale)
+        }
+    }
+}
+
+@Composable
+private fun InstalledPermissionRow(packageName: String, permission: InstalledPermission, locale: Locale) {
+    val grantedLabel = stringResource(R.string.flow_review_permission_granted)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ResultIcon(
+            ProductOutcome.Installed,
+            modifier = Modifier.semantics { contentDescription = grantedLabel },
+            size = compactResultIconSize,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            PermissionHeading(packageName, permission, locale)
+            Text(
+                permission.name,
+                color = MaterialTheme.colorScheme.packageMetadataColor,
+                style = MaterialTheme.typography.bodySmall,
+            )
+    }
+}
+}
+
+@Composable
+private fun PermissionHeading(packageName: String, permission: InstalledPermission, locale: Locale) {
+    val style = MaterialTheme.typography.bodyMedium
+    val resource = permissionHeadingResource(packageName, permission.name)
+    if (resource != null) {
+        Text(stringResource(resource), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        return
+    }
+
+    val name = permission.name.substringAfterLast('.').replace('_', ' ').trim()
+    val identifierLabel = if (name.any(Char::isLowerCase)) name else name.lowercase(locale)
+    val compactLabel = identifierLabel.asPermissionHeading(locale).ifBlank { stringResource(R.string.flow_permission_fallback) }
+    val reportedLabel = permission.label?.trim()?.asPermissionHeading(locale)?.takeIf(String::isNotEmpty)
+    if (reportedLabel == null || reportedLabel == compactLabel) {
+        Text(compactLabel, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        return
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = constraints.maxWidth
+        val measurer = rememberTextMeasurer()
+        val heading = remember(reportedLabel, compactLabel, style, width, measurer) {
+            val reportedWidth = measurer.measure(reportedLabel, style, maxLines = 1, softWrap = false).size.width
+            if (reportedWidth > width &&
+                measurer.measure(compactLabel, style, maxLines = 1, softWrap = false).size.width < reportedWidth
+            ) compactLabel else reportedLabel
+        }
+        Text(heading, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun String.asPermissionHeading(locale: Locale): String =
+    replaceFirstChar { if (it.isLowerCase()) it.titlecase(locale) else it.toString() }
+
+@StringRes
+private fun permissionHeadingResource(packageName: String, permissionName: String): Int? = when (permissionName) {
+    Manifest.permission.ACCESS_COARSE_LOCATION -> R.string.flow_permission_approximate_location
+    Manifest.permission.ACCESS_FINE_LOCATION -> R.string.flow_permission_precise_location
+    Manifest.permission.ACCESS_BACKGROUND_LOCATION -> R.string.flow_permission_background_location
+    Manifest.permission.ACCESS_NETWORK_STATE -> R.string.flow_permission_network_status
+    Manifest.permission.ACCESS_WIFI_STATE -> R.string.flow_permission_wifi_status
+    Manifest.permission.INTERNET -> R.string.flow_permission_internet_access
+    Manifest.permission.FOREGROUND_SERVICE -> R.string.flow_permission_foreground_service
+    Manifest.permission.FOREGROUND_SERVICE_DATA_SYNC -> R.string.flow_permission_foreground_data_sync
+    Manifest.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK -> R.string.flow_permission_foreground_media
+    Manifest.permission.FOREGROUND_SERVICE_LOCATION -> R.string.flow_permission_foreground_location
+    Manifest.permission.FOREGROUND_SERVICE_CAMERA -> R.string.flow_permission_foreground_camera
+    Manifest.permission.FOREGROUND_SERVICE_MICROPHONE -> R.string.flow_permission_foreground_microphone
+    Manifest.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE -> R.string.flow_permission_connected_device_service
+    Manifest.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION -> R.string.flow_permission_screen_capture_service
+    Manifest.permission.BLUETOOTH_SCAN -> R.string.flow_permission_bluetooth_scan
+    Manifest.permission.BLUETOOTH_CONNECT -> R.string.flow_permission_bluetooth_connect
+    Manifest.permission.BLUETOOTH_ADVERTISE -> R.string.flow_permission_bluetooth_advertise
+    Manifest.permission.NEARBY_WIFI_DEVICES -> R.string.flow_permission_nearby_wifi
+    Manifest.permission.READ_PHONE_STATE -> R.string.flow_permission_phone_state
+    Manifest.permission.READ_PHONE_NUMBERS -> R.string.flow_permission_phone_numbers
+    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED -> R.string.flow_permission_selected_media
+    Manifest.permission.SCHEDULE_EXACT_ALARM, Manifest.permission.USE_EXACT_ALARM -> R.string.flow_permission_exact_alarms
+    Manifest.permission.REQUEST_INSTALL_PACKAGES -> R.string.flow_permission_request_install
+    Manifest.permission.REQUEST_DELETE_PACKAGES -> R.string.flow_permission_request_removal
+    "$packageName.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" -> R.string.flow_permission_private_receivers
+    else -> null
+}
+
+@Composable
+private fun androidRequirement(api: Int): String {
+    val version = androidReleaseNames.getOrNull(api - 1) ?: return stringResource(R.string.flow_android_api, api)
+    return stringResource(R.string.flow_review_android_version, version)
 }
 
 // Android platform release names by API level. Unknown future levels keep their numeric API label.
@@ -258,14 +960,6 @@ private val androidReleaseNames = listOf(
     "3.1", "3.2", "4.0", "4.0.3", "4.1", "4.2", "4.3", "4.4", "4.4W", "5.0", "5.1",
     "6.0", "7.0", "7.1", "8.0", "8.1", "9", "10", "11", "12", "12L", "13", "14", "15", "16", "17",
 )
-
-@Composable
-private fun DetailField(@StringRes label: Int, value: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(stringResource(label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SelectionContainer { Text(value, style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content)) }
-    }
-}
 
 @Composable
 private fun ReviewWarning(@StringRes title: Int, @StringRes detail: Int, error: Boolean = false) {
@@ -286,13 +980,20 @@ private fun ReviewWarning(@StringRes title: Int, @StringRes detail: Int, error: 
 }
 
 @Composable
-private fun SecondaryAction(@StringRes label: Int, onClick: () -> Unit) {
-    TextButton(onClick, Modifier.fillMaxWidth().productFocusRing().heightIn(min = 48.dp)) { Text(stringResource(label)) }
+private fun SecondaryAction(@StringRes label: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    TextButton(onClick, modifier.fillMaxWidth().productFocusRing().heightIn(min = 48.dp)) { Text(stringResource(label)) }
 }
 
 // Keep short status pages balanced while allowing all content to scroll on a short display.
 @Composable
-private fun StatusColumn(spacing: Dp = 24.dp, content: @Composable ColumnScope.() -> Unit) {
+private fun StatusColumn(spacing: Dp = 24.dp, inline: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    if (inline) {
+        Column(
+            Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing),
+            horizontalAlignment = Alignment.CenterHorizontally, content = content,
+        )
+        return
+    }
     BoxWithConstraints(Modifier.widthIn(max = 480.dp).fillMaxSize()) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
@@ -334,17 +1035,7 @@ private fun StatusDetail(@StringRes message: Int, modifier: Modifier = Modifier)
 }
 
 @Composable
-internal fun ProductReading(fileName: String?, onAction: (ProductAction) -> Unit) {
-    StatusColumn {
-        PackageMark(56.dp)
-        StatusHeading(stringResource(R.string.product_reading), fileName = fileName)
-        LinearProgressIndicator(Modifier.widthIn(max = 240.dp).fillMaxWidth())
-        SecondaryAction(R.string.product_cancel) { onAction(ProductAction.Cancel) }
-    }
-}
-
-@Composable
-internal fun ProductProgress(page: ProductPage.Progress, onAction: (ProductAction) -> Unit) {
+internal fun ProductProgress(page: ProductPage.Progress, onAction: (ProductAction) -> Unit, inline: Boolean = false) {
     val waiting = page.phase == ProductPhase.AwaitingConfirmation || page.phase == ProductPhase.Installing
     val unresolved = page.phase == ProductPhase.StatusUnavailable
     val phase = when (page.phase) {
@@ -355,9 +1046,16 @@ internal fun ProductProgress(page: ProductPage.Progress, onAction: (ProductActio
     }
     var cancel by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = page.canCancel && !cancel) { cancel = true }
-    StatusColumn {
-        PackageMark(56.dp)
-        StatusHeading(stringResource(phase), appLabel = page.appLabel)
+    StatusColumn(spacing = if (inline) 8.dp else 24.dp, inline = inline) {
+        if (inline) {
+            Text(
+                stringResource(phase), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.titleMedium,
+            )
+        } else {
+            PackageMark(56.dp)
+            StatusHeading(stringResource(phase), appLabel = page.appLabel)
+        }
         when {
             unresolved -> {
                 val feedback = when {
@@ -367,7 +1065,9 @@ internal fun ProductProgress(page: ProductPage.Progress, onAction: (ProductActio
                 }
                 StatusDetail(feedback, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
-            waiting -> StatusDetail(if (page.canResume) R.string.flow_resume_prompt_detail else R.string.flow_waiting_detail)
+            waiting -> if (!inline || page.canResume) {
+                StatusDetail(if (page.canResume) R.string.flow_resume_prompt_detail else R.string.flow_waiting_detail)
+            }
             else -> {
                 val fraction = page.progress?.takeIf { it.isFinite() && it in 0f..1f }
                 val track = Modifier.widthIn(max = 240.dp).fillMaxWidth()
@@ -399,26 +1099,33 @@ internal fun ProductProgress(page: ProductPage.Progress, onAction: (ProductActio
 }
 
 @Composable
-internal fun ProductResultContent(result: ProductResult, onAction: (ProductAction) -> Unit) {
+internal fun ProductResultContent(result: ProductResult, onAction: (ProductAction) -> Unit, inline: Boolean = false) {
     val outcome = result.outcome
     val problem = result.problem ?: ProductProblem.Unknown
-    StatusColumn(spacing = if (outcome == ProductOutcome.Failed) 16.dp else 24.dp) {
+    StatusColumn(spacing = if (inline) 12.dp else if (outcome == ProductOutcome.Failed) 16.dp else 24.dp, inline = inline) {
         if (outcome == ProductOutcome.Failed) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ResultIcon(outcome, size = 40.dp)
+                if (!inline) ResultIcon(outcome, size = 40.dp)
                 ProductHeading(stringResource(problem.title()), announce = true)
                 ProductSupportingText(stringResource(problem.detail()))
             }
         } else {
-            ResultIcon(outcome)
-            StatusHeading(stringResource(outcome.label()))
+            if (inline) {
+                Text(
+                    stringResource(outcome.label()), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            } else {
+                ResultIcon(outcome)
+                StatusHeading(stringResource(outcome.label()))
+            }
             when (outcome) {
                 ProductOutcome.Partial -> StatusDetail(R.string.product_problem_assets_detail)
                 ProductOutcome.Unknown -> StatusDetail(R.string.flow_terminal_unknown)
                 else -> Unit
             }
         }
-        if (result.appLabel != null || result.fileName != null) ReceiptIdentity(result)
+        if (!inline && (result.appLabel != null || result.fileName != null)) ReceiptIdentity(result)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             when (outcome) {
                 ProductOutcome.Installed -> if (result.canOpenApp) {
@@ -433,7 +1140,8 @@ internal fun ProductResultContent(result: ProductResult, onAction: (ProductActio
                     ProductButton(R.string.product_done) { onAction(ProductAction.Done) }
                     if (result.canRetry) SecondaryAction(R.string.flow_review_again) { onAction(ProductAction.Retry()) }
                 }
-                ProductOutcome.Unknown -> ProductButton(R.string.product_done) { onAction(ProductAction.Done) }
+                ProductOutcome.Unknown, ProductOutcome.Uninstalled ->
+                    ProductButton(R.string.product_done) { onAction(ProductAction.Done) }
                 ProductOutcome.Failed -> {
                     val chooseLabel = when (problem) {
                         ProductProblem.Unreadable -> R.string.flow_find_file
@@ -462,7 +1170,7 @@ internal fun ProductResultContent(result: ProductResult, onAction: (ProductActio
             }
         }
         if (!result.diagnostic.isNullOrBlank() && outcome != ProductOutcome.Canceled) {
-            Disclosure(R.string.flow_technical_details) {
+            Disclosure(if (inline) R.string.flow_diagnostic_code else R.string.flow_technical_details) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.flow_diagnostic_code), style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -496,16 +1204,17 @@ private fun ReceiptIdentity(result: ProductResult) {
 }
 
 @Composable
-internal fun ResultIcon(outcome: ProductOutcome, size: Dp = 72.dp) {
+internal fun ResultIcon(outcome: ProductOutcome, modifier: Modifier = Modifier, size: Dp = 72.dp) {
     val colors = MaterialTheme.colorScheme
     val (icon, ink, paper) = when (outcome) {
         ProductOutcome.Installed -> Triple(Icons.Outlined.Check, colors.onTertiaryContainer, colors.tertiaryContainer)
+        ProductOutcome.Uninstalled -> Triple(Icons.Outlined.Delete, colors.onSurfaceVariant, colors.surfaceContainer)
         ProductOutcome.Partial -> Triple(Icons.Outlined.Warning, colors.onSecondaryContainer, colors.secondaryContainer)
         ProductOutcome.Failed -> Triple(Icons.Outlined.Warning, colors.onErrorContainer, colors.errorContainer)
         ProductOutcome.Canceled -> Triple(Icons.Outlined.Close, colors.onSurfaceVariant, colors.surfaceContainer)
         ProductOutcome.Unknown -> Triple(Icons.Outlined.Info, colors.onSurfaceVariant, colors.surfaceContainer)
     }
-    Surface(color = paper, contentColor = ink, shape = CircleShape) {
+    Surface(modifier = modifier, color = paper, contentColor = ink, shape = CircleShape) {
         Box(Modifier.size(size), contentAlignment = Alignment.Center) {
             Icon(icon, null, Modifier.size(size * 0.5f))
         }
@@ -514,6 +1223,7 @@ internal fun ResultIcon(outcome: ProductOutcome, size: Dp = 72.dp) {
 
 internal fun ProductOutcome.label(): Int = when (this) {
     ProductOutcome.Installed -> R.string.product_app_installed
+    ProductOutcome.Uninstalled -> R.string.product_app_uninstalled
     ProductOutcome.Partial -> R.string.product_partial
     ProductOutcome.Failed -> R.string.product_problem_unknown
     ProductOutcome.Canceled -> R.string.product_install_canceled
@@ -526,7 +1236,7 @@ internal fun ProductProblem.title(): Int = when (this) {
     ProductProblem.TemporaryRead -> R.string.flow_temporary_read
     ProductProblem.Invalid -> R.string.product_problem_invalid
     ProductProblem.Unsupported -> R.string.flow_unsupported
-    ProductProblem.AndroidRejected -> R.string.flow_android_rejected
+    ProductProblem.AndroidRejected, ProductProblem.Downgrade -> R.string.flow_android_rejected
     ProductProblem.TestOnly -> R.string.flow_test_only
     ProductProblem.MismatchedSplits -> R.string.flow_mismatched_parts
     ProductProblem.MissingSplits -> R.string.product_problem_splits
@@ -540,8 +1250,7 @@ internal fun ProductProblem.title(): Int = when (this) {
     ProductProblem.MixedSigners -> R.string.flow_mixed_signers
     ProductProblem.SignatureConflict -> R.string.product_problem_signer
     ProductProblem.PackageConflict -> R.string.product_problem_conflict
-    ProductProblem.Downgrade -> R.string.flow_downgrade
-    ProductProblem.RestrictedUpdate -> R.string.product_problem_restricted
+    ProductProblem.PlaySelfUpdate -> R.string.product_problem_play_self_update
     ProductProblem.Permission -> R.string.product_install_permission_title
     ProductProblem.LegacyBlocked, ProductProblem.PlatformBlocked -> R.string.product_problem_blocked
     ProductProblem.AssetBlocked -> R.string.product_problem_assets
@@ -554,7 +1263,7 @@ private fun ProductProblem.detail(): Int = when (this) {
     ProductProblem.TemporaryRead -> R.string.flow_temporary_read_detail
     ProductProblem.Invalid -> R.string.product_problem_invalid_detail
     ProductProblem.Unsupported -> R.string.flow_unsupported_detail
-    ProductProblem.AndroidRejected -> R.string.flow_android_rejected_detail
+    ProductProblem.AndroidRejected, ProductProblem.Downgrade -> R.string.flow_android_rejected_detail
     ProductProblem.TestOnly -> R.string.flow_test_only_detail
     ProductProblem.MismatchedSplits -> R.string.flow_mismatched_parts_detail
     ProductProblem.MissingSplits -> R.string.product_problem_splits_detail
@@ -568,8 +1277,7 @@ private fun ProductProblem.detail(): Int = when (this) {
     ProductProblem.MixedSigners -> R.string.flow_mixed_signers_detail
     ProductProblem.SignatureConflict -> R.string.product_problem_signer_detail
     ProductProblem.PackageConflict -> R.string.product_problem_conflict_detail
-    ProductProblem.RestrictedUpdate -> R.string.product_problem_restricted_detail
-    ProductProblem.Downgrade -> R.string.flow_downgrade_detail
+    ProductProblem.PlaySelfUpdate -> R.string.product_problem_play_self_update_detail
     ProductProblem.Permission -> R.string.flow_permission_explanation
     ProductProblem.LegacyBlocked -> R.string.flow_legacy_blocked_detail
     ProductProblem.PlatformBlocked -> R.string.product_problem_blocked_detail

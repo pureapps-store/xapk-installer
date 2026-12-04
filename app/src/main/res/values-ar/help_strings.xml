@@ -1,11 +1,11 @@
 <resources>
     <string name="help_quick_title">كيف أثبّت تطبيقًا؟</string>
-    <string name="help_step_choose">اضغط على «اختيار ملف» وحدّد ملف تطبيق من مصدر تثق به.</string>
+    <string name="help_step_choose">افتح «تصفّح المجلدات» واختر ملف تطبيق من مصدر تثق به.</string>
     <string name="help_step_review">تأكّد من اسم التطبيق وإصداره، ثم تابع إلى Android.</string>
     <string name="help_step_confirm">في نافذة Android، اضغط على «تثبيت» أو «تحديث» للتأكيد.</string>
     <string name="help_section_packages">ملفات التطبيقات</string>
     <string name="help_splits_title">كيف أثبّت عدة ملفات APK لتطبيق واحد؟</string>
-    <string name="help_splits">اضغط على «اختيار ملف»، ثم اضغط مطوّلًا على ملف APK الأساسي. حدّد الأجزاء المطابقة من الإصدار نفسه وافتح الملفات معًا.</string>
+    <string name="help_splits">في منتقي الملفات في Android، اضغط مطوّلًا على ملف APK الأساسي. حدّد الأجزاء المطابقة من الإصدار نفسه وافتح الملفات معًا.</string>
     <string name="help_section_installation">التثبيت</string>
     <string name="help_permission_modern">عند ظهور الطلب، اضغط على «فتح إعدادات Android». فعّل «السماح من هذا المصدر» لتطبيق PureApps Installer، ثم عُد لمراجعة الملف.</string>
     <string name="help_rejected_title">لماذا تعذّر التثبيت؟</string>

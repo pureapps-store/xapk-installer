@@ -1,8 +1,14 @@
 <resources>
+    <string name="picker_internal_storage">Internal storage</string>
+    <string name="picker_storage_locations">Storage locations</string>
+    <string name="picker_directory_title">Directory</string>
+    <string name="picker_filter_files">Filter files</string>
+    <string name="picker_files_access_title">Files access</string>
+    <string name="picker_files_access_detail">Allow access to browse folders and find APK, XAPK, APKM, APKS, and APK+ files.</string>
+    <string name="picker_files_access_action">Allow Files access</string>
     <string name="picker_folder_fallback">Selected folder</string>
     <string name="picker_refresh">Refresh folder</string>
     <string name="picker_search">Search by name or format</string>
-    <string name="picker_loading">Reading folder…</string>
     <string name="picker_empty">No package files found</string>
     <string name="picker_empty_detail">Only files directly inside the selected folder are listed.</string>
     <string name="picker_failed">Couldn’t read this folder</string>
@@ -11,14 +17,9 @@
     <string name="picker_size_unknown">Size unavailable</string>
     <string name="picker_partial_empty">No match in the files shown. Choose the file directly in Android.</string>
     <string name="picker_switch_folder">Change folder</string>
-    <string name="picker_folder_action">%1$s, change folder</string>
     <string name="library_show_filename">View full filename</string>
     <string name="library_install">Install</string>
     <string name="library_uninstall">Uninstall</string>
-    <plurals name="library_matching_files">
-        <item quantity="one">%1$d matching file</item>
-        <item quantity="other">%1$d matching files</item>
-    </plurals>
     <plurals name="folder_files_shown">
         <item quantity="one">%1$d file shown</item>
         <item quantity="other">%1$d files shown</item>

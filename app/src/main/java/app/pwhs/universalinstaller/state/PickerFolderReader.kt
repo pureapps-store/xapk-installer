@@ -9,8 +9,10 @@ import android.os.CancellationSignal
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.core.net.toUri
+import app.pwhs.core.install.packageFileFormat
 import app.pwhs.core.install.safeDisplayFileName
 import app.pwhs.universalinstaller.presentation.product.PickerFolderFile
+import app.pwhs.universalinstaller.presentation.product.PickerDirectory
 import app.pwhs.universalinstaller.presentation.product.PickerFolderState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -25,13 +27,13 @@ internal object PickerFolderReader {
     private const val MAX_FILES = 100
     private const val MAX_DOCUMENT_ID = 2048
     private const val TIMEOUT_MS = 4000L
-    private val formats = listOf("APK", "XAPK", "APKS", "APKM")
     private val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
-        Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)
+        Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
     private val querySlots = Semaphore(2)
 
-    suspend fun read(resolver: ContentResolver, tree: Uri): PickerFolderState {
+    suspend fun read(resolver: ContentResolver, tree: Uri, directory: String? = null): PickerFolderState {
         val root = treeId(tree) ?: return failed()
+        val parent = if (directory == null) root else childDocumentId(tree, root, directory) ?: return failed()
         return withTimeoutOrNull(TIMEOUT_MS) {
             suspendCancellableCoroutine { result ->
                 // A remote provider can ignore cancellation. Bound concurrent blocked calls and let the UI return.
@@ -45,7 +47,7 @@ internal object PickerFolderReader {
                     try {
                         if (result.isActive) {
                             val folder = try {
-                                queryFolder(resolver, tree, root, signal)
+                                queryFolder(resolver, tree, parent, signal)
                             } catch (_: RuntimeException) {
                                 failed()
                             }
@@ -62,13 +64,17 @@ internal object PickerFolderReader {
     fun selectedUri(tree: Uri, folder: PickerFolderState, id: String): Uri? {
         val root = treeId(tree) ?: return null
         if (folder.loading || folder.failed || folder.files.none { it.id == id }) return null
+        return childDocumentId(tree, root, id)?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it) }
+    }
+
+    private fun childDocumentId(tree: Uri, root: String, id: String): String? {
         // IDs in the UI are opaque canonical child URIs. Bind the match to this exact tree and authority.
         val child = id.toUri()
         val path = child.pathSegments
         if (path.size != 4 || path[2] != "document") return null
         val documentId = path[3]
         if (!validId(documentId) || documentId == root) return null
-        return DocumentsContract.buildDocumentUriUsingTree(tree, documentId).takeIf { it == child }
+        return documentId.takeIf { DocumentsContract.buildDocumentUriUsingTree(tree, it) == child }
     }
 
     private fun treeId(tree: Uri): String? {
@@ -105,9 +111,11 @@ internal object PickerFolderReader {
         val nameColumn = cursor.getColumnIndex(Document.COLUMN_DISPLAY_NAME)
         val typeColumn = cursor.getColumnIndex(Document.COLUMN_MIME_TYPE)
         val sizeColumn = cursor.getColumnIndex(Document.COLUMN_SIZE)
+        val modifiedColumn = cursor.getColumnIndex(Document.COLUMN_LAST_MODIFIED)
         if (idColumn < 0 || nameColumn < 0 || typeColumn < 0) return failed(label)
 
         val files = linkedMapOf<String, PickerFolderFile>()
+        val directories = linkedMapOf<String, PickerDirectory>()
         var incomplete = cursor.extras?.getBoolean(DocumentsContract.EXTRA_LOADING) == true
         var rows = 0
         while (cursor.moveToNext()) {
@@ -117,33 +125,41 @@ internal object PickerFolderReader {
                 break
             }
             val mime = cursor.string(typeColumn)
-            if (mime == Document.MIME_TYPE_DIR) continue
             val raw = cursor.string(nameColumn)
             if (raw.isNullOrBlank()) {
                 incomplete = true
                 continue
             }
-            val format = formats.firstOrNull { raw.endsWith(".$it", ignoreCase = true) } ?: continue
+            val format = packageFileFormat(raw)
+            if (mime != Document.MIME_TYPE_DIR && format == null) continue
             val id = cursor.string(idColumn)
             if (mime.isNullOrBlank() || id == null || !validId(id) || id == root) {
                 incomplete = true
                 continue
             }
             val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString()
+            val name = safeDisplayFileName(raw) ?: continue
+            if (mime == Document.MIME_TYPE_DIR) {
+                directories.putIfAbsent(uri, PickerDirectory(uri, name))
+                continue
+            }
             if (uri in files) continue
             if (files.size == MAX_FILES) {
                 incomplete = true
                 break
             }
-            val name = safeDisplayFileName(raw) ?: continue
             val size = if (sizeColumn >= 0 && cursor.getType(sizeColumn) == Cursor.FIELD_TYPE_INTEGER) {
                 cursor.getLong(sizeColumn).takeIf { it >= 0 }
             } else null
-            files[uri] = PickerFolderFile(id = uri, name = name, format = format, sizeBytes = size)
+            val modified = if (modifiedColumn >= 0 && cursor.getType(modifiedColumn) == Cursor.FIELD_TYPE_INTEGER) {
+                cursor.getLong(modifiedColumn).takeIf { it > 0 }
+            } else null
+            files[uri] = PickerFolderFile(id = uri, name = name, format = requireNotNull(format), sizeBytes = size, dateMillis = modified)
         }
         val providerError = cursor.extras?.containsKey(DocumentsContract.EXTRA_ERROR) == true
         return PickerFolderState(label = label, files = files.values.toList(), loading = false,
-            failed = providerError && files.isEmpty(), incomplete = incomplete || providerError)
+            failed = providerError && files.isEmpty() && directories.isEmpty(), incomplete = incomplete || providerError,
+            directories = directories.values.toList())
     }
 
     private fun Cursor.string(column: Int): String? =

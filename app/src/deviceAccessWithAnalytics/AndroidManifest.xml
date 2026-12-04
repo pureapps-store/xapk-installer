@@ -6,7 +6,6 @@
         tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" tools:node="replace" />
-    <uses-permission android:name="android.permission.INTERNET" />
     <application android:requestLegacyExternalStorage="true" tools:ignore="ScopedStorage">
         <provider android:name=".state.DevicePackageProvider"
             android:authorities="${applicationId}.device-packages"

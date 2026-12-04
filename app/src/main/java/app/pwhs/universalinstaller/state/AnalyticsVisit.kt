@@ -49,16 +49,15 @@ internal class AnalyticsVisit {
     }
 }
 
-internal fun ProductPage.analyticsScreen(welcome: Boolean = false): AnalyticsScreen = when (this) {
-    is ProductPage.Home -> if (welcome) AnalyticsScreen.WELCOME else AnalyticsScreen.HOME
+internal fun ProductPage.analyticsScreen(): AnalyticsScreen = when (this) {
+    is ProductPage.Home -> AnalyticsScreen.HOME
     is ProductPage.Files -> AnalyticsScreen.FILES
     is ProductPage.History -> AnalyticsScreen.HISTORY
-    is ProductPage.Settings -> AnalyticsScreen.SETTINGS
+    is ProductPage.Settings, is ProductPage.Terms -> AnalyticsScreen.SETTINGS
     ProductPage.Help -> AnalyticsScreen.HELP
     ProductPage.Licenses -> AnalyticsScreen.LICENSES
     is ProductPage.Picker -> AnalyticsScreen.FOLDER
-    is ProductPage.Reading -> AnalyticsScreen.INSPECTION
-    is ProductPage.Review -> AnalyticsScreen.REVIEW
+    is ProductPage.Review -> if (inspecting) AnalyticsScreen.INSPECTION else AnalyticsScreen.REVIEW
     is ProductPage.Progress -> AnalyticsScreen.INSTALL
     is ProductPage.Result -> AnalyticsScreen.RESULT
 }

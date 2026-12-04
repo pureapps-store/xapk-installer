@@ -1,8 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="product_starting_background">#FAFAF7</color>
     <style name="Theme.PureAppsInstaller" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FAFAF7</item>
+        <item name="android:windowBackground">@color/product_starting_background</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:colorAccent">#216443</item>
+    </style>
+    <style name="Theme.PureAppsInstaller.Starting" parent="Theme.PureAppsInstaller">
+        <item name="android:windowBackground">@drawable/product_starting_window</item>
+    </style>
+    <style name="Theme.PureAppsInstaller.Confirmation" parent="Theme.Ackpine.SessionCommitActivity">
+        <item name="android:progressBarStyle">@style/Widget.PureAppsInstaller.ConfirmationProgress</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+    <style name="Widget.PureAppsInstaller.ConfirmationProgress" parent="android:style/Widget.DeviceDefault.ProgressBar">
+        <item name="android:alpha">0</item>
     </style>
 </resources>

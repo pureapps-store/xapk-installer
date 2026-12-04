@@ -1,17 +1,17 @@
 # PureApps Installer analytics
 
-PureApps Installer reports opt-in analytics to the existing `pureapps.com` Plausible site. Release builds use the same collector as the website at `https://analytics.softsynk.com/api/event`. The Android app sends native Events API requests. Installation works offline and analytics starts off. Debug and QA builds omit Internet permission until a separate test destination is configured. [Mobile Events API](https://plausible.io/docs/events-api#tracking-mobile-apps)
+PureApps Installer reports opt-in analytics to the existing `pureapps.com` Plausible site. Release builds use the same collector as the website at `https://analytics.softsynk.com/api/event`. The Android app sends native Events API requests. Installation works offline and analytics starts off. Debug and QA builds need a separate test destination to offer analytics. All builds use Internet permission for the in-app Terms of Service. [Mobile Events API](https://plausible.io/docs/events-api#tracking-mobile-apps)
 
 ## Event catalog
 
-Each row names the value sent to Plausible. The same event can have different outcomes. Every request includes a fixed screen path, the PureApps version, and the custom property `xapk-installer-app` with the string value `true`. Optional fields are omitted when the app lacks a reliable value.
+Each row names the value sent to Plausible. The same event can have different outcomes. Every request includes a fixed screen path, the PureApps Installer version, and the custom property `xapk-installer-app` with the string value `true`. Optional fields are omitted when the app lacks a reliable value.
 
 | Event | What one occurrence means | Additional properties |
 | --- | --- | --- |
 | `App Open` | A visible, consented visit begins. The first participating open after opt-in is distinguished from a later return. Launch, file-open and share entry points can be distinguished. Rotation, recomposition and the normal return from a system picker or native confirmation are part of the existing visit. | `outcome`, `source` |
 | `First Visit Activated` | The first participating visit reaches one full installation. Only the first such success in that visit qualifies. Partial installs, cancellations and later visits do not qualify. | `format`, `source` |
 | `pageview` | A logical screen becomes visible during a participating visit. Plausible treats this as a pageview; no custom goal is needed. | — |
-| `Picker Opened` | PureApps requests Android’s file or folder picker. | `source` |
+| `Picker Opened` | PureApps Installer requests Android’s file or folder picker. | `source` |
 | `Picker Canceled` | The requested picker returns without a selection. | `source` |
 | `Selection Rejected` | The selected files or external handoff failed an intake check before inspection could start. Reasons are coarse categories. | `reason` |
 | `Inspection Started` | A selection enters package inspection. The source distinguishes files received from another app, a system document selection, a folder, the library and a retry. | `source` |
@@ -26,7 +26,7 @@ Each row names the value sent to Plausible. The same event can have different ou
 | `Install Finished` | The app records its terminal result: installed, partial, canceled, failed or unknown. Partial means the APK was installed with outstanding expansion data. Unknown means a definitive result was unavailable. | `format`, `outcome`, `reason`, `source`, `duration` |
 | `Retry Selected` | The user chooses to retry from a result or history. | — |
 | `Recovery Selected` | The user chooses to resume or check the status of an outstanding install. | — |
-| `Installed App Open Requested` | The user requests opening the installed app. PureApps cannot observe how long that app was used. | — |
+| `Installed App Open Requested` | The user requests opening the installed app. PureApps Installer cannot observe how long that app was used. | — |
 | `Search Used` | A search interaction begins in the file library or selected folder. The query stays on the device. | — |
 | `Sort Changed` | The user changes the order of the selected-file library. | — |
 | `Share Requested` | The app requests the Android share sheet for an original file. The receiving app and final share result are outside this measurement. | `format` |
@@ -35,14 +35,14 @@ Each row names the value sent to Plausible. The same event can have different ou
 | `History Cleared` | The user completes the clear-history action. | — |
 | `Help Answer Opened` | An FAQ answer is explicitly expanded. The source identifies the Packages, Installation or History group. | `source` |
 
-Native screen views use the configured site hostname and the fixed path prefix `/android/installer`. For example, the release reports package review as `https://pureapps.com/android/installer/review` in the event payload. Top Pages shows `/android/installer/review`. The 12 screen suffixes are `/welcome`, `/home`, `/files`, `/history`, `/settings`, `/help`, `/licenses`, `/folder`, `/inspection`, `/review`, `/install` and `/result`. Android-owned screens do not produce PureApps pageviews. [Typed event and screen definitions](../app/src/main/java/app/pwhs/universalinstaller/analytics/AnalyticsEvent.kt)
+Native screen views use the configured site hostname and the fixed path prefix `/android/installer`. For example, the release reports package review as `https://pureapps.com/android/installer/review` in the event payload. Top Pages shows `/android/installer/review`. The 11 screen suffixes are `/home`, `/files`, `/history`, `/settings`, `/help`, `/licenses`, `/folder`, `/inspection`, `/review`, `/install` and `/result`. First launch uses `/home`. Earlier builds also reported `/welcome`. Android-owned screens do not produce PureApps Installer pageviews. [Typed event and screen definitions](../app/src/main/java/app/pwhs/universalinstaller/analytics/AnalyticsEvent.kt)
 
 ### Event properties
 
 | Property | Allowed values or source |
 | --- | --- |
 | `xapk-installer-app` | Fixed string `true` on all 25 custom events and all screen pageviews. Use this key to filter app traffic in the shared site. |
-| `version` | PureApps build version. Android major version is conveyed in the HTTP user-agent. |
+| `version` | PureApps Installer build version. Android major version is conveyed in the HTTP user-agent. |
 | `format` | `apk`, `xapk`, `apks`, `apkm`, `apk_set`. |
 | `outcome` | `first_open`, `return_open`, `ready`, `blocked`, `granted`, `denied`, `installed`, `partial`, `failed`, `canceled`, `unknown`. |
 | `reason` | `access`, `file_changed`, `session_busy`, `format`, `splits`, `signature`, `downgrade`, `device`, `storage`, `size`, `policy`, `extra_data`, `other`. |
@@ -92,7 +92,7 @@ The production destination is configured in source. Confirm a consented producti
 
 Install a configured QA build on a clean test device. Open the app and navigate with analytics off. Enable analytics explicitly, open Help, and complete a synthetic XAPK installation. Confirm an open, screen views and a successful installation in the **test** dashboard. Turn analytics off, relaunch and repeat. Check that the reporting stops and installation still works offline. Plausible may return HTTP 202 for dropped events. Inspect its dropped-event header in controlled diagnostics and confirm the event is visible with the app filter applied. [Events API debugging](https://plausible.io/docs/events-api#debugging)
 
-Audit the packaged manifest with `scripts/check-product-manifest.py`. The default audit expects analytics off. For a configured build use `--analytics on`. Release automation reads the expected mode from `:app:printReleaseAnalyticsMode` and audits both the final APK and bundle against it. The audit checks both the build marker and the Internet permission.
+Audit the packaged manifest with `scripts/check-product-manifest.py`. The default audit expects analytics off. For a configured build use `--analytics on`. Release automation reads the expected mode from `:app:printReleaseAnalyticsMode` and audits both the final APK and bundle against it. The audit checks the analytics build marker and the Internet permission required for Terms of Service.
 
 ## Interpreting reports
 

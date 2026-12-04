@@ -81,12 +81,29 @@ class PickerFolderReaderTest {
         assertEquals(listOf("Pocket.Apk", "Pocket.xApK", "Splits.apks", "More.apkm"), state.files.map { it.name })
         assertEquals(listOf("APK", "XAPK", "APKS", "APKM"), state.files.map { it.format })
         assertEquals(listOf(null, null, 72L, 19L), state.files.map { it.sizeBytes })
+        assertEquals(listOf("Unopened.apk"), state.directories.map { it.name })
         assertEquals(2, provider.queries.size)
         assertTrue(provider.opens.isEmpty())
         val selected = requireNotNull(PickerFolderReader.selectedUri(tree, state, state.files.first().id))
         assertEquals(opaque, DocumentsContract.getDocumentId(selected))
         assertArrayEquals(FIXTURE_BYTES, resolver.openInputStream(selected)!!.use { it.readBytes() })
         assertEquals(listOf(selected), provider.opens)
+    }
+
+    @Test
+    fun readsChildDirectoryWithinTheGrantedTreeAndRejectsAnUnrelatedTree() = runBlocking {
+        val child = DocumentsContract.buildDocumentUriUsingTree(tree, "nested/folder")
+        val provider = FolderFixture {
+            rows().apply { addRow(arrayOf<Any?>("package", "Reader.apk", "application/zip", 8)) }
+        }
+        val resolver = resolverFor(provider)
+        assertEquals(listOf("Reader.apk"), PickerFolderReader.read(resolver, tree, child.toString()).files.map { it.name })
+        assertTrue(DocumentsContract.buildChildDocumentsUriUsingTree(tree, "nested/folder") in provider.queries)
+        val forged = DocumentsContract.buildDocumentUriUsingTree(
+            DocumentsContract.buildTreeDocumentUri("fixture.local", "different-root"), "nested/folder",
+        )
+        assertTrue(PickerFolderReader.read(resolver, tree, forged.toString()).failed)
+        assertEquals(2, provider.queries.size)
     }
 
     @Test
@@ -189,9 +206,11 @@ class PickerFolderReaderTest {
             queries.add(uri)
             val rootId = DocumentsContract.getTreeDocumentId(tree)
             return when (uri) {
-                DocumentsContract.buildDocumentUriUsingTree(tree, rootId) ->
+                DocumentsContract.buildDocumentUriUsingTree(tree, rootId),
+                DocumentsContract.buildDocumentUriUsingTree(tree, "nested/folder") ->
                     MatrixCursor(arrayOf(Document.COLUMN_DISPLAY_NAME)).apply { addRow(arrayOf<Any?>("Fixture folder")) }
-                DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId) -> children(cancellationSignal)
+                DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId),
+                DocumentsContract.buildChildDocumentsUriUsingTree(tree, "nested/folder") -> children(cancellationSignal)
                 else -> error("Unexpected nested query")
             }
         }

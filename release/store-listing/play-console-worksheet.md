@@ -22,7 +22,7 @@ Draft for owner review. Record the approved entry for each field before submissi
 
 ## Request install packages permission
 
-The product receives app packages from a folder the user explicitly authorizes in Android, the single-document picker, Open with, or Share. A tap on a package inside the PureApps folder browser selects that file for review. Users can find their selected files again, share the original, or export a copy. The app prepares an installation only after the user reviews the package and explicitly chooses to install. Android presents the confirmation and installation result.
+The product receives app packages from a folder the user explicitly authorizes in Android, the single-document picker, Open with, or Share. A tap on a package inside the PureApps Installer folder browser selects that file for review. Users can find their selected files again, share the original, or export a copy. The app prepares an installation only after the user reviews the package and explicitly chooses to install. Android presents the confirmation and installation result.
 
 Use the permission declaration to describe these concrete actions with the final build’s screenshots or recordings. Review the permission use and disclosure against the actual merged manifest. Play makes the eligibility determination. [Request install packages permission](https://support.google.com/googleplay/android-developer/answer/12085295)
 

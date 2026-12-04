@@ -12,6 +12,7 @@ INSTALL_CONFIRMATION = (
     "ru.solrudev.ackpine.impl.installer.activity.SessionBasedInstallConfirmationActivity"
 )
 DEVICE_PROVIDER = "app.pwhs.universalinstaller.state.DevicePackageProvider"
+INSTALLED_APK_PROVIDER = "app.pwhs.universalinstaller.state.InstalledApkProvider"
 PRIVATE_COMPONENTS = {
     ("activity", INSTALL_CONFIRMATION),
     ("receiver", INSTALL_RECEIVER),
@@ -44,9 +45,7 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off", device_a
     if configured != (analytics == "on"):
         problems.append(f"analytics configuration differs from expected mode: {analytics}")
     internet = "android.permission.INTERNET"
-    allowed = {install_permission, uninstall_permission, private_permission}
-    if configured:
-        allowed.add(internet)
+    allowed = {install_permission, uninstall_permission, private_permission, internet}
     declarations = {
         element.get(android("name")): element
         for element in root
@@ -62,8 +61,8 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off", device_a
             problems.append("legacy read permission must end at Android 10")
     if not {install_permission, uninstall_permission} <= permissions or not permissions <= allowed:
         problems.append(f"unexpected permissions: {sorted(permissions - allowed)}")
-    if configured != (internet in permissions):
-        problems.append("Internet permission must match the configured Plausible build")
+    if internet not in permissions:
+        problems.append("Internet permission is required for the in-app Terms of Service")
     for permission in root.findall("permission"):
         if (permission.get(android("name")) != private_permission or
                 permission.get(android("protectionLevel")) not in {"signature", "0x00000002", "0x2"}):
@@ -115,6 +114,12 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off", device_a
                     component.get(android("authorities")) != f"{package}.device-packages"):
                 problems.append("unexpected device package provider configuration")
             continue
+        elif key == ("provider", INSTALLED_APK_PROVIDER):
+            if (component.get(android("exported")) != "false" or
+                    component.get(android("grantUriPermissions")) != "true" or
+                    component.get(android("authorities")) != f"{package}.installed-apks"):
+                problems.append("unexpected installed APK provider configuration")
+            continue
         elif key not in PRIVATE_COMPONENTS or component.get(android("exported")) != "false":
             problems.append(f"unexpected component: {key}")
         if component.tag == "provider" and component.get(android("authorities")) != f"{package}.androidx-startup":
@@ -125,6 +130,8 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off", device_a
 
     if device_access and ("provider", DEVICE_PROVIDER) not in seen:
         problems.append("device package provider is missing")
+    if ("provider", INSTALLED_APK_PROVIDER) not in seen:
+        problems.append("installed APK provider is missing")
 
     entry = next((node for node in app.findall("activity") if node.get(android("name")) == LAUNCHER), None)
     if entry is not None:
@@ -133,15 +140,21 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off", device_a
             "application/vnd.android.package-archive", "application/xapk-package-archive",
             "application/x-xapk", "application/apks", "application/vnd.apkm",
         }
+        download_mimes = {"application/octet-stream", "application/zip", "application/x-zip-compressed"}
         for intent_filter in entry.findall("intent-filter"):
             actions = {action.get(android("name")) for action in intent_filter.findall("action")}
             if len(actions) != 1 or not actions <= allowed_actions:
                 problems.append(f"unexpected entry action: {actions}")
-            for data in intent_filter.findall("data"):
+            data_elements = intent_filter.findall("data")
+            schemes = {data.get(android("scheme")) for data in data_elements} - {None}
+            allowed_mimes = package_mimes
+            if actions == {"android.intent.action.VIEW"} and schemes == {"content"}:
+                allowed_mimes = package_mimes | download_mimes
+            for data in data_elements:
                 scheme = data.get(android("scheme"))
                 mime = data.get(android("mimeType"))
-                if scheme not in {None, "content"} or mime not in {None, *package_mimes}:
-                    problems.append("entry exposes a non-package MIME or a non-content scheme")
+                if scheme not in {None, "content"} or mime not in {None, *allowed_mimes}:
+                    problems.append("entry exposes an unexpected MIME or scheme")
     return problems
 
 

@@ -15,7 +15,7 @@ The copy and artwork are prepared for owner approval. Confirm each listing claim
 | Play icon | Charcoal PureApps mark with a green corner on a light gray square. |
 | Feature graphic | “Review before you install.” beside a green folder holding a cream document with a four-square app symbol. |
 
-The Play icon uses the original PureApps Portal mark supplied for release on the light gray launcher tile. Android Studio’s [store icon](../../app/src/main/ic_launcher-playstore.png) is the same PNG. The feature graphic pairs the approved wordmark and headline with the [Welcome illustration](../../app/src/main/res/drawable-nodpi/welcome_folder.webp). The editable SVG embeds a lossless transparent PNG of the illustration.
+The Play icon uses the original PureApps Portal mark supplied for release on the light gray launcher tile. Android Studio’s [store icon](../../app/src/main/ic_launcher-playstore.png) is the same PNG. The feature graphic pairs the approved wordmark and headline with the folder illustration. The editable SVG embeds a lossless transparent PNG of the illustration. [Folder illustration](graphics/welcome_folder.webp)
 
 ## App captures
 

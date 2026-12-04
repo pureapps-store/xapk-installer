@@ -2,6 +2,8 @@ package app.pwhs.universalinstaller.presentation.product
 
 import android.os.Build
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -36,6 +38,7 @@ import app.pwhs.universalinstaller.analytics.ProductAnalytics
 import java.text.NumberFormat
 
 private val steps = listOf(R.string.help_step_choose, R.string.help_step_review, R.string.help_step_confirm)
+private val helpCardInset = 16.dp
 
 private data class HelpSection(@StringRes val title: Int, val topic: AnalyticsSource, val questions: List<Pair<Int, Int>>)
 
@@ -108,16 +111,31 @@ private fun QuickStart(modifier: Modifier) {
 @Composable
 private fun Questions(expanded: Int, onToggle: (Int) -> Unit, modifier: Modifier) {
     val analytics = ProductAnalytics.get(LocalContext.current)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
         sections.forEach { (section, topic, questions) ->
-            Column {
-                Text(stringResource(section), Modifier.padding(bottom = 6.dp).semantics { heading() },
-                    style = MaterialTheme.typography.titleLarge)
-                questions.forEach { (question, answer) ->
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    HelpQuestion(question, answer, expanded == question) {
-                        if (expanded != question) analytics.track(AnalyticsEvent.HELP_ANSWER, AnalyticsScreen.HELP, source = topic)
-                        onToggle(question)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.outlineVariant),
+            ) {
+                Column {
+                    Text(
+                        stringResource(section),
+                        Modifier.fillMaxWidth().background(colors.surfaceContainerLow)
+                            .semantics { heading() }.padding(horizontal = helpCardInset, vertical = 12.dp),
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    HorizontalDivider(color = colors.outlineVariant)
+                    questions.forEachIndexed { index, (question, answer) ->
+                        if (index > 0) {
+                            HorizontalDivider(Modifier.padding(horizontal = helpCardInset), color = colors.outlineVariant)
+                        }
+                        HelpQuestion(question, answer, expanded == question) {
+                            if (expanded != question) analytics.track(AnalyticsEvent.HELP_ANSWER, AnalyticsScreen.HELP, source = topic)
+                            onToggle(question)
+                        }
                     }
                 }
             }
@@ -130,12 +148,17 @@ private fun HelpQuestion(@StringRes question: Int, @StringRes answer: Int, expan
     val requester = remember { BringIntoViewRequester() }
     var revealOnOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().bringIntoViewRequester(requester)) {
-        DisclosureButton(question, expanded, onToggle = {
-            revealOnOpen = !expanded
-            onToggle()
-        })
+        DisclosureButton(
+            question, expanded,
+            onToggle = {
+                revealOnOpen = !expanded
+                onToggle()
+            },
+            showPressHighlight = false,
+            horizontalPadding = helpCardInset,
+        )
         if (expanded) {
-            Text(stringResource(answer), Modifier.padding(bottom = 16.dp),
+            Text(stringResource(answer), Modifier.padding(start = helpCardInset, end = helpCardInset, bottom = 16.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             LaunchedEffect(Unit) {
                 if (revealOnOpen) {
