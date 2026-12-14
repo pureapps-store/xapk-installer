@@ -251,6 +251,56 @@ internal object DevicePackageFiles {
         return resolve(context, uri(context, file))
     }
 
+    /** Read only the location of the selected system MediaStore item, never search by filename. */
+    fun mediaDirectory(context: Context, source: Uri): String? {
+        if (source.scheme != ContentResolver.SCHEME_CONTENT) return null
+        val media = when {
+            source.authority == MediaStore.AUTHORITY -> source
+            source.authority == "downloads" || source.authority == "com.android.providers.downloads.documents" -> source
+            Build.VERSION.SDK_INT >= 29 && source.authority == "com.android.providers.media.documents" ->
+                runCatching { MediaStore.getMediaUri(context, source) }.getOrNull()
+            else -> null
+        } ?: return null
+        val item = media.pathSegments
+        val supportedItem = when (media.authority) {
+            MediaStore.AUTHORITY -> item.size >= 3 && item.first() !in setOf("internal", "picker") &&
+                item.last().toLongOrNull() != null
+            "downloads" -> item.size == 2 && item.first() in setOf("my_downloads", "all_downloads", "public_downloads") &&
+                item.last().toLongOrNull() != null
+            "com.android.providers.downloads.documents" -> DocumentsContract.isDocumentUri(context, media)
+            else -> false
+        }
+        if (!supportedItem) return null
+
+        val roots = roots(context)
+        val resolver = context.contentResolver
+        fun read(vararg columns: String): List<String?>? = runCatching {
+            resolver.query(media, columns, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val values = columns.map { column ->
+                    cursor.getColumnIndex(column).takeIf { it >= 0 }?.let(cursor::getString)
+                }
+                values.takeUnless { cursor.moveToNext() }
+            }
+        }.getOrNull()
+        // The provider may withhold absolute paths; use its volume and relative directory instead.
+        read(MediaStore.MediaColumns.DATA)?.firstOrNull()?.let { path ->
+            sharedPackageDirectory(path, roots)?.let { return it }
+        }
+        if (Build.VERSION.SDK_INT < 29) return null
+        val values = read(MediaStore.MediaColumns.VOLUME_NAME, MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.DISPLAY_NAME) ?: return null
+        val (volume, directory, name) = values
+        val storage = context.getSystemService(StorageManager::class.java)
+        val root = roots.firstOrNull { root ->
+            val mounted = storage.getStorageVolume(root)
+            volume != null && (if (mounted?.isPrimary == true || root == primaryStorage)
+                volume == MediaStore.VOLUME_EXTERNAL_PRIMARY
+            else mounted?.uuid?.equals(volume, ignoreCase = true) == true)
+        } ?: return null
+        return sharedPackageDirectoryFromMetadata(root, directory, name)
+    }
+
     private fun storageDocumentUri(context: Context, file: File, target: File, roots: List<File>): Uri? {
         val storage = context.getSystemService(StorageManager::class.java)
         val volume = storage.getStorageVolume(file) ?: return null
@@ -261,6 +311,24 @@ internal object DevicePackageFiles {
     }
 
     private fun authority(context: Context) = "${context.packageName}.device-packages"
+}
+
+internal fun isMediaLocationSource(uri: Uri): Boolean = uri.authority in setOf(
+    MediaStore.AUTHORITY, "com.android.providers.media.documents", "com.android.providers.downloads.documents", "downloads",
+)
+
+internal fun sharedPackageDirectory(path: String, roots: List<File>): String? {
+    val file = File(path)
+    if (!file.isAbsolute || path.any(Char::isISOControl) || path.split('/').any { it == "." || it == ".." } || packageExtension(file) == null) return null
+    val normalized = canonical(file) ?: return null
+    // Only public shared storage; use the same exclusions as the internal directory browser.
+    return normalized.parent?.takeIf { roots.any { root -> allowedRelativePath(root, normalized) } }
+}
+
+internal fun sharedPackageDirectoryFromMetadata(root: File, relativePath: String?, name: String?): String? {
+    if (relativePath == null || name.isNullOrBlank() || '/' in name || name == "." || name == ".." ||
+        relativePath.startsWith('/') || relativePath.split('/').any { it == "." || it == ".." }) return null
+    return sharedPackageDirectory(File(File(root, relativePath), name).path, listOf(root))
 }
 
 internal fun mediaDateMillis(seconds: Long): Long? =

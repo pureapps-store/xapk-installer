@@ -7,10 +7,10 @@
     <string name="apps_show_apks">عرض ملفات APK</string>
     <string name="apps_permission_allowed">مسموح</string>
     <string name="device_access_title">الوصول إلى الملفات</string>
-    <string name="device_access_explanation">يبحث فقط عن ملفات APK وXAPK وAPKM وAPK+ وAPKS.</string>
+    <string name="device_access_explanation">يبحث عن APK والحزم فقط.</string>
     <string name="device_access_grant">السماح بالوصول إلى الملفات</string>
     <string name="install_access_title">المصادر غير المعروفة</string>
-    <string name="install_access_explanation">يسمح لأندرويد بتثبيت حزم التطبيقات التي تختارها.</string>
+    <string name="install_access_explanation">يسمح بتثبيت التطبيقات.</string>
     <string name="install_access_grant">السماح بالتثبيت</string>
     <string name="device_access_loading">جارٍ تحديث الملفات</string>
     <string name="device_access_scanning">جارٍ البحث عن ملفات التطبيقات…</string>

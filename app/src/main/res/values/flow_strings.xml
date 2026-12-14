@@ -13,6 +13,7 @@
     <string name="product_install_source_system">Android system</string>
     <string name="product_install_source_unknown">Unknown source</string>
     <string name="flow_review_file_location">File location</string>
+    <string name="flow_review_location_unavailable">Folder unavailable</string>
     <string name="flow_review_installed_apk_location">Installed APK location</string>
     <string name="flow_review_show_full_location">Show full location</string>
     <string name="flow_review_copy_path">Copy path</string>

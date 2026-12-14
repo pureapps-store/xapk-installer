@@ -2,6 +2,7 @@ package app.pwhs.universalinstaller.state
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
@@ -9,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.FileObserver
+import android.provider.MediaStore
 import android.view.ContextThemeWrapper
 import android.widget.ProgressBar
 import androidx.lifecycle.SavedStateHandle
@@ -143,6 +145,31 @@ class ProductStartupTest {
         } finally {
             model.viewModelScope.coroutineContext.job.cancelAndJoin()
             child.delete()
+        }
+    }
+
+    @Test
+    fun mediaStoreDownloadUsesActualContainingFolder() {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val resolver = application.contentResolver
+        val relative = "Download/PureAppsLocation-${UUID.randomUUID()}/"
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "Fixture.apk")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
+        }
+        val uri = checkNotNull(resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values))
+        try {
+            resolver.openOutputStream(uri)?.use { it.write(byteArrayOf(1, 2, 3)) }
+            val expected = File(DevicePackageFiles.primaryStorage, relative).canonicalPath
+            assertEquals(expected, DevicePackageFiles.mediaDirectory(application, uri))
+            if (DevicePackageFiles.hasAccess(application)) {
+                val breadcrumbs = checkNotNull(DevicePackageFiles.directoryBreadcrumbs(application, expected))
+                assertEquals(listOf("Internal storage", "Download", File(expected).name), breadcrumbs.map { it.name })
+            }
+        } finally {
+            resolver.delete(uri, null, null)
         }
     }
 

@@ -1,4 +1,11 @@
 <resources>
+    <string name="home_install_title">تثبيت ملفات XAPK</string>
+    <string name="home_install_subtitle">ثبّت ملفات APK وحزم التطبيقات من جهازك.</string>
+    <string name="home_select_xapk">اختيار ملف XAPK</string>
+    <string name="home_how_it_works">طريقة العمل</string>
+    <string name="home_step_select">اختيار</string>
+    <string name="home_step_review">مراجعة</string>
+    <string name="home_step_install">تثبيت</string>
     <string name="home_browse_apps">تصفّح التطبيقات</string>
     <string name="home_browse_directory">تصفّح المجلدات</string>
     <string name="home_storage">نظرة عامة على التخزين</string>
@@ -19,6 +26,21 @@
     <string name="product_view_play_store">عرض على متجر Play</string>
     <string name="product_rate_title">قيّم PureApps Installer</string>
     <string name="product_rate_message">شارك تجربتك على Google Play. يساعدنا تقييمك على تحسين PureApps Installer.</string>
+    <string name="product_rating_close">إغلاق التقييم</string>
+    <string name="product_rating_question">كيف كانت تجربتك؟</string>
+    <string name="product_rating_help">تساعدنا ملاحظاتك على التحسين.</string>
+    <string name="product_rating_submit">إرسال الملاحظات</string>
+    <string name="product_rating_thanks">شكرًا على ملاحظاتك</string>
+    <string name="product_rating_local_confirmation">تم حفظ تقييمك على هذا الجهاز.</string>
+    <string name="product_rating_play_store">قيّم على Google Play</string>
+    <plurals name="product_rating_star_count">
+        <item quantity="zero">%1$d نجوم</item>
+        <item quantity="one">%1$d نجمة</item>
+        <item quantity="two">%1$d نجمتان</item>
+        <item quantity="few">%1$d نجوم</item>
+        <item quantity="many">%1$d نجمة</item>
+        <item quantity="other">%1$d نجمة</item>
+    </plurals>
     <string name="product_not_now">ليس الآن</string>
     <string name="product_settings_rate">قيّم</string>
     <string name="product_settings_share">مشاركة</string>
@@ -92,6 +114,7 @@
     <string name="product_problem_unknown">لم يكتمل التثبيت</string>
     <string name="product_problem_unknown_detail">راجع الملف وتوافقه مع جهازك قبل إعادة المحاولة.</string>
     <string name="product_status_unknown">حالة التثبيت غير متاحة</string>
+    <string name="product_library">المكتبة</string>
     <string name="product_apps">التطبيقات</string>
     <string name="product_apks">ملفات APK</string>
     <string name="product_no_matching_files">لا توجد ملفات مطابقة</string>

@@ -142,7 +142,7 @@ internal fun ProductReviewContent(
             val showCertificate = result?.reviewFailure != true && (!page.inspecting ||
                 page.packageReview.signerFingerprints.isNotEmpty() &&
                 !(page.packageReview.installedOnDevice && page.packageReview.installedFromPlayStore))
-            PackageDetails(page.packageReview, folderButton, showCertificate = showCertificate)
+            PackageDetails(page.packageReview, folderButton, showCertificate = showCertificate, inspecting = page.inspecting)
         }
     }
 }
@@ -562,7 +562,7 @@ private fun Disclosure(@StringRes label: Int, content: @Composable () -> Unit) {
 
 @Composable
 private fun PackageDetails(
-    file: ProductReview, folderButton: (@Composable () -> Unit)?, showCertificate: Boolean,
+    file: ProductReview, folderButton: (@Composable () -> Unit)?, showCertificate: Boolean, inspecting: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -586,7 +586,7 @@ private fun PackageDetails(
             if (file.format != "APK SET" && !file.installedOnly) {
                 DetailField(
                     R.string.flow_review_file_location,
-                    file.fileLocation.orEmpty(),
+                    file.fileLocation ?: if (inspecting) "" else stringResource(R.string.flow_review_location_unavailable),
                     inline,
                     folderButton = folderButton,
                 )
@@ -878,10 +878,14 @@ private fun InstalledPermissionRow(packageName: String, permission: InstalledPer
             Text(
                 permission.name,
                 color = MaterialTheme.colorScheme.packageMetadataColor,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.MiddleEllipsis,
+                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 12.sp),
             )
+        }
     }
-}
 }
 
 @Composable

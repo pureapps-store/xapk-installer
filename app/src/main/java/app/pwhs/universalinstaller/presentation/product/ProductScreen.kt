@@ -45,6 +45,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -205,6 +206,9 @@ private fun ProductPageContent(
     // Keep the Apps position while viewing details, including activity recreation.
     val appsListState = rememberLazyListState()
     val apksListState = rememberLazyListState()
+    // Only one Library tab can own the shared, saveable search session at a time.
+    var librarySearchTab by rememberSaveable { mutableStateOf<ProductTab?>(null) }
+    val librarySearch = rememberTextFieldState()
     val onNavigationAction: (ProductAction) -> Unit = { action ->
         if (action == ProductAction.ShowFiles ||
             (action is ProductAction.SelectTab && action.tab == ProductTab.Files && tab != ProductTab.Files)
@@ -236,6 +240,9 @@ private fun ProductPageContent(
                 page, onAction, modifier, navigation, bottomBar,
                 listState = if (page.tab == ProductTab.Apks) apksListState else appsListState,
                 onSearchFocus = { searching = it },
+                search = librarySearch,
+                searchOpen = librarySearchTab == page.tab,
+                onSearchOpenChange = { open -> librarySearchTab = page.tab.takeIf { open } },
             )
         }
         is ProductPage.Picker -> {
@@ -332,14 +339,9 @@ private fun ProductPageContent(
         }
     }
     if (showRating) {
-        ProductConfirmDialog(
-            title = R.string.product_rate_title,
-            message = R.string.product_rate_message,
-            confirm = R.string.product_rate_us,
-            dismiss = R.string.product_not_now,
-            titleIcon = painterResource(R.drawable.product_rate_star),
+        ProductRatingDialog(
             onDismiss = { showRating = false },
-            onConfirm = {
+            onRateOnPlayStore = {
                 showRating = false
                 onAction(ProductAction.RateApp)
             },
@@ -360,6 +362,7 @@ internal fun ProductFrame(
     bottomBar: @Composable () -> Unit = {},
     backEnabled: Boolean = true,
     @StringRes backDescription: Int = R.string.product_back,
+    showHeaderDivider: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -402,7 +405,7 @@ internal fun ProductFrame(
                         actions()
                     }
                 }
-                HorizontalDivider(color = colors.outlineVariant)
+                if (showHeaderDivider) HorizontalDivider(color = colors.outlineVariant)
             }
         },
     ) { insets ->
@@ -573,7 +576,7 @@ internal fun ProductMark(size: Dp) {
 internal fun PackageMark(size: Dp, @DrawableRes icon: Int = R.drawable.product_package, showBackground: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val background = if (showBackground) colors.primaryContainer else Color.Transparent
-    Surface(shape = MaterialTheme.shapes.small, color = background, contentColor = colors.onPrimaryContainer) {
+    Surface(shape = MaterialTheme.shapes.small, color = background, contentColor = if (showBackground) colors.onPrimaryContainer else colors.primary) {
         Box(Modifier.size(size), contentAlignment = Alignment.Center) {
             Icon(painterResource(icon), null, modifier = Modifier.size(size * 0.60f))
         }
@@ -605,16 +608,20 @@ private fun ProductTabBar(selected: ProductTab, wide: Boolean, onSelect: (Produc
         )
         Row(Modifier.fillMaxWidth().then(systemPadding).selectableGroup()
             .padding(horizontal = 8.dp, vertical = if (wide) 0.dp else 4.dp)) {
-            ProductTab.entries.forEach { tab ->
-                val active = tab == selected
-                val label = stringResource(tab.title)
+            listOf(ProductTab.Home, ProductTab.Files, ProductTab.History).forEach { tab ->
+                val isLibrary = tab == ProductTab.Files
+                val active = if (isLibrary) selected == ProductTab.Files || selected == ProductTab.Apks else tab == selected
+                val label = stringResource(if (isLibrary) R.string.product_library else tab.title)
                 Column(
                     Modifier.weight(1f).productFocusRing().selectable(
                         selected = active,
                         interactionSource = null,
                         indication = tabIndication,
                         role = Role.Tab,
-                        onClick = { onSelect(tab) },
+                        onClick = {
+                            // Opening Library directly starts on APKs; reselecting it keeps the current inner tab.
+                            if (!active) onSelect(if (isLibrary) ProductTab.Apks else tab)
+                        },
                     )
                         .heightIn(min = 48.dp).padding(vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -652,8 +659,8 @@ private fun ProductTabIcon(tab: ProductTab, tint: Color = LocalContentColor.curr
     val size = Modifier.size(20.dp).scale(if (inHeading) headingScale else 1f)
     when (tab) {
         ProductTab.Home -> Icon(Icons.Outlined.Home, null, size, tint = tint)
-        ProductTab.Apks -> Icon(painterResource(R.drawable.library_package_apk_outline), null, size, tint = tint)
-        ProductTab.Files -> Icon(painterResource(R.drawable.library_apps), null, size, tint = tint)
+        ProductTab.Apks -> Icon(painterResource(packageFileGlyph("APK")), null, size, tint = tint)
+        ProductTab.Files -> Icon(painterResource(R.drawable.library_books), null, size, tint = tint)
         ProductTab.History -> Icon(painterResource(R.drawable.library_history), null, size, tint = tint)
     }
 }

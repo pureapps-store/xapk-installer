@@ -1,4 +1,11 @@
 <resources>
+    <string name="home_install_title">Install XAPK files</string>
+    <string name="home_install_subtitle">Install APKs and app bundles from your device.</string>
+    <string name="home_select_xapk">Select XAPK file</string>
+    <string name="home_how_it_works">How it works</string>
+    <string name="home_step_select">Select</string>
+    <string name="home_step_review">Review</string>
+    <string name="home_step_install">Install</string>
     <string name="home_browse_apps">Browse apps</string>
     <string name="home_browse_directory">Browse directory</string>
     <string name="home_storage">Storage overview</string>
@@ -19,6 +26,17 @@
     <string name="product_view_play_store">View on Play Store</string>
     <string name="product_rate_title">Rate PureApps Installer</string>
     <string name="product_rate_message">Share your experience on Google Play. Your rating helps us improve PureApps Installer.</string>
+    <string name="product_rating_close">Close rating</string>
+    <string name="product_rating_question">How has your experience been?</string>
+    <string name="product_rating_help">Your feedback helps us improve.</string>
+    <string name="product_rating_submit">Submit feedback</string>
+    <string name="product_rating_thanks">Thanks for your feedback</string>
+    <string name="product_rating_local_confirmation">Your rating is saved on this device.</string>
+    <string name="product_rating_play_store">Rate on Google Play</string>
+    <plurals name="product_rating_star_count">
+        <item quantity="one">%1$d star</item>
+        <item quantity="other">%1$d stars</item>
+    </plurals>
     <string name="product_not_now">Not now</string>
     <string name="product_settings_rate">Rate</string>
     <string name="product_settings_share">Share</string>
@@ -93,6 +111,7 @@
     <string name="product_problem_unknown">Installation didn’t finish</string>
     <string name="product_problem_unknown_detail">Review the app file and its compatibility before trying again.</string>
     <string name="product_status_unknown">Installation status unavailable</string>
+    <string name="product_library">Library</string>
     <string name="product_apps">Apps</string>
     <string name="product_apks">APKs</string>
     <string name="product_no_matching_files">No matching files</string>

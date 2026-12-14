@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,16 +47,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -103,6 +107,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -123,8 +128,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.pwhs.universalinstaller.R
 import app.pwhs.universalinstaller.analytics.AnalyticsEvent
 import app.pwhs.universalinstaller.analytics.AnalyticsScreen
@@ -180,8 +187,10 @@ internal fun ProductFiles(
     bottomBar: @Composable () -> Unit,
     listState: LazyListState,
     onSearchFocus: (Boolean) -> Unit,
+    search: TextFieldState,
+    searchOpen: Boolean,
+    onSearchOpenChange: (Boolean) -> Unit,
 ) {
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
     var filtersOpen by remember { mutableStateOf(false) }
     var requestSearchFocus by remember { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(FileSort.Recent) }
@@ -194,10 +203,9 @@ internal fun ProductFiles(
             FileTypeFilter.entries.filter { it.format == null || it.format in formats }
         } else emptyList()
     }
-    val search = rememberTextFieldState()
     val focus = LocalFocusManager.current
     val analytics = ProductAnalytics.get(LocalContext.current)
-    val showSearch = searchOpen && !filtersOpen
+    val showSearch = searchOpen
     val hasFiles = page.files.isNotEmpty()
 
     LaunchedEffect(page.showsLoadingIndicator) {
@@ -209,7 +217,7 @@ internal fun ProductFiles(
     }
 
     fun closeSearch() {
-        searchOpen = false
+        onSearchOpenChange(false)
         requestSearchFocus = false
         focus.clearFocus()
         search.clearText()
@@ -224,8 +232,8 @@ internal fun ProductFiles(
     }
 
     ProductFrame(
-        page.tab.title, modifier, navigation = navigation, bottomBar = bottomBar,
-        avoidKeyboard = !page.showPermissionSetup, headingTab = page.tab,
+        R.string.product_library, modifier, navigation = navigation, bottomBar = bottomBar,
+        avoidKeyboard = !page.showPermissionSetup, headingTab = ProductTab.Files, showHeaderDivider = false,
         actions = {
             if (!page.showPermissionSetup) {
                 val defaultColors = IconButtonDefaults.iconButtonColors()
@@ -239,7 +247,9 @@ internal fun ProductFiles(
                         if (showSearch) {
                             closeSearch()
                         } else {
-                            searchOpen = true
+                            // Starting a search here replaces the other tab's search and query.
+                            search.clearText()
+                            onSearchOpenChange(true)
                             requestSearchFocus = true
                             listState.requestScrollToItem(0)
                         }
@@ -297,27 +307,74 @@ internal fun ProductFiles(
             }
         },
     ) {
-        if (page.showPermissionSetup) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                ProductColumn { AppsPermissions(page, onAction) }
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            LibraryTabs(page.tab) { next ->
+                focus.clearFocus(force = true)
+                onSearchFocus(false)
+                onAction(ProductAction.SelectTab(next))
             }
-        } else if (page.showsLoadingIndicator && page.initialScanInProgress) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                AppsRefreshIndicator(Modifier, initialScan = true)
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
+                if (page.showPermissionSetup) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        ProductColumn { AppsPermissions(page, onAction) }
+                    }
+                } else if (page.showsLoadingIndicator && page.initialScanInProgress) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        AppsRefreshIndicator(Modifier, initialScan = true)
+                    }
+                } else {
+                    AppsFileList(
+                        page, search = search, listState = listState, showSearch = showSearch, sort = sort, filter = filter,
+                        onAction = { action ->
+                            if (showSearch && action is ProductAction.OpenFile) focus.clearFocus()
+                            onAction(action)
+                        },
+                        requestSearchFocus = requestSearchFocus,
+                        onSearchFocus = { focused ->
+                            if (focused) requestSearchFocus = false
+                            onSearchFocus(focused)
+                        },
+                    )
+                }
             }
-        } else {
-            AppsFileList(
-                page, search = search, listState = listState, showSearch = showSearch, sort = sort, filter = filter,
-                onAction = { action ->
-                    if (showSearch && action is ProductAction.OpenFile) focus.clearFocus()
-                    onAction(action)
-                },
-                requestSearchFocus = requestSearchFocus,
-                onSearchFocus = { focused ->
-                    if (focused) requestSearchFocus = false
-                    onSearchFocus(focused)
-                },
-            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryTabs(selected: ProductTab, onSelect: (ProductTab) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val width = if (maxWidth >= 840.dp) 1080.dp else 600.dp
+        Column(Modifier.widthIn(max = width).fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().selectableGroup()) {
+                for (tab in listOf(ProductTab.Apks, ProductTab.Files)) {
+                    val active = tab == selected
+                    val tint = if (active) colors.primary else colors.onSurfaceVariant
+                    Column(
+                        Modifier.weight(1f).productFocusRing().selectable(
+                            selected = active, role = Role.Tab, onClick = { if (!active) onSelect(tab) },
+                        ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        ) {
+                            Icon(
+                                painterResource(if (tab == ProductTab.Apks) packageFileGlyph("APK") else R.drawable.library_apps),
+                                contentDescription = null, modifier = Modifier.size(24.dp), tint = tint,
+                            )
+                            Text(stringResource(tab.title), style = MaterialTheme.typography.titleMedium, color = tint)
+                        }
+                        Box(Modifier.fillMaxWidth().height(2.dp).background(
+                            if (active) colors.primary else Color.Transparent,
+                        ))
+                    }
+                }
+            }
+            HorizontalDivider(color = colors.outlineVariant)
         }
     }
 }
@@ -335,7 +392,7 @@ private fun AppsFileList(
     onSearchFocus: (Boolean) -> Unit,
 ) {
     val files = page.files
-    val query = search.text.toString()
+    val query = if (showSearch) search.text.toString() else ""
     val listInset = 16.dp
     val toolPanel = when {
         files.isEmpty() -> AppsToolPanel.Closed
@@ -601,43 +658,26 @@ private fun AppsPermissions(page: ProductPage.Files, onAction: (ProductAction) -
     val installDescription = stringResource(R.string.install_access_explanation)
     val cardPadding = 16.dp
     val checkGap = 12.dp
-    val textStyle = MaterialTheme.typography.bodyMedium
-    val measurer = rememberTextMeasurer()
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val cardWidth = maxWidth
-        val density = LocalDensity.current
-        fun lines(description: String, granted: Boolean): Int {
-            val checkWidth = if (granted) compactResultIconSize + checkGap else 0.dp
-            val textWidth = with(density) { (cardWidth - cardPadding * 2 - checkWidth).roundToPx() }
-            return measurer.measure(description, textStyle, constraints = Constraints(maxWidth = textWidth.coerceAtLeast(1)))
-                .lineCount
-        }
-        val installLines = lines(installDescription, page.installAccessGranted)
-        val descriptionLines = if (showFileAccess) {
-            maxOf(lines(filesDescription, !page.needsPermissions), installLines)
-        } else installLines
-
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            ProductHeading(stringResource(R.string.apps_permissions_title))
-            if (showFileAccess) {
-                AppsPermissionOption(
-                    R.string.device_access_title, filesDescription, R.string.device_access_grant,
-                    descriptionLines, cardPadding, checkGap, granted = !page.needsPermissions,
-                    onGrant = { onAction(ProductAction.RequestDeviceAccess) },
-                )
-            }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        ProductHeading(stringResource(R.string.apps_permissions_title))
+        if (showFileAccess) {
             AppsPermissionOption(
-                R.string.install_access_title, installDescription, R.string.install_access_grant,
-                descriptionLines, cardPadding, checkGap, granted = page.installAccessGranted,
-                onGrant = { onAction(ProductAction.RequestInstallAccess) },
+                R.string.device_access_title, filesDescription, R.string.device_access_grant,
+                cardPadding, checkGap, granted = !page.needsPermissions,
+                onGrant = { onAction(ProductAction.RequestDeviceAccess) },
             )
-            val steps = if (showFileAccess) listOf(!page.needsPermissions, page.installAccessGranted)
-                else listOf(page.installAccessGranted)
-            AppsPermissionStepper(steps)
-            val showLabel = if (page.tab == ProductTab.Apks) R.string.apps_show_apks else R.string.apps_show_apps
-            ProductButton(showLabel, enabled = page.permissionsGranted) {
-                onAction(ProductAction.ShowAppsAfterPermissions)
-            }
+        }
+        AppsPermissionOption(
+            R.string.install_access_title, installDescription, R.string.install_access_grant,
+            cardPadding, checkGap, granted = page.installAccessGranted,
+            onGrant = { onAction(ProductAction.RequestInstallAccess) },
+        )
+        val steps = if (showFileAccess) listOf(!page.needsPermissions, page.installAccessGranted)
+            else listOf(page.installAccessGranted)
+        AppsPermissionStepper(steps)
+        val showLabel = if (page.tab == ProductTab.Apks) R.string.apps_show_apks else R.string.apps_show_apps
+        ProductButton(showLabel, enabled = page.permissionsGranted) {
+            onAction(ProductAction.ShowAppsAfterPermissions)
         }
     }
 }
@@ -697,7 +737,6 @@ private fun AppsPermissionOption(
     @StringRes title: Int,
     description: String,
     @StringRes button: Int,
-    descriptionLines: Int,
     cardPadding: Dp,
     checkGap: Dp,
     granted: Boolean,
@@ -725,8 +764,12 @@ private fun AppsPermissionOption(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(stringResource(title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                    Text(description, minLines = descriptionLines, color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium)
+                    val descriptionStyle = MaterialTheme.typography.bodyMedium
+                    Text(
+                        description, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                        color = colors.onSurfaceVariant, style = descriptionStyle,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = descriptionStyle.fontSize),
+                    )
                 }
             }
             ProductButton(
@@ -810,7 +853,8 @@ internal fun packageFileGlyph(format: String): Int = when (format) {
     "APK" -> R.drawable.library_package_apk
     "XAPK" -> R.drawable.library_package_xpk
     "APKM" -> R.drawable.library_package_apkm
-    "APKS", "APK+", "APK SET" -> R.drawable.library_package_bundle
+    "APKS", "APK SET" -> R.drawable.library_package_apks
+    "APK+" -> R.drawable.library_package_plus
     else -> R.drawable.library_package_file
 }
 
@@ -821,7 +865,7 @@ private fun FileGlyph(format: String, selected: Boolean = false, installedIcon: 
         if (installedIcon != null) {
             Image(installedIcon, contentDescription = null, modifier = Modifier.size(36.dp))
         } else {
-            Icon(painterResource(packageFileGlyph(format)), null, Modifier.size(32.dp, 36.dp), tint = colors.tertiary)
+            Icon(painterResource(packageFileGlyph(format)), null, Modifier.size(32.dp, 36.dp), tint = colors.primary)
         }
         if (selected) {
             Icon(Icons.Outlined.Check, null,
@@ -890,9 +934,31 @@ internal fun ProductFileRow(
             },
         )
         if (onDelete != null && menuOpen) {
-            DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
+            DropdownMenu(
+                expanded = true,
+                onDismissRequest = { menuOpen = false },
+                modifier = Modifier.widthIn(min = 164.dp, max = 220.dp),
+                offset = DpOffset(8.dp, 4.dp),
+                shape = MaterialTheme.shapes.large,
+                containerColor = colors.surface,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, colors.outlineVariant),
+            ) {
                 DropdownMenuItem(
-                    text = { Text(stringResource(R.string.library_delete_file), color = colors.error) },
+                    text = {
+                        Text(
+                            stringResource(R.string.library_delete_file),
+                            style = MaterialTheme.typography.titleSmall, color = colors.error,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.Delete, contentDescription = null,
+                            modifier = Modifier.size(22.dp).testTag("package_delete_icon"),
+                            tint = colors.error,
+                        )
+                    },
+                    modifier = Modifier.productFocusRing(),
                     onClick = {
                         menuOpen = false
                         onDelete()

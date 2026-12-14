@@ -42,6 +42,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -88,6 +89,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -249,6 +251,7 @@ class ProductLibraryTest {
         for (file in files) {
             val row = compose.onNodeWithText(file.installedAppLabel ?: file.name).assertIsDisplayed()
             row.performTouchInput { longClick() }
+            compose.onNodeWithTag("package_delete_icon", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithText("Delete file").assertIsDisplayed().performClick()
             compose.onNodeWithText("Permanently delete “${file.name}” from storage?").assertIsDisplayed()
             compose.onNodeWithText("Cancel").performClick()
@@ -392,7 +395,7 @@ class ProductLibraryTest {
 
         val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
         fun scrollPosition() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
-        compose.onNodeWithText("Apps").performClick()
+        compose.onNodeWithText("Browse apps").performScrollTo().performClick()
         list.performScrollToIndex(25)
         val scrolledPosition = scrollPosition()
         assertTrue(scrolledPosition > 0f)
@@ -401,7 +404,7 @@ class ProductLibraryTest {
         assertEquals(scrolledPosition, scrollPosition(), 0f)
 
         compose.onNodeWithText("Home").performClick()
-        compose.onNodeWithText("Apps").performClick()
+        compose.onNodeWithText("Browse apps").performScrollTo().performClick()
         assertEquals(0f, scrollPosition(), 0f)
         compose.onNodeWithText(entries.first().name).assertIsDisplayed()
     }
@@ -675,13 +678,80 @@ class ProductLibraryTest {
         searchField.assertIsDisplayed().assertIsFocused()
         assertEquals(filterCenter, sortedFilterButton.fetchSemanticsNode().boundsInRoot.center)
         searchField.performTextReplacement("Notes.apk")
+        val searchBounds = searchField.fetchSemanticsNode().boundsInRoot
         sortedFilterButton.performClick()
-        searchField.assertDoesNotExist()
+        searchField.assertExists()
+        assertEquals(searchBounds, searchField.fetchSemanticsNode().boundsInRoot)
         type.performClick()
+        searchField.assertExists()
         compose.onNodeWithText("XAPK").assertIsDisplayed()
         compose.onNodeWithText("All files").performClick()
         searchField.assertIsDisplayed()
         compose.onNodeWithText("Notes.xapk").assertDoesNotExist()
+    }
+
+    @Test
+    fun openingSearchInOneLibraryTabClosesTheOtherWithoutLeakingItsQuery() {
+        val apks = listOf(
+            ProductFile("apk-a", "Notes.apk", "APK", 100, 1L),
+            ProductFile("apk-b", "Maps.apk", "APK", 200, 2L),
+        )
+        val apps = listOf(
+            ProductFile("app-a", "Clock", "APK", 100, 1L, installed = true, installedOnly = true),
+            ProductFile("app-b", "Reader", "APK", 200, 2L, installed = true, installedOnly = true),
+        )
+        var page by mutableStateOf(ProductPage.Files(apks, deviceAccess = DeviceAccess.Ready, tab = ProductTab.Apks))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                PureAppsTheme {
+                    ProductScreen(page, { action ->
+                        if (action is ProductAction.SelectTab) {
+                            page = page.copy(tab = action.tab, files = if (action.tab == ProductTab.Apks) apks else apps)
+                        }
+                    })
+                }
+            }
+        }
+        val apkSearch = compose.onNodeWithContentDescription("Search by name or format")
+        val appSearch = compose.onNodeWithContentDescription("Search by name")
+        val openSearch = compose.onNodeWithContentDescription("Search files")
+        openSearch.performClick()
+        apkSearch.performTextReplacement("Notes")
+        compose.onNodeWithText("Maps.apk").assertDoesNotExist()
+
+        compose.onNodeWithText("Apps").performClick()
+        appSearch.assertDoesNotExist()
+        compose.onNodeWithText("Clock").assertIsDisplayed()
+        compose.onNodeWithText("Reader").assertIsDisplayed()
+        // Switching tabs without opening another search preserves the previous search.
+        compose.onNodeWithText("APKs").performClick()
+        apkSearch.assertIsDisplayed().assertTextContains("Notes")
+        compose.onNodeWithText("Maps.apk").assertDoesNotExist()
+
+        compose.onNodeWithText("Apps").performClick()
+        openSearch.performClick()
+        appSearch.assertIsDisplayed()
+        appSearch.performTextReplacement("Clock")
+        compose.onNodeWithText("Reader").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Sort apps, Most recent").performClick()
+        appSearch.assertExists()
+        compose.onNodeWithText("Name").performClick()
+        appSearch.assertIsDisplayed().assertTextContains("Clock")
+        compose.onNodeWithText("Reader").assertDoesNotExist()
+
+        compose.onNodeWithText("APKs").performClick()
+        apkSearch.assertDoesNotExist()
+        compose.onNodeWithText("Notes.apk").assertIsDisplayed()
+        compose.onNodeWithText("Maps.apk").assertIsDisplayed()
+        openSearch.performClick()
+        apkSearch.assertIsDisplayed()
+        apkSearch.performTextReplacement("Maps")
+        compose.onNodeWithText("Notes.apk").assertDoesNotExist()
+
+        compose.onNodeWithText("Apps").performClick()
+        appSearch.assertDoesNotExist()
+        compose.onNodeWithText("Clock").assertIsDisplayed()
+        compose.onNodeWithText("Reader").assertIsDisplayed()
     }
 
     @Test
@@ -870,6 +940,14 @@ class ProductLibraryTest {
         fun assertEqualDescriptionSpace() {
             assertEquals(descriptionHeight(R.string.device_access_explanation),
                 descriptionHeight(R.string.install_access_explanation), 1f)
+            for (id in listOf(R.string.device_access_explanation, R.string.install_access_explanation)) {
+                val result = mutableListOf<TextLayoutResult>()
+                compose.onNodeWithText(compose.activity.getString(id))
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+                val layout = result.single()
+                assertEquals("Permission description must stay on one line", 1, layout.lineCount)
+                assertFalse("Permission description must not be clipped", layout.hasVisualOverflow)
+            }
         }
         display(page, screen)
         compose.onNodeWithText("Files access").assertIsDisplayed()
@@ -892,6 +970,7 @@ class ProductLibraryTest {
         compose.onNodeWithText(app.name).assertDoesNotExist()
         val granted = page.copy(deviceAccess = DeviceAccess.Ready, installAccessGranted = true)
         display(granted, screen)
+        assertEqualDescriptionSpace()
         val allowedButtons = compose.onAllNodesWithText("Allowed").assertCountEquals(2)
         allowedButtons[0].assertIsNotEnabled()
         allowedButtons[1].assertIsNotEnabled()

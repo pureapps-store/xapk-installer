@@ -1762,3 +1762,72 @@ Persistence has been designed for this local filesystem. A Codex account switch 
 3. Run `:app:lintDebug :core:lintDebug` on the stable tree, reproduce the `ExperimentalDetector` crash and seek the smallest verified fix. Keep lint enabled. Run `:app:assembleQa :app:bundleQa :app:lintQa` independently, audit packaged manifests and native ELF alignment, verify both signatures, run `bundletool validate` and install bundle-generated APKs on a representative emulator. Confirm `:app:validateReleaseConfiguration` fails closed with absent owner data.
 4. Finalize artifacts and checksums in `release/artifacts/`, update actual test results in `docs/TEST_REPORT.md` and release artifact provenance in `docs/RELEASE_HANDOFF.md`, produce matching source under `release/source/`, and fill in actual phone/tablet captures with provenance and verified store claims. Verify output and keep owner gates open wherever evidence is unavailable.
 5. Obtain the production identity and signing prerequisites only through the owner's approved process. Keep public distribution, Play submission and publication pending separate approval.
+
+
+## 14 December 2026 — Installation-first Home
+
+- Implemented the approved installation-first Home layout in native Compose, including themed illustration, outlined Select XAPK file action, compact Select/Review/Install steps, existing storage data and recent downloads.
+- Select XAPK file dispatches the same existing BrowseDirectory action; package processing, permission and Android confirmation flows, application ID and signing configuration remain unchanged.
+- Standardized format glyphs to one unfilled document outline for APK, XAPK, APKM, APKS and APK+; shared by Home, APKs, Directory and details, preserving real installed-app icons.
+- First build was stopped when Gradle attempted to hash stale cloud placeholder files in generated build outputs. A clean temporary output directory was used instead; no existing APK artifacts were overwritten.
+- Offline Gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest succeeded (29 unit tests, 0 failures). The new emulator navigation regression passed independently. A full Home regression initially identified startup synchronization and exact-pixel antialiasing assumptions in the older tests; corrected the test synchronization and stroke measurement. Re-run: AndroidJUnitRunner ProductHomeTest reported OK (21 tests reported, 20 passed, 1 fixture-dependent skip, 0 failures).
+- Verified native Home screenshot and internal Directory navigation in the local emulator. No release APK exported, signing or publishing performed.
+
+
+## 14 December 2026 — Merged Library and inset package lettering
+
+- Approved Library design implemented. Outer navigation is Home, Library, History; APKs and Apps are equal inner selectable tabs with separate existing destinations, state, permissions, files and controls. Library defaults to APKs when opened directly, and Home shortcuts still target their respective lists. Header and navigation use the same lightweight books drawable.
+- Shared APK/XAPK/APKM/APKS/APK+ vector lettering scaled to 82% around its center, leaving the file outline unchanged and additional whitespace around the text. App icon and install behavior unchanged.
+- New UI regression first failed on the prior build (Library did not exist), then passed on the implemented build and the final exported APK.
+- Offline Gradle debug and Android test compilation succeeded, with 29 unit tests passing. Home/Library combined suite: 56 passed, 3 skipped on fixture/access assumptions, 2 visual pixel-assertion failures. Both failing checks (spinner arc and divider pixel) were independently reproduced on the previous Home redesign APK, not introduced by Library. History center test passed. Final narrow Library navigation test passed after centering the four-character labels.
+- Exported debug APK: output/PureApps-Installer-1.6.1-test-2026-12-14-library.apk. APK signature verified and identity/version/certificate matched the previous Home redesign APK. No production release or distribution performed.
+
+
+## 14 December 2026 — Compact permission descriptions
+
+- Shortened the file-access and unknown-sources descriptions in English and Arabic. Each card uses one line with adaptive text sizing; permission state, buttons and actions are unchanged. The revised 320 dp emulator test checks one line without visual overflow both before and after permission grants. It failed on the old copy and passed on the updated build; the one-permission variant also passed. Debug and unit test build succeeded, and both updated cards were visually verified on the existing emulator. No distributable APK was exported.
+
+
+## 14 December 2026 — Compact installed-permission subheadings
+
+- App-details permission identifiers now use 12 sp text with adaptive sizing down to 10 sp and a single line. Extremely long IDs use middle ellipsis; semantics retains the complete name. Permission labels, grant checkmarks and metadata color remain unchanged. The original regression reproduced a two-line identifier on the previous implementation; the focused compact-ID test passed for five example permission names at 320 dp, as did both empty-permission tests. The broader visual checkmark pixel assertion failed on both the previous APK and current build, independently of this text change. Debug build and unit tests succeeded. Updated the existing emulator; no distributable APK exported.
+
+
+## 14 December 2026 — Grouped Home storage overview
+
+- Approved pale gray-green rounded panel groups Storage overview, the existing white metric cards, and both outlined Browse shortcuts. Spacing is compact, and the side-by-side decision uses the panel’s actual available width and font scale. Installation guide and recent downloads remain on the plain background.
+- Added a UI regression assertion for the storage panel hierarchy. Source Kotlin, unit tests (29 passed), and Android-test Kotlin compile succeeded. UI instrumentation was not run and neither the emulator nor APK artifacts changed, per owner request.
+
+
+## 14 December 2026 — Rating feedback popup
+
+- The Home and Settings rating controls share the new centered PureApps-logo popup with five selectable stars, accessible labels, close control and a single Submit feedback action. Ratings are saved locally, and the acknowledgement explicitly states that they remain on this device until a feedback service exists. All ratings receive the same optional Play Store review link, with no score-dependent redirect or review gating. Android install and permission flows unchanged.
+- Debug build, unit tests (29 passed), and Android UI-test Kotlin compilation passed; the new rating UI is not installed on the live emulator, per the owner’s prior instruction. APK integrity, zip alignment, manifest, package metadata and signing certificate verified against the prior Library build. Export: output/PureApps-Installer-1.6.1-test-2026-12-14-rating-dialog.apk.
+
+
+## 14 December 2026 — Restore side-by-side storage cards
+
+- Restored the original 350 dp viewport-width breakpoint (adjusted for font scale) for the installed-apps and installer-files cards, rather than counting the new panel inset against the breakpoint. The tinted panel remains unchanged. Added a 360 dp UI regression test checking that the cards have equal top positions. Source, unit tests and Android test compilation passed; no APK packaged and no emulator update performed for this change.
+
+
+## 14 December 2026 — Selected XAPK illustration, compact shortcuts and Delete menu
+
+- Applied approved illustration option 3 (XAPK file to phone with app tiles) as a compact transparent PNG resource; light-gray step icon outlines preserve green step badges and arrows. Browse apps and Browse directory remain equally sized, side by side, with one-line adaptive labels at compact phone widths.
+- Styled the long-press Delete file menu with a red outlined trash glyph, rounded surface, subtle border, elevation and existing confirmation. No deletion occurs on long press or until the existing confirmation is accepted.
+- Debug build and 29 unit tests passed. Five focused instrumentation tests passed on a separate temporary AVD (compact Browse row, side-by-side storage cards, all rating scores share the same review offer, large-text rating title and long-press delete with cancel). Actual Home and storage screenshots inspected; the live user emulator was not altered. Test AVD stopped.
+- APK signature, package/version, manifest and alignment matched the previous build. Export: output/PureApps-Installer-1.6.1-test-2026-12-14-home-illustration.apk.
+
+## 14 December 2026 — Browser-opened package file location
+
+- Resolve the selected Android MediaStore/download item using its exact content URI and provider-authorized path metadata (absolute path or mounted volume plus relative path). Use the actual containing folder in App details and the existing internal-directory action when shared-storage access is granted. No filename matching, new permissions, package identity changes, or changes to the installation source.
+- Media picker/provider labels are no longer used as the folder of media/download items when no path is disclosed; the completed review shows “Folder unavailable” in that case.
+- Added unit coverage for exact paths, duplicate names in separate directories, relative path validation, and private-directory exclusion; added an Android instrumentation test for an actual MediaStore Downloads row and its directory breadcrumbs. Source and Android-test compilation succeeded; 31 JVM tests passed. Instrumentation was compiled but not run. No APK packaged and no emulator update performed.
+
+## 14 December 2026 — Exclusive Library search and independent filters
+
+- APKs and Apps now share one saveable search session owned by a single tab. Switching tabs alone preserves the previous search, but opening search in the other tab clears the previous session and its query. An inactive tab never filters its results by the other tab's query.
+- Opening either filter dropdown no longer hides or resets an open search field. The query, selected format and sort operate together; returning from App details preserves the active search.
+- Added an Android UI regression for both directions of tab switching and for Apps sort while searching; updated the APK filter regression to require the search field to stay present and stationary. Debug Kotlin, Android-test Kotlin and all 31 JVM tests passed. UI instrumentation compiled but not run; no APK packaged and no live emulator update.
+
+- Owner-requested debug export for the browser location and Library search changes: output/PureApps-Installer-1.6.1-test-2026-12-14-library-search-location.apk. Build succeeded; APK signature, package ID, version, SDK targets and requested permissions match the previous Home illustration build. APK ZIP integrity and 16 KB alignment verified. All 31 JVM tests have passed; Android instrumentation compiled but not run. No device or live emulator update performed.
+- Pre-push verification: :app:testDebugUnitTest (31 passed), :core:testDebugUnitTest (24 passed), and :app:compileDebugAndroidTestKotlin succeeded. No new APK packaged.

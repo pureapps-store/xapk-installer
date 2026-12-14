@@ -2,6 +2,7 @@ package app.pwhs.universalinstaller.state
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -9,6 +10,32 @@ import java.io.File
 
 class DevicePackageFilesTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    fun mediaRelativeDirectoryRequiresExplicitValidMetadata() {
+        val root = folder.newFolder("primary").canonicalFile
+        assertEquals(File(root, "Download/Browser").path,
+            sharedPackageDirectoryFromMetadata(root, "Download/Browser/", "Example.xapk"))
+        assertNull(sharedPackageDirectoryFromMetadata(root, null, "Example.apk"))
+        assertNull(sharedPackageDirectoryFromMetadata(root, "../Download", "Example.apk"))
+        assertNull(sharedPackageDirectoryFromMetadata(root, "/Download", "Example.apk"))
+        assertNull(sharedPackageDirectoryFromMetadata(root, "Download", "../Example.apk"))
+    }
+
+    @Test
+    fun mediaLocationUsesExactSharedPathNotANameMatch() {
+        val root = folder.newFolder("primary").canonicalFile
+        val expected = File(root, "Download/Browser/Example.apk")
+        val duplicate = File(root, "WhatsApp/Example.apk")
+        listOf(expected, duplicate).forEach { it.parentFile!!.mkdirs(); it.writeText("apk") }
+
+        assertEquals(expected.parent, sharedPackageDirectory(expected.path, listOf(root)))
+        assertEquals(duplicate.parent, sharedPackageDirectory(duplicate.path, listOf(root)))
+        assertNull(sharedPackageDirectory(File(root, "Download/../WhatsApp/Example.apk").path, listOf(root)))
+        assertNull(sharedPackageDirectory(File(root, "Android/data/private/Example.apk").path, listOf(root)))
+        assertNull(sharedPackageDirectory("Example.apk", listOf(root)))
+        assertNull(sharedPackageDirectory(File(root, "Download/other.txt").path, listOf(root)))
+    }
 
     @Test
     fun findsSupportedPackagesAcrossVolumesAndSubdirectories() {

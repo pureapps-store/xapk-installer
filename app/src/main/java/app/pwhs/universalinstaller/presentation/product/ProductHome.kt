@@ -4,20 +4,26 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -26,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
 import app.pwhs.universalinstaller.R
 
 @Composable
@@ -44,18 +52,111 @@ internal fun ProductHome(
         HomeHeaderButton(rememberVectorPainter(Icons.Outlined.Settings), R.string.product_settings) { onAction(ProductAction.ShowSettings) }
     }) {
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            // Keep the original phone-width breakpoint, independent of the decorative panel inset.
             val sideBySide = maxWidth >= 350.dp * LocalDensity.current.fontScale
             Column(
                 Modifier.widthIn(max = 600.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(28.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 if (feedback != null) LibraryFeedback(feedback) { onAction(ProductAction.DismissFeedback) }
-                HomeStorageOverview(storage, sideBySide) { onAction(ProductAction.SelectTab(ProductTab.Apks)) }
-                HomeBrowseActions(onAction, sideBySide)
+                HomeInstallIntro { onAction(ProductAction.BrowseDirectory) }
+                HomeInstallSteps()
+                HomeStoragePanel(storage, sideBySide, onAction)
                 RecentDownloads(recent, storage, onAction)
             }
         }
+    }
+}
+
+@Composable
+private fun HomeInstallIntro(onSelect: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        HomeInstallIllustration()
+        Text(
+            stringResource(R.string.home_install_title),
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            stringResource(R.string.home_install_subtitle), color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(4.dp))
+        OutlinedButton(
+            onClick = onSelect,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).productFocusRing(MaterialTheme.shapes.medium),
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.5.dp, colors.primary),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = colors.primaryContainer.copy(alpha = 0.6f),
+                contentColor = colors.primary,
+            ),
+        ) {
+            HomeIcon(R.drawable.library_folder)
+            Spacer(Modifier.width(10.dp))
+            Text(stringResource(R.string.home_select_xapk), fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun HomeInstallIllustration() {
+    Box(Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.Center) {
+        Image(
+            painter = painterResource(R.drawable.home_install_illustration),
+            contentDescription = null,
+            modifier = Modifier.widthIn(max = 220.dp).fillMaxWidth().fillMaxHeight(),
+            contentScale = ContentScale.Fit,
+        )
+    }
+}
+
+@Composable
+private fun HomeInstallSteps() {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HomeSectionTitle(R.string.home_how_it_works)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            HomeInstallStep(1, R.drawable.library_folder, R.string.home_step_select, Modifier.weight(1f))
+            Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp), tint = colors.primary.copy(alpha = 0.65f))
+            HomeInstallStep(2, R.drawable.library_install_review, R.string.home_step_review, Modifier.weight(1f))
+            Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp), tint = colors.primary.copy(alpha = 0.65f))
+            HomeInstallStep(3, R.drawable.library_install_confirm, R.string.home_step_install, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun HomeInstallStep(number: Int, @DrawableRes icon: Int, @StringRes label: Int, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier, horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(Modifier.size(46.dp, 40.dp)) {
+            Icon(
+                painterResource(icon), null, Modifier.size(34.dp).align(Alignment.BottomCenter),
+                tint = lerp(colors.onSurfaceVariant, colors.background, 0.45f),
+            )
+            Box(
+                Modifier.align(Alignment.TopEnd).size(19.dp)
+                    .background(colors.background, CircleShape).padding(1.dp)
+                    .background(colors.primary, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(number.toString(), fontSize = 11.sp, lineHeight = 12.sp,
+                    fontWeight = FontWeight.SemiBold, color = colors.onPrimary)
+            }
+        }
+        Text(stringResource(label), style = MaterialTheme.typography.labelLarge,
+            textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -67,54 +168,66 @@ private fun HomeHeaderButton(icon: Painter, @StringRes label: Int, onClick: () -
 }
 
 @Composable
-private fun HomeBrowseActions(onAction: (ProductAction) -> Unit, sideBySide: Boolean) {
-    val browseApps: @Composable (Modifier) -> Unit = { modifier ->
-        Button(
-            { onAction(ProductAction.SelectTab(ProductTab.Files)) },
-            modifier.heightIn(min = 52.dp).productFocusRing(),
-            shape = MaterialTheme.shapes.medium, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 8.dp),
-        ) {
-            HomeIcon(R.drawable.library_apps, tintPrimary = false)
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.home_browse_apps))
-        }
+private fun HomeBrowseActions(onAction: (ProductAction) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HomeBrowseButton(
+            R.string.home_browse_apps, R.drawable.library_apps, Modifier.weight(1f),
+            onClick = { onAction(ProductAction.SelectTab(ProductTab.Files)) },
+        )
+        HomeBrowseButton(
+            R.string.home_browse_directory, R.drawable.library_folder, Modifier.weight(1f),
+            onClick = { onAction(ProductAction.BrowseDirectory) },
+        )
     }
-    val browseDirectory: @Composable (Modifier) -> Unit = { modifier ->
-        val colors = MaterialTheme.colorScheme
-        OutlinedButton(
-            { onAction(ProductAction.BrowseDirectory) },
-            modifier.heightIn(min = 52.dp).productFocusRing(),
-            shape = MaterialTheme.shapes.medium, border = BorderStroke(1.dp, colors.primary),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 8.dp),
-        ) {
-            HomeIcon(R.drawable.library_folder)
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.home_browse_directory))
-        }
+}
+
+@Composable
+private fun HomeBrowseButton(
+    @StringRes label: Int, @DrawableRes icon: Int, modifier: Modifier, onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val labelStyle = MaterialTheme.typography.labelLarge
+    OutlinedButton(
+        onClick = onClick, modifier = modifier.heightIn(min = 48.dp).productFocusRing(),
+        shape = MaterialTheme.shapes.medium, border = BorderStroke(1.dp, colors.primary),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+    ) {
+        Icon(painterResource(icon), null, Modifier.size(20.dp), tint = colors.primary)
+        Spacer(Modifier.width(4.dp))
+        Text(
+            stringResource(label), style = labelStyle, maxLines = 1, softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = labelStyle.fontSize),
+        )
     }
-    if (sideBySide) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            browseApps(Modifier.weight(1f))
-            browseDirectory(Modifier.weight(1f))
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            browseApps(Modifier.fillMaxWidth())
-            browseDirectory(Modifier.fillMaxWidth())
+}
+
+@Composable
+private fun HomeStoragePanel(storage: HomeStorage, sideBySide: Boolean, onAction: (ProductAction) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("home_storage_panel"),
+        shape = MaterialTheme.shapes.large,
+        color = lerp(colors.surfaceContainerLow, colors.primaryContainer, 0.18f),
+        contentColor = colors.onSurface,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            HomeStorageOverview(storage, sideBySide) { onAction(ProductAction.SelectTab(ProductTab.Apks)) }
+            HomeBrowseActions(onAction)
         }
     }
 }
 
 @Composable
 private fun HomeStorageOverview(storage: HomeStorage, sideBySide: Boolean, onGrantAccess: () -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HomeSectionTitle(R.string.home_storage)
         val installed: @Composable (Modifier) -> Unit = { modifier ->
             StorageCard(R.string.home_installed_files, R.drawable.library_apps, storage.installed, modifier)
         }
         val installers: @Composable (Modifier) -> Unit = { modifier ->
-            StorageCard(R.string.home_installer_downloads, R.drawable.library_package_apk_outline, storage.installers,
+            StorageCard(R.string.home_installer_downloads, packageFileGlyph("APK"), storage.installers,
                 modifier, onGrantAccess = onGrantAccess.takeIf { storage.needsDeviceAccess }, showScanSpinner = true)
         }
         if (sideBySide && storage.hasDeviceScan) {
@@ -188,9 +301,8 @@ private fun HomeCard(modifier: Modifier, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun HomeIcon(@DrawableRes icon: Int, tintPrimary: Boolean = true) {
-    Icon(painterResource(icon), null, Modifier.size(22.dp),
-        tint = if (tintPrimary) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+private fun HomeIcon(@DrawableRes icon: Int) {
+    Icon(painterResource(icon), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
 }
 
 @Composable

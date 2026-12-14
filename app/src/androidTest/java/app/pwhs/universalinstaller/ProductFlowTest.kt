@@ -141,10 +141,9 @@ class ProductFlowTest {
         val tab = compose.onNode(hasText("History") and tabRole).fetchSemanticsNode().boundsInRoot
         val message = compose.onNodeWithText("No history yet")
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val apks = compose.onNodeWithText("APKs").fetchSemanticsNode().boundsInRoot
-        val apps = compose.onNodeWithText("Apps").fetchSemanticsNode().boundsInRoot
+        val library = compose.onNodeWithText("Library").fetchSemanticsNode().boundsInRoot
         with(compose.density) {
-            assertEquals((apks.center.x + apps.center.x) / 2f, message.center.x, 2.dp.toPx())
+            assertEquals(library.center.x, message.center.x, 2.dp.toPx())
             assertEquals("The empty message should sit near the center between the heading and tabs",
                 (heading.bottom + tab.top) / 2f, message.center.y, 32.dp.toPx())
         }
@@ -716,6 +715,29 @@ class ProductFlowTest {
         compose.onNodeWithText("com.example.permission.CUSTOM").assertDoesNotExist()
         disclosure.performScrollTo().performTouchInput { click() }.assert(collapsed)
         compose.onNodeWithText(coarse).assertDoesNotExist()
+    }
+
+    @Test
+    fun reviewPermissionIdsUseCompactSingleLineText() {
+        val ids = listOf(
+            "android.permission.ACCESS_COARSE_LOCATION",
+            "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+            "com.example.permission.SYNCHRONIZE_NOTES",
+            "${review.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+        )
+        display(ProductPage.Review(review.copy(installedPermissions =
+            ids.map { InstalledPermission(it, null, true) })), Modifier.width(320.dp))
+        compose.onNodeWithText("Permissions").performScrollTo().performClick()
+        for (name in ids) {
+            compose.onNodeWithText(name).performScrollTo().assertIsDisplayed()
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(name, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val idLayout = results.single()
+            assertEquals("Permission ID should occupy one line: $name", 1, idLayout.lineCount)
+            assertTrue("Permission ID should use compact text: $name", idLayout.layoutInput.style.fontSize.value <= 12f)
+        }
     }
 
     @Test

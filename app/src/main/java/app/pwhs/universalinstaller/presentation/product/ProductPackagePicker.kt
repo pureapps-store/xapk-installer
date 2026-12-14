@@ -242,7 +242,7 @@ internal fun ProductPackagePicker(
                                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                                     for (format in formats) {
                                                         Icon(painterResource(packageFileGlyph(format)), format, Modifier.size(19.dp, 22.dp),
-                                                            tint = MaterialTheme.colorScheme.tertiary)
+                                                            tint = MaterialTheme.colorScheme.primary)
                                                     }
                                                 }
                                             }

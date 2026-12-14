@@ -6,8 +6,10 @@ import android.content.IntentFilter
 import android.net.Uri
 import androidx.activity.compose.setContent
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -18,6 +20,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
@@ -25,6 +29,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -64,6 +69,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 import kotlinx.coroutines.runBlocking
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
@@ -74,6 +80,11 @@ import org.junit.Assume.assumeTrue
 class ProductHomeTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun waitForHomeAfterStartup() {
+        compose.waitUntil(timeoutMillis = 10_000) { homeTitle().isDisplayed() }
+    }
 
     @Test
     fun firstLaunchAndReturningUsersSeeTheSameHome() {
@@ -126,6 +137,23 @@ class ProductHomeTest {
             if (previouslySet) edit.putBoolean(key, previousValue) else edit.remove(key)
             check(edit.commit())
         }
+    }
+
+    @Test
+    fun installationFirstHomeShowsGuideAndOpensInternalDirectory() {
+        assumeTrue(DevicePackageFiles.enabled)
+        compose.waitUntil(timeoutMillis = 5_000) { homeTitle().isDisplayed() }
+        compose.onNodeWithText("Install XAPK files").assertIsDisplayed()
+        val select = compose.onNodeWithText("Select XAPK file").assertIsDisplayed().assertHasClickAction()
+        for (step in listOf("Select", "Review", "Install")) {
+            compose.onNodeWithText(step).performScrollTo().assertIsDisplayed()
+        }
+        select.performScrollTo().performClick()
+        val directory = text(R.string.picker_directory_title)
+        compose.waitUntil(timeoutMillis = 5_000) { directory.isDisplayed() }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.product_back)).performClick()
+        homeTitle().assertIsDisplayed()
+        directory.assertDoesNotExist()
     }
 
     @Test
@@ -209,11 +237,11 @@ class ProductHomeTest {
                 }
             }
         }
-        text(R.string.home_storage_scanning).assertIsDisplayed()
+        text(R.string.home_storage_scanning).performScrollTo().assertIsDisplayed()
         text(R.string.home_storage_loading).assertDoesNotExist()
         compose.runOnIdle { summary.value = StorageSummary(4, 2_000_000L) }
         text(R.string.home_storage_scanning).assertDoesNotExist()
-        compose.onNodeWithText("4").assertIsDisplayed()
+        compose.onNodeWithText("4").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -229,12 +257,63 @@ class ProductHomeTest {
                 }
             }
         }
+        val storagePanel = hasAnyAncestor(hasTestTag("home_storage_panel"))
+        for (id in listOf(
+            R.string.home_storage, R.string.home_installed_files, R.string.home_installer_downloads,
+            R.string.home_largest_app, R.string.home_browse_apps, R.string.home_browse_directory,
+        )) {
+            compose.onNode(hasText(compose.activity.getString(id)) and storagePanel, useUnmergedTree = true)
+                .assertExists()
+        }
+        for (id in listOf(R.string.home_how_it_works, R.string.product_recents)) {
+            compose.onNode(hasText(compose.activity.getString(id)) and storagePanel, useUnmergedTree = true)
+                .assertDoesNotExist()
+        }
         text(R.string.home_storage).performScrollTo().assertIsDisplayed()
         text(R.string.home_installed_files).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Pocket Reader", substring = true).performScrollTo().assertIsDisplayed()
         text(R.string.home_installer_downloads).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("4").performScrollTo().assertIsDisplayed()
         text(R.string.home_grant_access).assertDoesNotExist()
+    }
+
+    @Test
+    fun storageCardsStaySideBySideAtNormalNarrowPhoneWidth() {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                PureAppsTheme {
+                    ProductScreen(
+                        ProductPage.Home(storage = HomeStorage(
+                            installed = StorageSummary(2, 1_000_000L),
+                            installers = StorageSummary(4, 2_000_000L),
+                        )),
+                        onAction = {},
+                        modifier = Modifier.width(360.dp),
+                    )
+                }
+            }
+        }
+        val installed = text(R.string.home_installed_files).performScrollTo().assertIsDisplayed()
+        val installers = text(R.string.home_installer_downloads).assertIsDisplayed()
+        val left = installed.fetchSemanticsNode().boundsInRoot
+        val right = installers.fetchSemanticsNode().boundsInRoot
+        assertEquals("Storage cards must start at the same height", left.top, right.top, 1f)
+        assertTrue("Installer files must appear beside installed apps", left.center.x < right.center.x)
+    }
+
+    @Test
+    fun browseButtonsStaySideBySideOnCompactPhones() {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                PureAppsTheme {
+                    ProductScreen(ProductPage.Home(), onAction = {}, modifier = Modifier.width(320.dp))
+                }
+            }
+        }
+        val apps = text(R.string.home_browse_apps).performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val directory = text(R.string.home_browse_directory).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals("Browse shortcuts share the same row", apps.center.y, directory.center.y, 1f)
+        assertTrue("Directory shortcut follows Browse apps", apps.center.x < directory.center.x)
     }
 
     @Test
@@ -251,13 +330,42 @@ class ProductHomeTest {
                 }
             }
         }
-        text(R.string.home_largest_app).assertIsDisplayed()
-        val browse = text(R.string.home_browse_apps).assertIsDisplayed()
+        text(R.string.home_largest_app).performScrollTo().assertIsDisplayed()
+        val browse = text(R.string.home_browse_apps).performScrollTo().assertIsDisplayed()
         val before = browse.fetchSemanticsNode().boundsInRoot.top
         val name = "Pocket Reader International Edition with a particularly long app name"
         compose.runOnIdle { largest.value = ProductFile("large", name, "", 800_000L, 0L) }
-        compose.onNodeWithText(name).assertIsDisplayed()
         assertEquals(before, browse.fetchSemanticsNode().boundsInRoot.top, 1f)
+        compose.onNodeWithText(name).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun libraryMergesNavigationAndSwitchesBetweenSeparateLists() {
+        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        val library = compose.onNode(hasText("Library") and tab)
+        library.assertIsDisplayed().assertIsNotSelected()
+        compose.onNodeWithText("APKs").assertDoesNotExist()
+        compose.onNodeWithText("Apps").assertDoesNotExist()
+        library.performClick()
+        compose.onNode(hasText("Library") and !hasClickAction()).assertIsDisplayed()
+        library.assertIsSelected()
+        val apks = compose.onNode(hasText("APKs") and tab)
+        val apps = compose.onNode(hasText("Apps") and tab)
+        apks.assertIsDisplayed().assertIsSelected()
+        apps.assertIsDisplayed().assertIsNotSelected()
+        assertTrue(apks.fetchSemanticsNode().boundsInRoot.bottom < library.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(apks.fetchSemanticsNode().boundsInRoot.center.x < apps.fetchSemanticsNode().boundsInRoot.center.x)
+        apps.performClick()
+        apps.assertIsSelected()
+        apks.assertIsNotSelected()
+        library.assertIsSelected()
+        text(R.string.apps_permissions_title).assertDoesNotExist()
+        apks.performClick()
+        apks.assertIsSelected()
+        apps.assertIsNotSelected()
+        library.assertIsSelected()
+        homeTab().performClick()
+        homeTitle().assertIsDisplayed()
     }
 
     @Test
@@ -268,16 +376,16 @@ class ProductHomeTest {
         }
         val heading = homeTitle().assertIsDisplayed()
         val home = homeTab().assertIsDisplayed().assertIsSelected()
-        val apks = text(R.string.product_apks).assertIsDisplayed().assertIsNotSelected()
-        val apps = text(R.string.product_apps).assertIsDisplayed().assertIsNotSelected()
+        val library = text(R.string.product_library).assertIsDisplayed().assertIsNotSelected()
         val history = text(R.string.family_tab_history).assertIsDisplayed().assertIsNotSelected()
-        compose.onAllNodesWithText(compose.activity.getString(R.string.product_apps)).assertCountEquals(1)
+        text(R.string.product_apps).assertDoesNotExist()
+        text(R.string.product_apks).assertDoesNotExist()
         homeTitle().assertIsDisplayed()
         val headingBottom = heading.fetchSemanticsNode().boundsInRoot.bottom
-        assertTrue(listOf(home, apks, apps, history).all { it.fetchSemanticsNode().boundsInRoot.top > headingBottom })
-        assertTrue(apks.fetchSemanticsNode().boundsInRoot.center.x < apps.fetchSemanticsNode().boundsInRoot.center.x)
+        assertTrue(listOf(home, library, history).all { it.fetchSemanticsNode().boundsInRoot.top > headingBottom })
+        assertTrue(home.fetchSemanticsNode().boundsInRoot.center.x < library.fetchSemanticsNode().boundsInRoot.center.x)
 
-        apks.performClick()
+        library.performClick()
         compose.onNode(hasText("APKs") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)).assertIsDisplayed()
 
         home.performClick()
@@ -285,7 +393,7 @@ class ProductHomeTest {
         history.performClick()
         compose.onNode(hasText("History") and !hasClickAction()).assertIsDisplayed()
         home.performClick()
-        text(R.string.product_recents).assertIsDisplayed()
+        text(R.string.product_recents).performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -302,14 +410,21 @@ class ProductHomeTest {
             compose.runOnUiThread {
                 compose.activity.setContent { PureAppsTheme(darkTheme = false) { ProductScreen(page, {}) } }
             }
-            val heading = compose.onNode(hasText(compose.activity.getString(tab.title)) and !hasClickAction())
+            val title = if (tab == ProductTab.Apks || tab == ProductTab.Files) R.string.product_library else tab.title
+            val heading = compose.onNode(hasText(compose.activity.getString(title)) and !hasClickAction())
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val root = compose.onRoot()
             val relativeHeading = heading.translate(-root.fetchSemanticsNode().boundsInRoot.topLeft)
             val pixels = root.captureToImage().toPixelMap()
             val iconLeft = with(compose.density) { (relativeHeading.left - 28.dp.toPx()).roundToInt() }
             val rows = (relativeHeading.top.roundToInt() until relativeHeading.bottom.roundToInt()).filter { y ->
-                (iconLeft until relativeHeading.left.roundToInt()).any { x -> pixels[x, y] == ink }
+                (iconLeft until relativeHeading.left.roundToInt()).any { x ->
+                    val pixel = pixels[x, y]
+                    // Thin vector strokes are antialiased and may never contain an exact ink pixel.
+                    kotlin.math.abs(pixel.red - ink.red) +
+                        kotlin.math.abs(pixel.green - ink.green) +
+                        kotlin.math.abs(pixel.blue - ink.blue) < 0.55f
+                }
             }
             assertTrue("The ${tab.name} header icon is visible", rows.isNotEmpty())
             tab to rows.last() - rows.first() + 1
@@ -320,7 +435,7 @@ class ProductHomeTest {
 
     @Test
     fun openingTheLibraryKeepsHomeAvailableAfterRecreation() {
-        text(R.string.product_apps).performClick()
+        text(R.string.product_library).performClick()
         compose.onNodeWithText("History").performClick()
         compose.onNode(hasText("History") and !hasClickAction()).assertIsDisplayed()
         homeTab().performClick()
@@ -333,7 +448,7 @@ class ProductHomeTest {
     }
 
     @Test
-    fun homeAndSettingsOnlyOpenGooglePlayAfterRatingConfirmation() {
+    fun homeAndSettingsRateFeedbackOffersGooglePlayEquallyForEveryScore() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val intents = IntentMonitorRegistry.getInstance()
         val opening = AtomicReference<Intent>()
@@ -345,21 +460,25 @@ class ProductHomeTest {
             addDataAuthority("play.google.com", null)
         }
         val monitor = instrumentation.addMonitor(filter, null, true)
+        val preferences = compose.activity.getSharedPreferences("product_rating", Context.MODE_PRIVATE)
+        val previousScore = preferences.getInt("last_score", 0)
+        val hadScore = preferences.contains("last_score")
         intents.addIntentCallback(callback)
         try {
             val dialog = hasAnyAncestor(isDialog())
             val title = compose.onNode(hasText("Rate PureApps Installer") and dialog)
-            val confirm = compose.onNode(hasText("Rate us") and dialog)
-            fun assertRating(openRating: () -> Unit) {
+            val submit = compose.onNode(hasText("Submit feedback") and dialog)
+            val review = compose.onNode(hasText("Rate on Google Play") and dialog)
+            fun assertRating(score: Int, openRating: () -> Unit) {
                 openRating()
                 title.assertIsDisplayed()
-                compose.onNode(hasText("Not now") and dialog).performClick()
-                compose.onNode(isDialog()).assertDoesNotExist()
+                submit.assertIsNotEnabled()
+                compose.onNodeWithContentDescription(if (score == 1) "1 star" else "$score stars").performClick().assertIsSelected()
+                submit.assertIsEnabled().performClick()
+                compose.onNode(hasText("Thanks for your feedback") and dialog).assertIsDisplayed()
                 assertEquals(null, opening.get())
-
-                openRating()
-                title.assertIsDisplayed()
-                confirm.performClick()
+                assertEquals(score, preferences.getInt("last_score", 0))
+                review.assertIsDisplayed().assertIsEnabled().performClick()
                 compose.waitUntil { opening.get() != null }
                 val intent = checkNotNull(opening.getAndSet(null))
                 assertEquals(Intent.ACTION_VIEW, intent.action)
@@ -371,10 +490,20 @@ class ProductHomeTest {
 
             val rate = compose.onNodeWithContentDescription("Rate us")
             compose.waitUntil(timeoutMillis = 5_000) { rate.isDisplayed() }
-            assertRating { rate.performClick() }
+            rate.performClick()
+            title.assertIsDisplayed()
+            compose.onNodeWithContentDescription("Close rating").performClick()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            assertEquals(null, opening.get())
+            for (score in 1..3) assertRating(score) { rate.performClick() }
             compose.onNodeWithContentDescription("Settings").performClick()
-            assertRating { compose.onNode(hasText("Rate") and !dialog).performScrollTo().performClick() }
+            for (score in 4..5) assertRating(score) {
+                compose.onNode(hasText("Rate") and !dialog).performScrollTo().performClick()
+            }
         } finally {
+            val edit = preferences.edit()
+            if (hadScore) edit.putInt("last_score", previousScore) else edit.remove("last_score")
+            check(edit.commit())
             intents.removeIntentCallback(callback)
             instrumentation.removeMonitor(monitor)
         }
@@ -555,7 +684,7 @@ class ProductHomeTest {
 
     @Test
     fun homeOmitsHelpAndSettingsOffersIt() {
-        text(R.string.product_recents).assertIsDisplayed()
+        text(R.string.product_recents).performScrollTo().assertIsDisplayed()
         text(R.string.product_help).assertDoesNotExist()
 
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.product_settings)).performClick()

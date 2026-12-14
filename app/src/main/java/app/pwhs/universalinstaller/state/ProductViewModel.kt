@@ -797,7 +797,9 @@ internal class ProductViewModel @JvmOverloads constructor(
         val systemApp = preview.systemApp || preview.packageName?.let(::isInstalledSystemApp) == true
         val canShare = !systemApp && uri != null && uri.scheme == ContentResolver.SCHEME_CONTENT &&
             (preview.canShare || hasReadGrant(uri))
-        val directory = preview.fileLocation ?: uri?.let(::reviewFileDirectory)
+        val directory = if (uri != null && isMediaLocationSource(uri)) {
+            previous?.archiveDetails?.location ?: sourceLabel?.takeIf { source == AnalyticsSource.FOLDER }
+        } else preview.fileLocation ?: uri?.let(::reviewFileDirectory)
         val splitConfiguration = splitConfiguration()
         val cached = uri?.let(cachedReviews::get)?.takeIf {
             request == FileRequest.Review && relinkFileId == null && previous != null && previous.id == it.fileId &&
@@ -902,7 +904,9 @@ internal class ProductViewModel @JvmOverloads constructor(
                         val details = onDevice?.archiveDetails ?: ArchiveDetails(
                             localFile?.parent ?: document.takeIf(::hasReadGrant)
                                 ?.let { DevicePackageFiles.resolveDownloadDocument(app, it)?.parent }
-                                ?: reviewFileDirectory(document),
+                                ?: DevicePackageFiles.mediaDirectory(app, document)
+                                ?: reviewFileDirectory(document)
+                                ?: sourceLabel?.takeIf { source == AnalyticsSource.FOLDER },
                             reviewBrowserUri(document)?.toString(),
                             emptyList(),
                         )
@@ -955,7 +959,8 @@ internal class ProductViewModel @JvmOverloads constructor(
                     if (previous != null && previous.uri in persistedReadGrants && uri.toString() !in persistedReadGrants)
                         previous.uri else uri.toString(),
                     inspected.filename, inspected.format.name, inspected.sourceBytes, System.currentTimeMillis(),
-                    sourceLabel = documentSourceLabel(uri, sourceLabel ?: previous?.sourceLabel),
+                    sourceLabel = if (isMediaLocationSource(uri)) archiveDetails.location
+                        else documentSourceLabel(uri, sourceLabel ?: previous?.sourceLabel),
                     addedAtMillis = addedAt ?: previous?.addedAtMillis,
                     modifiedAtMillis = modifiedAt ?: previous?.modifiedAtMillis,
                     packageName = inspected.packageName,
@@ -1073,7 +1078,8 @@ internal class ProductViewModel @JvmOverloads constructor(
         val source = inspected.sources.singleOrNull()
         val knownInstall = snapshot.knownAppInstall(inspected.packageName, inspected.signerFingerprints)
         val archiveDetails = selected?.archiveDetails ?: source?.let { deviceFiles[it.toString()]?.archiveDetails }
-        val fileLocation = archiveDetails?.location ?: source?.let(::reviewFileDirectory) ?: selected?.sourceLabel
+        val fileLocation = archiveDetails?.location ?: source?.let(::reviewFileDirectory)
+            ?: selected?.sourceLabel?.takeUnless { source?.let(::isMediaLocationSource) == true }
         val previousReview = when (val current = mutablePage.value) {
             is ProductPage.Review -> current.packageReview
             is ProductPage.Progress -> current.review
@@ -2808,6 +2814,7 @@ internal class ProductViewModel @JvmOverloads constructor(
             val directory = id.substringAfter(':', "").substringBeforeLast('/', "")
             safeDisplayFileName(directory)?.let { return@runCatching it }
         }
+        if (isMediaLocationSource(uri)) return@runCatching knownFolder
         knownFolder ?: uri.authority?.let { app.packageManager.resolveContentProvider(it, 0) }
             ?.let { safeDisplayFileName(it.loadLabel(app.packageManager).toString()) }
     }.getOrNull()

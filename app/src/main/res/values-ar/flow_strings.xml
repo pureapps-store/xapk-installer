@@ -13,6 +13,7 @@
     <string name="product_install_source_system">نظام Android</string>
     <string name="product_install_source_unknown">مصدر غير معروف</string>
     <string name="flow_review_file_location">موقع الملف</string>
+    <string name="flow_review_location_unavailable">المجلد غير متاح</string>
     <string name="flow_review_installed_apk_location">موقع ملف APK المثبّت</string>
     <string name="flow_review_show_full_location">عرض الموقع الكامل</string>
     <string name="flow_review_copy_path">نسخ المسار</string>
