@@ -14,7 +14,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.*
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,7 +32,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -56,12 +64,14 @@ internal fun ProductHome(
             val sideBySide = maxWidth >= 350.dp * LocalDensity.current.fontScale
             Column(
                 Modifier.widthIn(max = 600.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 if (feedback != null) LibraryFeedback(feedback) { onAction(ProductAction.DismissFeedback) }
-                HomeInstallIntro { onAction(ProductAction.BrowseDirectory) }
-                HomeInstallSteps()
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    HomeInstallIntro { onAction(ProductAction.BrowseDirectory) }
+                    HomeInstallSteps()
+                }
                 HomeStoragePanel(storage, sideBySide, onAction)
                 RecentDownloads(recent, storage, onAction)
             }
@@ -74,24 +84,29 @@ private fun HomeInstallIntro(onSelect: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         HomeInstallIllustration()
-        Text(
-            stringResource(R.string.home_install_title),
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(
-            stringResource(R.string.home_install_subtitle), color = colors.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(4.dp))
-        OutlinedButton(
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                stringResource(R.string.home_install_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                stringResource(R.string.home_install_subtitle), color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+            )
+        }
+        ProductOutlinedButton(
             onClick = onSelect,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).productFocusRing(MaterialTheme.shapes.medium),
+            modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().heightIn(min = 48.dp)
+                .productFocusRing(MaterialTheme.shapes.medium),
             shape = MaterialTheme.shapes.medium,
             border = BorderStroke(1.5.dp, colors.primary),
             colors = ButtonDefaults.outlinedButtonColors(
@@ -108,7 +123,7 @@ private fun HomeInstallIntro(onSelect: () -> Unit) {
 
 @Composable
 private fun HomeInstallIllustration() {
-    Box(Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().height(92.dp), contentAlignment = Alignment.Center) {
         Image(
             painter = painterResource(R.drawable.home_install_illustration),
             contentDescription = null,
@@ -121,14 +136,20 @@ private fun HomeInstallIllustration() {
 @Composable
 private fun HomeInstallSteps() {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        HomeSectionTitle(R.string.home_how_it_works)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            HomeInstallStep(1, R.drawable.library_folder, R.string.home_step_select, Modifier.weight(1f))
-            Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp), tint = colors.primary.copy(alpha = 0.65f))
-            HomeInstallStep(2, R.drawable.library_install_review, R.string.home_step_review, Modifier.weight(1f))
-            Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp), tint = colors.primary.copy(alpha = 0.65f))
-            HomeInstallStep(3, R.drawable.library_install_confirm, R.string.home_step_install, Modifier.weight(1f))
+    HomeCard(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HomeSectionTitle(R.string.home_how_it_works)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val arrowTint = colors.onSurfaceVariant.copy(alpha = 0.65f)
+                HomeInstallStep(1, R.drawable.library_folder, R.string.home_step_select, Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(16.dp), tint = arrowTint)
+                HomeInstallStep(2, R.drawable.library_install_review, R.string.home_step_review, Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(16.dp), tint = arrowTint)
+                HomeInstallStep(3, R.drawable.library_install_confirm, R.string.home_step_install, Modifier.weight(1f))
+            }
         }
     }
 }
@@ -163,7 +184,7 @@ private fun HomeInstallStep(number: Int, @DrawableRes icon: Int, @StringRes labe
 @Composable
 private fun HomeHeaderButton(icon: Painter, @StringRes label: Int, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.productFocusRing(CircleShape)) {
-        Icon(icon, stringResource(label), Modifier.size(21.dp))
+        Icon(icon, stringResource(label), Modifier.size(productHeaderActionIconSize))
     }
 }
 
@@ -187,7 +208,7 @@ private fun HomeBrowseButton(
 ) {
     val colors = MaterialTheme.colorScheme
     val labelStyle = MaterialTheme.typography.labelLarge
-    OutlinedButton(
+    ProductOutlinedButton(
         onClick = onClick, modifier = modifier.heightIn(min = 48.dp).productFocusRing(),
         shape = MaterialTheme.shapes.medium, border = BorderStroke(1.dp, colors.primary),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
@@ -212,32 +233,42 @@ private fun HomeStoragePanel(storage: HomeStorage, sideBySide: Boolean, onAction
         color = lerp(colors.surfaceContainerLow, colors.primaryContainer, 0.18f),
         contentColor = colors.onSurface,
     ) {
-        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            HomeStorageOverview(storage, sideBySide) { onAction(ProductAction.SelectTab(ProductTab.Apks)) }
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            HomeStorageOverview(
+                storage, sideBySide,
+                onOpenApps = { onAction(ProductAction.SelectTab(ProductTab.Files)) },
+                onOpenApks = { onAction(ProductAction.SelectTab(ProductTab.Apks)) },
+            )
             HomeBrowseActions(onAction)
         }
     }
 }
 
 @Composable
-private fun HomeStorageOverview(storage: HomeStorage, sideBySide: Boolean, onGrantAccess: () -> Unit) {
+private fun HomeStorageOverview(
+    storage: HomeStorage, sideBySide: Boolean, onOpenApps: () -> Unit, onOpenApks: () -> Unit,
+) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HomeSectionTitle(R.string.home_storage)
         val installed: @Composable (Modifier) -> Unit = { modifier ->
-            StorageCard(R.string.home_installed_files, R.drawable.library_apps, storage.installed, modifier)
+            StorageCard(R.string.home_installed_files, R.drawable.library_apps, storage.installed, modifier,
+                onClick = onOpenApps)
         }
         val installers: @Composable (Modifier) -> Unit = { modifier ->
             StorageCard(R.string.home_installer_downloads, packageFileGlyph("APK"), storage.installers,
-                modifier, onGrantAccess = onGrantAccess.takeIf { storage.needsDeviceAccess }, showScanSpinner = true)
+                modifier, onClick = onOpenApks, needsAccess = storage.needsDeviceAccess, showScanSpinner = true)
         }
         if (sideBySide && storage.hasDeviceScan) {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                installed(Modifier.weight(1f).fillMaxHeight())
                 installers(Modifier.weight(1f).fillMaxHeight())
+                installed(Modifier.weight(1f).fillMaxHeight())
             }
         } else {
-            installed(Modifier.fillMaxWidth())
             if (storage.hasDeviceScan) installers(Modifier.fillMaxWidth())
+            installed(Modifier.fillMaxWidth())
         }
         val largest = storage.largestApp
         HomeCard(Modifier.fillMaxWidth()) {
@@ -263,17 +294,17 @@ private fun HomeStorageOverview(storage: HomeStorage, sideBySide: Boolean, onGra
 @Composable
 private fun StorageCard(
     @StringRes title: Int, @DrawableRes icon: Int, summary: StorageSummary?,
-    modifier: Modifier, onGrantAccess: (() -> Unit)? = null, showScanSpinner: Boolean = false,
+    modifier: Modifier, onClick: () -> Unit, needsAccess: Boolean = false, showScanSpinner: Boolean = false,
 ) {
-    HomeCard(modifier) {
+    HomeCard(modifier, onClick = onClick) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 HomeIcon(icon)
                 Text(stringResource(title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
             if (summary == null) {
-                if (onGrantAccess != null) {
-                    TextButton(onGrantAccess, modifier = Modifier.productFocusRing(),
+                if (needsAccess) {
+                    ProductTextButton(onClick, modifier = Modifier.productFocusRing(),
                         contentPadding = PaddingValues(horizontal = 0.dp)) {
                         Text(stringResource(R.string.home_grant_access))
                     }
@@ -294,10 +325,22 @@ private fun StorageCard(
 }
 
 @Composable
-private fun HomeCard(modifier: Modifier, content: @Composable () -> Unit) {
+private fun HomeCard(modifier: Modifier, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(modifier, color = colors.background, shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, colors.outlineVariant), content = content)
+    val shape = MaterialTheme.shapes.medium
+    val border = BorderStroke(1.dp, colors.outlineVariant)
+    if (onClick == null) {
+        Surface(modifier, color = colors.background, shape = shape, border = border, content = content)
+    } else {
+        ProductActionSurface(
+            onClick = onClick,
+            modifier = modifier.productFocusRing(shape).semantics { role = Role.Button },
+            color = colors.background,
+            shape = shape,
+            border = border,
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -308,18 +351,26 @@ private fun HomeIcon(@DrawableRes icon: Int) {
 @Composable
 private fun HomeSectionTitle(@StringRes title: Int, modifier: Modifier = Modifier) {
     Text(stringResource(title), modifier.semantics { heading() },
-        style = MaterialTheme.typography.titleLarge)
+        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
 private fun RecentDownloads(files: List<ProductFile>, storage: HomeStorage, onAction: (ProductAction) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val metadata = rememberFileRowMetadata(dateFirst = true)
+    val rowPadding = 4.dp
+    val iconSize = 34.dp
+    val rowGap = 12.dp
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider(color = colors.outlineVariant)
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             HomeSectionTitle(R.string.product_recents, Modifier.weight(1f))
             if (files.isNotEmpty()) {
-                TextButton({ onAction(ProductAction.SelectTab(ProductTab.Apks)) }, modifier = Modifier.productFocusRing()) {
+                ProductTextButton({ onAction(ProductAction.SelectTab(ProductTab.Apks)) }, modifier = Modifier.productFocusRing()) {
                     Text(stringResource(R.string.product_see_all_files))
                 }
             }
@@ -333,7 +384,7 @@ private fun RecentDownloads(files: List<ProductFile>, storage: HomeStorage, onAc
                 ) {
                     Text(stringResource(R.string.home_downloads_allow_access), textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                    OutlinedButton(
+                    ProductOutlinedButton(
                         onClick = { onAction(ProductAction.SelectTab(ProductTab.Apks)) },
                         modifier = Modifier.productFocusRing(),
                     ) { Text(stringResource(R.string.home_grant_access)) }
@@ -342,12 +393,15 @@ private fun RecentDownloads(files: List<ProductFile>, storage: HomeStorage, onAc
                 storage.installers != null -> ProductSupportingText(stringResource(R.string.product_no_recents))
             }
         }
-        for (file in files) {
-            Surface(onClick = { onAction(ProductAction.OpenFile(file.id)) },
+        for ((index, file) in files.withIndex()) {
+            if (index > 0) {
+                HorizontalDivider(Modifier.padding(start = rowPadding + iconSize + rowGap), color = colors.outlineVariant)
+            }
+            ProductActionSurface(onClick = { onAction(ProductAction.OpenFile(file.id)) },
                 modifier = Modifier.fillMaxWidth().productFocusRing(), color = colors.background) {
-                Row(Modifier.padding(vertical = 10.dp, horizontal = 4.dp).heightIn(min = 38.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(painterResource(packageFileGlyph(file.format)), null, Modifier.size(34.dp), tint = colors.primary)
+                Row(Modifier.padding(vertical = 10.dp, horizontal = rowPadding).heightIn(min = 38.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rowGap)) {
+                    Icon(painterResource(packageFileGlyph(file.format)), null, Modifier.size(iconSize), tint = colors.primary)
                     Column(Modifier.weight(1f)) {
                         Text(file.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                         Text(metadata.text(file.sizeBytes, file.storageDateMillis),
@@ -356,7 +410,6 @@ private fun RecentDownloads(files: List<ProductFile>, storage: HomeStorage, onAc
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
                 }
             }
-            HorizontalDivider(color = colors.outlineVariant)
         }
     }
 }

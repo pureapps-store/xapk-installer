@@ -5,6 +5,7 @@ import android.net.Uri
 import app.pwhs.core.install.packageFileFormats
 import app.pwhs.universalinstaller.R
 import app.pwhs.universalinstaller.presentation.product.PickerFolderState
+import app.pwhs.universalinstaller.presentation.product.PickerFolderSummary
 import app.pwhs.universalinstaller.presentation.product.PickerDirectory
 import app.pwhs.universalinstaller.presentation.product.PickerFolderFile
 import app.pwhs.universalinstaller.presentation.product.ProductPage
@@ -16,10 +17,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
+
+private const val FOLDER_SUMMARIES_TIMEOUT_MS = 4_000L
 
 /** The folder and its temporary grant live only for this activity's ViewModel lifetime. */
 internal class PackagePickerSession(private val context: Context, private val scope: CoroutineScope) {
@@ -29,7 +31,6 @@ internal class PackagePickerSession(private val context: Context, private val sc
     private var retained: ProductPage.Picker? = null
     private var reviewReturnDepth: Int? = null
     private val directories = ArrayDeque<PickerDirectory>()
-    private val previewSlot = Semaphore(1)
     private val current = MutableStateFlow<ProductPage.Picker?>(null)
     val page = current.asStateFlow()
     val hasTree get() = tree != null
@@ -38,19 +39,31 @@ internal class PackagePickerSession(private val context: Context, private val sc
     fun enter(uri: Uri?) {
         tree = uri
         grantedRootLabel = null
+        openGrantedFolder()
+    }
+
+    fun openGrantedFolder() {
+        reviewReturnDepth = null
         directories.clear()
         loadLocation(sharedStorage = false)
     }
 
     fun openSharedStorage() {
-        if (isSharedStorage && directories.isNotEmpty()) {
-            open()
-            refresh()
-        } else {
-            tree = null
-            directories.clear()
-            addPrimaryStorageBreadcrumb()
+        val root = PickerDirectory(
+            DevicePackageFiles.primaryStorage.path, context.getString(R.string.picker_internal_storage),
+        )
+        val cachedRoot = retained?.takeIf { it.sharedStorage && directories.singleOrNull()?.id == root.id }
+        tree = null
+        reviewReturnDepth = null
+        directories.clear()
+        directories.addLast(root)
+        if (cachedRoot == null) {
             loadLocation(sharedStorage = true)
+        } else {
+            retained = cachedRoot.copy(sessionKey = UUID.randomUUID().toString(), locatedFileId = null)
+            val folder = cachedRoot.folder
+            val showLoading = folder.loading || folder.failed || folder.needsDeviceAccess || !DevicePackageFiles.hasAccess(context)
+            refresh(showLoading)
         }
     }
 
@@ -65,23 +78,16 @@ internal class PackagePickerSession(private val context: Context, private val sc
     fun reopenContainingFolder(source: Uri): Boolean {
         if (!canReopenContainingFolder(source)) return false
         reviewReturnDepth = directories.size
-        open()
-        refresh()
+        loadLocation(sharedStorage = false, locatedFileId = source.toString())
         return true
     }
 
-    fun openFileLocation(path: List<PickerDirectory>) {
+    fun openFileLocation(path: List<PickerDirectory>, locatedFileId: String?) {
         tree = null
         directories.clear()
         directories.addAll(path)
         reviewReturnDepth = directories.size
-        loadLocation(sharedStorage = true)
-    }
-
-    private fun addPrimaryStorageBreadcrumb() {
-        directories.addLast(PickerDirectory(
-            DevicePackageFiles.primaryStorage.path, context.getString(R.string.picker_internal_storage),
-        ))
+        loadLocation(sharedStorage = true, locatedFileId = locatedFileId)
     }
 
     fun enterDirectory(id: String) {
@@ -121,11 +127,15 @@ internal class PackagePickerSession(private val context: Context, private val sc
         return listOf(root) + directories.map(PickerDirectory::name)
     }
 
-    private fun loadLocation(sharedStorage: Boolean) {
+    private fun loadLocation(sharedStorage: Boolean, locatedFileId: String? = null) {
         listing?.cancel()
         retained = ProductPage.Picker(
-            PickerFolderState(label = directories.lastOrNull()?.name, failed = !sharedStorage && tree == null),
-            UUID.randomUUID().toString(), sharedStorage, breadcrumbs(sharedStorage),
+            PickerFolderState(
+                label = directories.lastOrNull()?.name,
+                loading = sharedStorage || tree != null,
+                failed = !sharedStorage && tree == null,
+            ),
+            UUID.randomUUID().toString(), sharedStorage, breadcrumbs(sharedStorage), locatedFileId,
         )
         open()
         refresh()
@@ -135,13 +145,15 @@ internal class PackagePickerSession(private val context: Context, private val sc
         current.value = retained
     }
 
-    fun refresh() {
+    fun refresh() = refresh(showLoading = true)
+
+    private fun refresh(showLoading: Boolean) {
         val uri = tree
         val previous = retained ?: return
         if (uri == null && !previous.sharedStorage) return
         val path = directories.lastOrNull()?.id
         listing?.cancel()
-        current.value = previous.copy(folder = previous.folder.copy(loading = true))
+        current.value = if (showLoading) previous.copy(folder = previous.folder.copy(loading = true)) else previous
         listing = scope.launch {
             val result = if (previous.sharedStorage) withContext(Dispatchers.IO) {
                 val checkCancelled = currentCoroutineContext()::ensureActive
@@ -150,10 +162,29 @@ internal class PackagePickerSession(private val context: Context, private val sc
                 } catch (_: SecurityException) {
                     PickerFolderState(failed = true)
                 }
-            } else PickerFolderReader.read(context.contentResolver, checkNotNull(uri), path)
+            } else {
+                val resolver = context.contentResolver
+                val grantedTree = checkNotNull(uri)
+                val folder = PickerFolderReader.read(resolver, grantedTree, path)
+                val summaries = mutableMapOf<String, PickerFolderSummary>()
+                // A slow document provider should only delay the directory once, even with many child folders.
+                withTimeoutOrNull(FOLDER_SUMMARIES_TIMEOUT_MS) {
+                    for (directory in folder.directories) {
+                        val child = PickerFolderReader.read(resolver, grantedTree, directory.id)
+                        if (child.failed) continue
+                        val formats = child.files.mapTo(mutableSetOf(), PickerFolderFile::format)
+                        summaries[directory.id] = PickerFolderSummary(child.files.size, packageFileFormats.filter { it in formats })
+                    }
+                }
+                folder.copy(directories = folder.directories.map { it.copy(summary = summaries[it.id]) })
+            }
             ensureActive()
             if (!previous.sharedStorage && path == null) grantedRootLabel = result.label ?: grantedRootLabel
-            retained = previous.copy(folder = result, breadcrumbs = breadcrumbs(previous.sharedStorage))
+            retained = previous.copy(
+                folder = result,
+                breadcrumbs = breadcrumbs(previous.sharedStorage),
+                locatedFileId = retained?.locatedFileId,
+            )
             if (current.value != null) current.value = retained
         }
     }
@@ -168,27 +199,9 @@ internal class PackagePickerSession(private val context: Context, private val sc
         return PickerFolderReader.selectedUri(uri, folder, id)
     }
 
-    suspend fun folderFormats(id: String): List<String> = previewSlot.withPermit {
-        val page = current.value ?: return@withPermit emptyList()
-        if (page.folder.loading || page.folder.failed || page.folder.directories.none { it.id == id }) {
-            return@withPermit emptyList()
-        }
-        val formats = if (page.sharedStorage) withContext(Dispatchers.IO) {
-            val checkCancelled = currentCoroutineContext()::ensureActive
-            try {
-                DevicePackageFiles.folderFormats(context, id, checkCancelled)
-            } catch (_: SecurityException) {
-                emptySet()
-            }
-        } else {
-            val grantedTree = tree ?: return@withPermit emptyList()
-            PickerFolderReader.read(context.contentResolver, grantedTree, id).files.mapTo(mutableSetOf(), PickerFolderFile::format)
-        }
-        packageFileFormats.filter { it in formats }
-    }
-
     fun close() {
         reviewReturnDepth = null
+        if (retained?.locatedFileId != null) retained = retained?.copy(locatedFileId = null)
         current.value = null
     }
 }

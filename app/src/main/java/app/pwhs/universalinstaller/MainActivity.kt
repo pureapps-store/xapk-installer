@@ -16,7 +16,6 @@ import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.ViewTreeObserver
-import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -24,31 +23,25 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.IntentCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
@@ -61,13 +54,13 @@ import app.pwhs.core.presentation.adaptive.ProvideAdaptiveLayoutInfo
 import app.pwhs.universalinstaller.presentation.product.ProductAction
 import app.pwhs.universalinstaller.presentation.product.ProductPage
 import app.pwhs.universalinstaller.presentation.product.ProductScreen
+import app.pwhs.universalinstaller.presentation.product.ProductStartup
 import app.pwhs.universalinstaller.presentation.product.ProductTheme
 import app.pwhs.universalinstaller.presentation.product.PureAppsTheme
 import app.pwhs.universalinstaller.presentation.product.productColorScheme
 import app.pwhs.universalinstaller.state.ProductEffect
 import app.pwhs.universalinstaller.state.ProductViewModel
 import app.pwhs.universalinstaller.state.packageMimeType
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -130,16 +123,11 @@ class MainActivity : ComponentActivity() {
         var appliedDarkAppearance by mutableStateOf<Boolean?>(null)
         val showStartup = savedInstanceState == null
         var showStartupLogo by mutableStateOf(showStartup)
-        var startupContentReadyToDraw = false
-        var removePlatformSplash: (() -> Unit)? = null
+        var platformSplashReleased by mutableStateOf(Build.VERSION.SDK_INT < 31)
         if (showStartup && Build.VERSION.SDK_INT >= 31) {
-            splashScreen.setOnExitAnimationListener { platformSplash ->
-                if (startupContentReadyToDraw || platformSplash.iconView == null) {
-                    platformSplash.remove()
-                } else {
-                    // Keep Android's existing logo over the fallback until app content can draw.
-                    removePlatformSplash = platformSplash::remove
-                }
+            splashScreen.setOnExitAnimationListener {
+                it.remove()
+                platformSplashReleased = true
             }
         }
         // Recreation waits for the saved appearance before revealing the restored screen.
@@ -179,16 +167,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val showLogo = showStartup && (showStartupLogo || !contentReady)
-            if (showStartup && !showLogo) {
-                LaunchedEffect(Unit) {
-                    decorView.doOnPreDraw {
-                        startupContentReadyToDraw = true
-                        removePlatformSplash?.invoke()
-                        removePlatformSplash = null
-                    }
-                    decorView.invalidate()
-                }
-            }
             Box(Modifier.fillMaxSize()) {
                 if (savedAppearance != null) {
                     val currentPage by model.page.collectAsStateWithLifecycle()
@@ -210,32 +188,22 @@ class MainActivity : ComponentActivity() {
                         ProvideAdaptiveLayoutInfo(this@MainActivity) {
                             BackHandler(enabled = !showLogo && page !is ProductPage.Home) { model.action(ProductAction.Back) }
                             ProductScreen(page, model::action, modifier = screenModifier,
-                                finishingUninstall = finishingUninstall, onFolderFormats = model::folderFormats)
+                                finishingUninstall = finishingUninstall)
                         }
                     }
                 }
                 if (showLogo) {
                     val dark = savedAppearance ?: isSystemInDarkTheme()
-                    Box(
-                        Modifier.fillMaxSize().background(productColorScheme(dark).background).pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) awaitPointerEvent().changes.forEach { it.consume() }
-                            }
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AndroidView(
-                            factory = { context -> ImageView(context).apply {
-                                setImageResource(R.mipmap.product_launcher)
-                                contentDescription = context.getString(R.string.product_name)
-                            } },
-                            modifier = Modifier.size(dimensionResource(R.dimen.product_startup_logo_size)),
+                    PureAppsTheme(darkTheme = dark) {
+                        ProductStartup(
+                            onAnimationFinished = { showStartupLogo = false },
+                            platformSplashReleased = platformSplashReleased,
+                            modifier = Modifier.pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                                }
+                            },
                         )
-                    }
-                    LaunchedEffect(Unit) {
-                        withFrameNanos { }
-                        delay(STARTUP_LOGO_MILLIS)
-                        showStartupLogo = false
                     }
                 }
             }
@@ -479,7 +447,6 @@ class MainActivity : ComponentActivity() {
     private fun showMessage(message: Int) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
     private companion object {
-        const val STARTUP_LOGO_MILLIS = 300L
         const val SYSTEM_RETURN_FIRST_VISIT = "analytics_system_return_first_visit"
         const val SYSTEM_RETURN_SCREEN = "analytics_system_return_screen"
     }

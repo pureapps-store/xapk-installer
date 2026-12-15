@@ -827,17 +827,28 @@ class ProductFlowTest {
     }
 
     @Test
-    fun queuedXapkInstallShowsUnpackingThenInstalling() {
-        val pending = ProductPage.Review(
-            review.copy(format = "XAPK"), inspecting = true, requestedAction = ProductAction.Install,
-        )
-        display(pending.copy(unpackingBundle = true))
-        compose.onNodeWithText("Unpacking…").assertIsNotEnabled()
-        compose.onNodeWithText("Installing", substring = true).assertDoesNotExist()
-
-        display(pending)
-        compose.onNodeWithText("Installing", substring = true).assertIsNotEnabled()
+    fun xapkOffersInstallThenShowsUnpackingReadingAndInstalling() {
+        val ready = ProductPage.Review(review.copy(format = "XAPK"), awaitingXapkInstall = true)
+        display(ready)
+        val install = compose.onNodeWithText("Install").assertIsDisplayed().assertIsEnabled()
+        val bounds = install.fetchSemanticsNode().boundsInRoot
         compose.onNodeWithText("Unpacking…").assertDoesNotExist()
+        install.performClick()
+        compose.runOnIdle { assertEquals(listOf(ProductAction.Install), actions) }
+
+        val preparing = ready.copy(
+            awaitingXapkInstall = false, inspecting = true, requestedAction = ProductAction.Install,
+        )
+        for ((page, label) in listOf(
+            preparing.copy(unpackingBundle = true) to "Unpacking…",
+            preparing to "Reading…",
+            ProductPage.Progress(review.appLabel, ProductPhase.Preparing, review = review) to "Installing",
+        )) {
+            display(page)
+            val button = compose.onNodeWithText(label).assertIsDisplayed().assertIsNotEnabled()
+            assertEquals(bounds, button.fetchSemanticsNode().boundsInRoot)
+            installingSpinner(label).assertIsDisplayed()
+        }
     }
 
     @Test
@@ -1115,6 +1126,8 @@ class ProductFlowTest {
         val reinstallBounds = reinstall.fetchSemanticsNode().boundsInRoot
         val uninstallBounds = uninstall.fetchSemanticsNode().boundsInRoot
         val openBounds = open.fetchSemanticsNode().boundsInRoot
+        assertEquals(openBounds.height, reinstallBounds.height, 1f)
+        assertEquals(openBounds.height, uninstallBounds.height, 1f)
         assertTrue("Reinstall and Uninstall should be in the same row",
             reinstallBounds.top < uninstallBounds.bottom && uninstallBounds.top < reinstallBounds.bottom)
         assertTrue("Open and Uninstall should be in the same row",
@@ -1139,6 +1152,8 @@ class ProductFlowTest {
         val open = compose.onNodeWithText("Open").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val reinstall = compose.onNodeWithText("Reinstall").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val uninstall = compose.onNodeWithText("Uninstall").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(open.height, reinstall.height, 1f)
+        assertEquals(open.height, uninstall.height, 1f)
         assertTrue(open.bottom <= minOf(reinstall.top, uninstall.top))
         assertTrue(reinstall.top < uninstall.bottom && uninstall.top < reinstall.bottom)
         assertTrue(reinstall.right <= uninstall.left)

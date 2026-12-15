@@ -6,17 +6,10 @@ import android.text.format.Formatter
 import android.util.LruCache
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -58,7 +51,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Clear
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
@@ -75,7 +67,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -148,10 +139,6 @@ import kotlinx.coroutines.withContext
 
 private enum class AppsListContent { Empty, NoMatches, Package }
 
-private enum class AppsToolPanel { Closed, Search }
-
-private const val appsToolPanelDurationMillis = 200
-
 private val fileGlyphSize = 42.dp
 private val fileRowGap = 12.dp
 private val fileSelectionIconSize = 20.dp
@@ -185,12 +172,12 @@ internal fun ProductFiles(
     modifier: Modifier,
     navigation: @Composable () -> Unit,
     bottomBar: @Composable () -> Unit,
-    listState: LazyListState,
     onSearchFocus: (Boolean) -> Unit,
     search: TextFieldState,
     searchOpen: Boolean,
     onSearchOpenChange: (Boolean) -> Unit,
 ) {
+    val listState = remember { LazyListState() }
     var filtersOpen by remember { mutableStateOf(false) }
     var requestSearchFocus by remember { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(FileSort.Recent) }
@@ -205,7 +192,7 @@ internal fun ProductFiles(
     }
     val focus = LocalFocusManager.current
     val analytics = ProductAnalytics.get(LocalContext.current)
-    val showSearch = searchOpen
+    val showSearch = searchOpen && !page.showPermissionSetup
     val hasFiles = page.files.isNotEmpty()
 
     LaunchedEffect(page.showsLoadingIndicator) {
@@ -234,6 +221,17 @@ internal fun ProductFiles(
     ProductFrame(
         R.string.product_library, modifier, navigation = navigation, bottomBar = bottomBar,
         avoidKeyboard = !page.showPermissionSetup, headingTab = ProductTab.Files, showHeaderDivider = false,
+        headerContent = if (showSearch) {{
+            PackageSearchHeader(
+                search, AnalyticsScreen.FILES,
+                requestFocus = requestSearchFocus,
+                labelResource = if (archivesTab) R.string.picker_search else R.string.library_search_by_name,
+                onClose = ::closeSearch,
+            ) { focused ->
+                if (focused) requestSearchFocus = false
+                onSearchFocus(focused)
+            }
+        }} else null,
         actions = {
             if (!page.showPermissionSetup) {
                 val defaultColors = IconButtonDefaults.iconButtonColors()
@@ -244,31 +242,23 @@ internal fun ProductFiles(
                 IconButton(
                     onClick = {
                         filtersOpen = false
-                        if (showSearch) {
-                            closeSearch()
-                        } else {
-                            // Starting a search here replaces the other tab's search and query.
-                            search.clearText()
-                            onSearchOpenChange(true)
-                            requestSearchFocus = true
-                            listState.requestScrollToItem(0)
-                        }
+                        // Starting a search here replaces the other tab's search and query.
+                        search.clearText()
+                        onSearchOpenChange(true)
+                        requestSearchFocus = true
+                        listState.requestScrollToItem(0)
                     },
-                    enabled = !page.loading && (hasFiles || searchOpen),
-                    colors = if (showSearch) activeColors else defaultColors,
-                    modifier = Modifier.productFocusRing(CircleShape).semantics { selected = showSearch },
+                    enabled = !page.loading && hasFiles,
+                    modifier = Modifier.productFocusRing(CircleShape).semantics { selected = false },
                 ) {
-                    Icon(
-                        if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search,
-                        stringResource(if (showSearch) R.string.library_close_search else R.string.library_search),
-                    )
+                    Icon(Icons.Outlined.Search, stringResource(R.string.library_search), Modifier.size(productHeaderActionIconSize))
                 }
                 IconButton(
                     onClick = { onAction(ProductAction.RefreshDeviceFiles) },
                     enabled = !page.loading,
                     modifier = Modifier.productFocusRing(CircleShape),
                 ) {
-                    Icon(Icons.Outlined.Refresh, stringResource(R.string.device_access_refresh))
+                    Icon(Icons.Outlined.Refresh, stringResource(R.string.device_access_refresh), Modifier.size(productHeaderActionIconSize))
                 }
                 Box {
                     IconButton(
@@ -285,7 +275,7 @@ internal fun ProductFiles(
                         val description = if (archivesTab) stringResource(R.string.library_file_options,
                             filter.format ?: stringResource(R.string.library_filter_all_files), sortLabel)
                         else stringResource(R.string.library_app_sort_options, sortLabel)
-                        Icon(painterResource(R.drawable.library_sort), description)
+                        Icon(painterResource(R.drawable.library_sort), description, Modifier.size(productHeaderActionIconSize))
                     }
                     FileOptionsMenu(
                         expanded = filtersOpen && !page.loading,
@@ -328,11 +318,6 @@ internal fun ProductFiles(
                         onAction = { action ->
                             if (showSearch && action is ProductAction.OpenFile) focus.clearFocus()
                             onAction(action)
-                        },
-                        requestSearchFocus = requestSearchFocus,
-                        onSearchFocus = { focused ->
-                            if (focused) requestSearchFocus = false
-                            onSearchFocus(focused)
                         },
                     )
                 }
@@ -388,54 +373,43 @@ private fun AppsFileList(
     showSearch: Boolean,
     sort: FileSort,
     filter: FileTypeFilter,
-    requestSearchFocus: Boolean,
-    onSearchFocus: (Boolean) -> Unit,
 ) {
     val files = page.files
     val query = if (showSearch) search.text.toString() else ""
     val listInset = 16.dp
-    val toolPanel = when {
-        files.isEmpty() -> AppsToolPanel.Closed
-        showSearch -> AppsToolPanel.Search
-        else -> AppsToolPanel.Closed
-    }
-    val toolTransition = updateTransition(toolPanel, label = "Apps tools")
-    val listTopInset by toolTransition.animateDp(
-        transitionSpec = { tween(appsToolPanelDurationMillis) }, label = "Apps list top inset",
-    ) { panel -> if (panel == AppsToolPanel.Closed) listInset else 0.dp }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var deletionTarget by remember { mutableStateOf<ProductFile?>(null) }
     val locale = LocalConfiguration.current.locales[0]
     val metadata = rememberFileRowMetadata(dateFirst = true)
     val actionLabelWidth = fileActionLabelWidth()
-    val visible = remember(files, query, filter, sort, locale, page.tab) {
-        val term = query.trim()
-        val format = filter.format
-        val matching = files.filter { file ->
-            (format == null || file.format.equals(format, ignoreCase = true)) &&
-                (matchesPackageQuery(file.appsDisplayName, file.format, term) ||
-                    matchesPackageQuery(file.name, file.format, term) ||
-                    (file.installedOnly && file.packageName?.contains(term, ignoreCase = true) == true))
-        }
+    val sorted = remember(files, sort, locale, page.tab) {
         val displayName: (ProductFile) -> String = if (page.tab == ProductTab.Apks) ProductFile::name else ProductFile::appsDisplayName
         when (sort) {
             FileSort.Recent -> {
-                if (page.tab == ProductTab.Files) matching.sortedByDescending(ProductFile::storageDateMillis)
-                else matching.sortedWith(newestPackageFirst)
+                if (page.tab == ProductTab.Files) files.sortedByDescending(ProductFile::storageDateMillis)
+                else files.sortedWith(newestPackageFirst)
             }
-            FileSort.Name -> {
-                val collator = Collator.getInstance(locale)
-                matching.sortedWith { a, b -> collator.compare(displayName(a), displayName(b)) }
-            }
-            FileSort.Size -> matching.sortedByDescending { it.sizeBytes ?: -1L }
-            FileSort.Type -> matching.sortedWith(compareBy(ProductFile::format)
+            FileSort.Name -> files.sortedWith(compareBy(Collator.getInstance(locale), displayName))
+            FileSort.Size -> files.sortedByDescending { it.sizeBytes ?: -1L }
+            FileSort.Type -> files.sortedWith(compareBy(ProductFile::format)
                 .thenBy(Collator.getInstance(locale), displayName))
+        }
+    }
+    val visible = remember(sorted, query, filter) {
+        val term = query.trim()
+        val format = filter.format
+        if (term.isEmpty() && format == null) sorted else sorted.filter { file ->
+            (format == null || file.format.equals(format, ignoreCase = true)) &&
+                (term.isEmpty() || matchesPackageQuery(file.appsDisplayName, file.format, term) ||
+                    matchesPackageQuery(file.name, file.format, term) ||
+                    (file.installedOnly && file.packageName?.contains(term, ignoreCase = true) == true))
         }
     }
     val showEmptyLibrary = files.isEmpty() && !page.loading && filter == FileTypeFilter.All
     val showNoMatches = (query.isNotBlank() || filter != FileTypeFilter.All) &&
         visible.isEmpty() && !page.loading && !showEmptyLibrary
     val centerEmptyState = showEmptyLibrary || showNoMatches
+    val emptyStateInset = if (centerEmptyState && !showSearch) listInset else 0.dp
     val firstFileId = visible.firstOrNull()?.id
     var previousFirstId by rememberSaveable { mutableStateOf<String?>(null) }
     if (previousFirstId != firstFileId) {
@@ -460,27 +434,6 @@ private fun AppsFileList(
         val controlsWidth = if (wide && selected == null) 0.5f else 1f
         Row(Modifier.widthIn(max = if (wide) 1080.dp else 600.dp).fillMaxSize()) {
             Column(Modifier.weight(1f)) {
-                toolTransition.AnimatedContent(
-                    modifier = Modifier.fillMaxWidth(controlsWidth),
-                    transitionSpec = {
-                        (fadeIn(tween(appsToolPanelDurationMillis)) togetherWith fadeOut(tween(appsToolPanelDurationMillis)))
-                            .using(SizeTransform { _, _ -> tween(appsToolPanelDurationMillis) })
-                    },
-                ) { panel ->
-                    if (panel != AppsToolPanel.Closed) {
-                        Box(Modifier.padding(start = 20.dp, top = listInset, end = 20.dp)) {
-                            when (panel) {
-                                AppsToolPanel.Search -> PackageSearch(
-                                    search, AnalyticsScreen.FILES, requestFocus = requestSearchFocus,
-                                    showKeyboardOnFocus = true,
-                                    labelResource = if (page.tab == ProductTab.Apks) R.string.picker_search else R.string.library_search_by_name,
-                                    onSearchFocus = onSearchFocus,
-                                )
-                                AppsToolPanel.Closed -> Unit
-                            }
-                        }
-                    }
-                }
                 page.feedback?.let { feedback ->
                     Box(Modifier.fillMaxWidth(controlsWidth).padding(start = 20.dp, top = listInset, end = 20.dp)) {
                         LibraryFeedback(feedback) { onAction(ProductAction.DismissFeedback) }
@@ -491,8 +444,8 @@ private fun AppsFileList(
                     userScrollEnabled = !page.showsLoadingIndicator,
                     modifier = Modifier.fillMaxWidth().weight(1f).appsScrollbar(listState),
                     contentPadding = PaddingValues(
-                        start = 12.dp, end = 12.dp, top = listTopInset,
-                        bottom = if (centerEmptyState) listTopInset else listInset,
+                        start = 12.dp, end = 12.dp, top = emptyStateInset,
+                        bottom = if (centerEmptyState) emptyStateInset else listInset,
                     ),
                     verticalArrangement = if (centerEmptyState) Arrangement.Center else Arrangement.Top,
                     horizontalAlignment = if (centerEmptyState) Alignment.CenterHorizontally else Alignment.Start,
@@ -544,7 +497,11 @@ private fun AppsFileList(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            if (showGlyph) FileGlyph(selected.format, installedIcon = selected.installedIcon)
+                            if (showGlyph) {
+                                val icon = if (page.tab == ProductTab.Apks) selected.archiveIcon.takeIf { selected.format == "APK" }
+                                    else selected.installedIcon
+                                FileGlyph(selected.format, installedIcon = icon)
+                            }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(selected.appsDisplayName, style = MaterialTheme.typography.headlineMedium)
                                 Text(
@@ -589,13 +546,25 @@ private fun AppsFileList(
         val dismiss = { deletionTarget = null }
         AlertDialog(
             onDismissRequest = dismiss,
-            title = { Text(stringResource(R.string.library_delete_file_title)) },
+            title = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Outlined.Delete, contentDescription = null,
+                        modifier = Modifier.size(24.dp).testTag("package_delete_dialog_icon"),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                    Text(stringResource(R.string.library_delete_file_title), Modifier.semantics { heading() })
+                }
+            },
             text = { Text(stringResource(R.string.library_delete_file_detail, name)) },
             dismissButton = {
-                TextButton(onClick = dismiss) { Text(stringResource(R.string.product_cancel)) }
+                ProductTextButton(onClick = dismiss) { Text(stringResource(R.string.product_cancel)) }
             },
             confirmButton = {
-                TextButton(
+                ProductTextButton(
                     onClick = {
                         dismiss()
                         onAction(ProductAction.DeleteFile(file.id, file.sizeBytes, file.modifiedAtMillis))
@@ -914,7 +883,8 @@ internal fun ProductFileRow(
                 file.isNewerVersion -> R.string.library_newer_version
                 else -> null
             },
-            installedIcon = file.installedIcon.takeIf { showInstalledIdentity },
+            installedIcon = if (archivesTab) file.archiveIcon.takeIf { file.format == "APK" }
+                else file.installedIcon.takeIf { showInstalledIdentity },
             singleLineFilename = inFilesPage && !showInstalledIdentity,
             appLabel = inFilesPage && showInstalledIdentity,
             formattedMetadata = formattedMetadata,
@@ -933,39 +903,47 @@ internal fun ProductFileRow(
                 else -> null
             },
         )
-        if (onDelete != null && menuOpen) {
-            DropdownMenu(
-                expanded = true,
-                onDismissRequest = { menuOpen = false },
-                modifier = Modifier.widthIn(min = 164.dp, max = 220.dp),
-                offset = DpOffset(8.dp, 4.dp),
-                shape = MaterialTheme.shapes.large,
-                containerColor = colors.surface,
-                shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, colors.outlineVariant),
-            ) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            stringResource(R.string.library_delete_file),
-                            style = MaterialTheme.typography.titleSmall, color = colors.error,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Outlined.Delete, contentDescription = null,
-                            modifier = Modifier.size(22.dp).testTag("package_delete_icon"),
-                            tint = colors.error,
-                        )
-                    },
-                    modifier = Modifier.productFocusRing(),
-                    onClick = {
-                        menuOpen = false
-                        onDelete()
-                    },
-                )
-            }
+        if (onDelete != null) {
+            DestructiveActionMenu(menuOpen, { menuOpen = false }, R.string.library_delete_file, onDelete)
         }
+    }
+}
+
+@Composable
+private fun DestructiveActionMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    @StringRes label: Int,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(min = 164.dp, max = 220.dp),
+        offset = DpOffset(8.dp, 4.dp),
+        shape = MaterialTheme.shapes.large,
+        containerColor = colors.surface,
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        DropdownMenuItem(
+            text = {
+                Text(stringResource(label), style = MaterialTheme.typography.titleSmall, color = colors.error)
+            },
+            leadingIcon = {
+                Icon(
+                    Icons.Outlined.Delete, contentDescription = null,
+                    modifier = Modifier.size(22.dp).testTag("destructive_menu_icon"),
+                    tint = colors.error,
+                )
+            },
+            modifier = Modifier.productFocusRing(),
+            onClick = {
+                onDismiss()
+                onClick()
+            },
+        )
     }
 }
 
@@ -1123,7 +1101,7 @@ internal fun FullTextDialog(@StringRes title: Int, value: String, onDismiss: () 
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.productFocusRing()) {
+            ProductTextButton(onClick = onDismiss, modifier = Modifier.productFocusRing()) {
                 Text(stringResource(R.string.product_done))
             }
         },
@@ -1147,7 +1125,7 @@ private fun fileActionLabelWidth(): Dp {
 @Composable
 private fun FileInstallButton(file: ProductFile, actionLabelWidth: Dp, onAction: (ProductAction) -> Unit) {
     val label = if (file.available) R.string.library_install else R.string.library_find_file
-    TextButton(
+    ProductTextButton(
         onClick = { onAction(if (file.available) ProductAction.InstallFile(file.id) else ProductAction.OpenFile(file.id)) },
         modifier = Modifier.productFocusRing(),
         contentPadding = PaddingValues(horizontal = fileActionHorizontalPadding, vertical = 8.dp),
@@ -1296,11 +1274,8 @@ internal fun HistoryMenu(hasEntries: Boolean, onAction: (ProductAction) -> Unit)
         IconButton(onClick = { expanded = true }, modifier = Modifier.productFocusRing(CircleShape)) {
             Icon(Icons.Outlined.MoreVert, stringResource(R.string.library_history_options))
         }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(modifier = Modifier.productFocusRing(), text = { Text(stringResource(R.string.product_clear_history)) }, onClick = {
-                expanded = false
-                confirm = true
-            })
+        DestructiveActionMenu(expanded, { expanded = false }, R.string.product_clear_history) {
+            confirm = true
         }
     }
     if (confirm) {
@@ -1372,13 +1347,13 @@ internal fun ProductHistory(entries: List<ProductHistoryEntry>, onAction: (Produ
                         if (stackedTime) Text(time, Modifier.align(Alignment.End),
                             style = MaterialTheme.typography.bodySmall, color = supporting)
                         if (entry.outcome == ProductOutcome.Failed && entry.problem == ProductProblem.LegacyBlocked) {
-                            TextButton(onClick = { onAction(ProductAction.OpenHistorySecuritySettings(entry.id)) },
+                            ProductTextButton(onClick = { onAction(ProductAction.OpenHistorySecuritySettings(entry.id)) },
                                 modifier = Modifier.productFocusRing(), contentPadding = PaddingValues(horizontal = 0.dp)) {
                                 Text(stringResource(R.string.flow_security_settings))
                             }
                         }
                         if (entry.canRetry && entry.outcome != ProductOutcome.Unknown) {
-                            TextButton(onClick = { onAction(ProductAction.Retry(entry.id)) },
+                            ProductTextButton(onClick = { onAction(ProductAction.Retry(entry.id)) },
                                 modifier = Modifier.productFocusRing(), contentPadding = PaddingValues(horizontal = 0.dp)) {
                                 Text(stringResource(if (entry.outcome == ProductOutcome.Canceled) R.string.library_review_again else R.string.product_retry))
                             }

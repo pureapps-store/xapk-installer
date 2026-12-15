@@ -5,6 +5,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +19,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -43,16 +47,28 @@ internal fun DisclosureButton(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val state = stringResource(if (expanded) R.string.flow_expanded else R.string.flow_collapsed)
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && !showPressHighlight) 0.82f else 1f,
+        animationSpec = tween(if (pressed) 60 else 140),
+        label = "Disclosure press",
+    )
     val angle = animateFloatAsState(if (expanded) 180f else 0f, tween(160), label = "Disclosure chevron")
     val chevron: @Composable () -> Unit = {
         Icon(
-            Icons.Outlined.KeyboardArrowDown, null, Modifier.size(20.dp).graphicsLayer { rotationZ = angle.value },
-            tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            Icons.Outlined.KeyboardArrowDown, null,
+            Modifier.size(20.dp).graphicsLayer {
+                rotationZ = angle.value
+                scaleX = pressScale
+                scaleY = pressScale
+            },
+            tint = if (expanded || pressed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     Row(
         modifier.fillMaxWidth().productFocusRing().clickable(
-            interactionSource = null,
+            interactionSource = interactions,
             indication = if (showPressHighlight) LocalIndication.current else null,
             role = Role.Button,
             onClick = onToggle,

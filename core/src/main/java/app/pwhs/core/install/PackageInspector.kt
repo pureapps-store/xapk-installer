@@ -125,6 +125,23 @@ class PackageInspector(context: Context) {
         plan.packageName, plan.versionCode, Signing(plan.signerFingerprints.toSet(), plan.signerHistory),
     )
 
+    fun installedRelation(
+        packageName: String, versionCode: Long, signerFingerprints: List<String>, signerHistory: Set<String>,
+    ): InstalledRelation = installedRelation(packageName, versionCode, Signing(signerFingerprints.toSet(), signerHistory))
+
+    /** Checks a granted source without reading its archive payload. */
+    suspend fun sourceRevision(source: Uri, localBundle: File?): String? = withContext(Dispatchers.IO) {
+        try {
+            val stamp = if (localBundle != null) packageSourceStamp(localBundle)
+                else resolver.openAssetFileDescriptor(source, "r")?.use(::packageSourceStamp)
+            stamp?.revision
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
     suspend fun discard(operationId: UUID) {
         withContext(Dispatchers.IO) { stagingDir(operationId).deleteRecursively() }
     }

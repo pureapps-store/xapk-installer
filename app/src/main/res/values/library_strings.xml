@@ -27,7 +27,6 @@
     <string name="library_delete_file_title">Delete file?</string>
     <string name="library_delete_file_detail">Permanently delete “%1$s” from storage?</string>
     <string name="library_delete_file_confirm">Delete</string>
-    <string name="library_delete_file_done">Deleted %1$s.</string>
     <string name="library_delete_file_failed">Couldn’t delete the file. Refresh Apps or try your phone’s Files app.</string>
     <string name="library_delete_file_pick_same">Select the same file to allow deletion.</string>
     <string name="library_dismiss">Dismiss message</string>

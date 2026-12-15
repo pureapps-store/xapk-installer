@@ -31,7 +31,7 @@ class PackagePlan internal constructor(
     val targetSdk: Int?,
     val apkFiles: List<File>,
     val signerFingerprints: List<String>,
-    internal val signerHistory: Set<String>,
+    val signerHistory: Set<String>,
     val installedRelation: InstalledRelation,
     val obbCount: Int,
     internal val fileDigests: Map<String, ByteArray>,
@@ -40,6 +40,9 @@ class PackagePlan internal constructor(
     val launchActivity: String? = null,
 ) {
     val source: Uri get() = sources.first()
+
+    /** Identifies the same unchanged source for local display caching. */
+    val sourceRevision: String? get() = sourceStamp?.revision
 }
 
 internal data class StagedApkStamp(
@@ -58,4 +61,7 @@ internal data class PackageSourceStamp(
     val changeNanos: Long,
     val modifiedSeconds: Long,
     val modifiedNanos: Long,
-)
+) {
+    val revision: String
+        get() = "$device:$inode:$size:$changeSeconds:$changeNanos:$modifiedSeconds:$modifiedNanos"
+}

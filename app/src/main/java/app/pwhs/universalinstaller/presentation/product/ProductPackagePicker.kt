@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,8 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -29,6 +30,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Home
@@ -43,14 +45,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,6 +74,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,6 +84,7 @@ import app.pwhs.universalinstaller.analytics.AnalyticsEvent
 import app.pwhs.universalinstaller.analytics.AnalyticsScreen
 import app.pwhs.universalinstaller.analytics.ProductAnalytics
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import java.text.Collator
 
 @Composable
@@ -97,20 +99,23 @@ internal fun ProductPackagePicker(
     onRefreshFolder: () -> Unit,
     onEnterDirectory: (String) -> Unit = {},
     onOpenBreadcrumb: (Int) -> Unit = {},
-    onFolderFormats: suspend (String) -> List<String> = { emptyList() },
     onRequestDeviceAccess: () -> Unit = {},
     sharedStorage: Boolean = false,
+    locatedFileId: String? = null,
 ) {
     val search = rememberTextFieldState()
     val breadcrumbOffset = if (sharedStorage) 1 else 0
     val visibleBreadcrumbs = breadcrumbs.drop(breadcrumbOffset)
     var filter by rememberSaveable { mutableStateOf(FileTypeFilter.All) }
-    var sort by rememberSaveable { mutableStateOf(FileSort.Name) }
+    var sort by remember { mutableStateOf(FileSort.Recent) }
     var filtersOpen by remember { mutableStateOf(false) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var requestSearchFocus by remember { mutableStateOf(false) }
+    val showSearch = searchOpen && !folder.needsDeviceAccess && !folder.failed
     val focus = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
     val compactSearch = focused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val term = search.text.toString().trim()
+    val term = if (showSearch) search.text.toString().trim() else ""
     val locale = LocalConfiguration.current.locales[0]
     val allFiles = remember(folder.files, locale, sort) {
         val names = Collator.getInstance(locale)
@@ -130,30 +135,72 @@ internal fun ProductPackagePicker(
     val matches = remember(allFiles, term, filter) {
         allFiles.filter { (filter.format == null || it.format == filter.format) && matchesPackageQuery(it.name, it.format, term) }
     }
+    val list = remember { LazyListState() }
     val directories = remember(folder.directories, term, locale) {
+        val nameOrder = compareBy(Collator.getInstance(locale), PickerDirectory::name).thenBy(PickerDirectory::id)
         folder.directories.filter { it.name.contains(term, ignoreCase = true) }
-            .sortedWith(compareBy(Collator.getInstance(locale), PickerDirectory::name).thenBy(PickerDirectory::id))
+            .sortedWith(compareByDescending<PickerDirectory> { it.summary?.packageCount ?: 0 }
+                .then(nameOrder))
     }
     val showEmptyFolder = allFiles.isEmpty() && folder.directories.isEmpty() &&
         !folder.needsDeviceAccess && !folder.loading && !folder.failed && !folder.incomplete
-    val list = rememberLazyListState()
+    var scrolledToLocatedFile by remember(locatedFileId) { mutableStateOf(false) }
+    val locatedIndex = if (locatedFileId == null || folder.loading || folder.failed || folder.needsDeviceAccess) {
+        -1
+    } else {
+        matches.indexOfFirst { it.id == locatedFileId }.let { index ->
+            if (index < 0) index else directories.size + index + if (folder.incomplete) 1 else 0
+        }
+    }
+    LaunchedEffect(locatedFileId, locatedIndex) {
+        if (!scrolledToLocatedFile && locatedIndex >= 0) {
+            snapshotFlow { list.layoutInfo.totalItemsCount }.first { it > locatedIndex }
+            list.scrollToItem(locatedIndex)
+            scrolledToLocatedFile = true
+        }
+    }
     val metadata = rememberFileRowMetadata()
     val smallInsets = if (compactSearch) 4.dp else 16.dp
     ProductFrame(
-        R.string.picker_directory_title, modifier, onBack = onCloseDirectory, editingText = compactSearch,
+        R.string.picker_directory_title, modifier, onBack = onCloseDirectory, avoidKeyboard = compactSearch,
+        headerContent = if (showSearch) {{
+            PackageSearchHeader(
+                search, AnalyticsScreen.FOLDER,
+                requestFocus = requestSearchFocus,
+                onClose = {
+                    focus.clearFocus()
+                    search.clearText()
+                    requestSearchFocus = false
+                    searchOpen = false
+                },
+            ) {
+                if (it) requestSearchFocus = false
+                focused = it
+            }
+        }} else null,
         actions = {
             if (!sharedStorage) {
                 IconButton(onChooseFolder, modifier = Modifier.productFocusRing(CircleShape)) {
-                    Icon(painterResource(R.drawable.library_folder), stringResource(R.string.picker_switch_folder), Modifier.size(22.dp))
+                    Icon(painterResource(R.drawable.library_folder), stringResource(R.string.picker_switch_folder), Modifier.size(productHeaderActionIconSize))
                 }
             }
             if (!folder.failed && !folder.needsDeviceAccess) {
                 IconButton(onRefreshFolder, enabled = !folder.loading, modifier = Modifier.productFocusRing(CircleShape)) {
-                    Icon(Icons.Outlined.Refresh, stringResource(R.string.picker_refresh))
+                    Icon(Icons.Outlined.Refresh, stringResource(R.string.picker_refresh), Modifier.size(productHeaderActionIconSize))
+                }
+                val colors = MaterialTheme.colorScheme
+                IconButton(
+                    onClick = {
+                        requestSearchFocus = true
+                        list.requestScrollToItem(0)
+                        searchOpen = true
+                    },
+                    modifier = Modifier.productFocusRing(CircleShape),
+                ) {
+                    Icon(Icons.Outlined.Search, stringResource(R.string.picker_toggle_search), Modifier.size(productHeaderActionIconSize))
                 }
                 Box {
-                    val optionsApplied = filter != FileTypeFilter.All || sort != FileSort.Name
-                    val colors = MaterialTheme.colorScheme
+                    val optionsApplied = filter != FileTypeFilter.All || sort != FileSort.Recent
                     IconButton(
                         onClick = {
                             focus.clearFocus()
@@ -165,7 +212,7 @@ internal fun ProductPackagePicker(
                         ) else IconButtonDefaults.iconButtonColors(),
                         modifier = Modifier.productFocusRing(CircleShape).semantics { selected = optionsApplied || filtersOpen },
                     ) {
-                        Icon(painterResource(R.drawable.library_sort), stringResource(R.string.picker_filter_files))
+                        Icon(painterResource(R.drawable.library_sort), stringResource(R.string.picker_filter_files), Modifier.size(productHeaderActionIconSize))
                     }
                     FileOptionsMenu(
                         expanded = filtersOpen && !folder.loading,
@@ -199,12 +246,6 @@ internal fun ProductPackagePicker(
                     }
                 }
                 Column(Modifier.weight(if (wide) .60f else 1f).fillMaxHeight()) {
-                    if (!folder.needsDeviceAccess && !folder.failed) {
-                        PackageSearch(
-                            search, AnalyticsScreen.FOLDER,
-                            modifier = Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp).fillMaxWidth(),
-                        ) { focused = it }
-                    }
                     if (visibleBreadcrumbs.isNotEmpty() && !folder.needsDeviceAccess) {
                         FolderBreadcrumbs(
                             segments = visibleBreadcrumbs,
@@ -223,10 +264,10 @@ internal fun ProductPackagePicker(
                     ) {
                         if (!folder.loading && !folder.failed && !folder.needsDeviceAccess) {
                             items(directories, key = { "directory/${it.id}" }) { directory ->
-                                val formats by produceState(emptyList<String>(), directory.id) {
-                                    value = onFolderFormats(directory.id)
-                                }
-                                Surface(onClick = { onEnterDirectory(directory.id) },
+                                val summary = directory.summary
+                                val formats = summary?.formats.orEmpty()
+                                val colors = MaterialTheme.colorScheme
+                                ProductActionSurface(onClick = { onEnterDirectory(directory.id) },
                                     modifier = Modifier.fillMaxWidth().productFocusRing(),
                                     color = Color.Transparent) {
                                     Column {
@@ -234,7 +275,12 @@ internal fun ProductPackagePicker(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Icon(painterResource(R.drawable.library_folder), null, Modifier.size(24.dp),
                                                 tint = MaterialTheme.colorScheme.primary)
-                                            Text(directory.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                directory.name,
+                                                Modifier.weight(1f),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = if (summary?.packageCount == 0) colors.outline else colors.onSurface,
+                                            )
                                             if (formats.isEmpty()) {
                                                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null,
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -267,7 +313,7 @@ internal fun ProductPackagePicker(
                                         style = MaterialTheme.typography.titleMedium)
                                     ProductSupportingText(stringResource(R.string.picker_failed_detail))
                                     ProductButton(R.string.product_retry, onClick = onRefreshFolder)
-                                    TextButton(onChooseFolder, modifier = Modifier.productFocusRing()) {
+                                    ProductTextButton(onChooseFolder, modifier = Modifier.productFocusRing()) {
                                         Text(stringResource(if (sharedStorage) R.string.picker_storage_locations else R.string.picker_switch_folder))
                                     }
                                 }
@@ -280,7 +326,7 @@ internal fun ProductPackagePicker(
                                         Text(stringResource(if (noMatch) R.string.picker_partial_empty else R.string.picker_incomplete),
                                             Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        TextButton(onBrowseDevice, modifier = Modifier.productFocusRing(), contentPadding = PaddingValues(horizontal = 0.dp)) {
+                                        ProductTextButton(onBrowseDevice, modifier = Modifier.productFocusRing(), contentPadding = PaddingValues(horizontal = 0.dp)) {
                                             Text(stringResource(R.string.product_choose_file))
                                         }
                                     }
@@ -293,11 +339,23 @@ internal fun ProductPackagePicker(
                         }
                         if (!folder.loading && !folder.failed && !folder.needsDeviceAccess) {
                             items(matches, key = PickerFolderFile::id) { file ->
-                                PackageRow(
-                                    name = file.name, format = file.format, size = file.sizeBytes,
-                                    formattedMetadata = metadata.text(file.sizeBytes, file.dateMillis),
-                                    openLabel = stringResource(R.string.product_review_file), onOpen = { onFolderFile(file.id) },
-                                )
+                                val isLocatedFile = file.id == locatedFileId
+                                val colors = MaterialTheme.colorScheme
+                                val description = if (isLocatedFile) stringResource(R.string.picker_located_file) else null
+                                Surface(
+                                    modifier = if (description == null) Modifier else Modifier.semantics {
+                                        stateDescription = description
+                                    },
+                                    color = if (isLocatedFile) colors.primaryContainer else Color.Transparent,
+                                    contentColor = colors.onSurface,
+                                    shape = MaterialTheme.shapes.small,
+                                ) {
+                                    PackageRow(
+                                        name = file.name, format = file.format, size = file.sizeBytes,
+                                        formattedMetadata = metadata.text(file.sizeBytes, file.dateMillis),
+                                        openLabel = stringResource(R.string.product_review_file), onOpen = { onFolderFile(file.id) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -340,13 +398,12 @@ private fun FolderBreadcrumbs(
 }
 
 @Composable
-internal fun PackageSearch(
+internal fun RowScope.PackageSearchHeader(
     state: TextFieldState,
     screen: AnalyticsScreen,
-    modifier: Modifier = Modifier,
-    requestFocus: Boolean = false,
-    showKeyboardOnFocus: Boolean = false,
+    requestFocus: Boolean,
     @StringRes labelResource: Int = R.string.picker_search,
+    onClose: () -> Unit,
     onSearchFocus: (Boolean) -> Unit,
 ) {
     val analytics = ProductAnalytics.get(LocalContext.current)
@@ -368,20 +425,28 @@ internal fun PackageSearch(
         stringResource(R.string.library_search)
     } else label
     val colors = MaterialTheme.colorScheme
+    val textStyle = MaterialTheme.typography.bodyLarge
+    val fieldHeight = maxOf(50.dp, with(LocalDensity.current) { textStyle.lineHeight.toDp() } + 20.dp)
     OutlinedTextField(
         state = state,
-        modifier = modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(focusRequester)
+        modifier = Modifier.weight(1f).heightIn(max = fieldHeight).focusRequester(focusRequester)
             .onFocusChanged { currentFocus(it.isFocused) }
             .semantics { contentDescription = label },
         placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         shape = CircleShape, lineLimits = TextFieldLineLimits.SingleLine,
+        textStyle = textStyle,
+        contentPadding = OutlinedTextFieldDefaults.contentPadding(top = 10.dp, bottom = 10.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = colors.surfaceContainerLow, unfocusedContainerColor = colors.surfaceContainerLow,
             focusedBorderColor = colors.primary, unfocusedBorderColor = Color.Transparent,
         ),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = showKeyboardOnFocus),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = true),
         onKeyboardAction = { focus.clearFocus() },
-        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+        leadingIcon = {
+            IconButton(onClick = onClose, modifier = Modifier.productFocusRing(CircleShape)) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.library_close_search))
+            }
+        },
         trailingIcon = if (state.text.isEmpty()) null else {{
             IconButton(onClick = { state.clearText() }, modifier = Modifier.productFocusRing(CircleShape)) {
                 Icon(Icons.Outlined.Clear, stringResource(R.string.library_clear_search))

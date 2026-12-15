@@ -28,11 +28,8 @@
     <string name="product_rate_message">شارك تجربتك على Google Play. يساعدنا تقييمك على تحسين PureApps Installer.</string>
     <string name="product_rating_close">إغلاق التقييم</string>
     <string name="product_rating_question">كيف كانت تجربتك؟</string>
-    <string name="product_rating_help">تساعدنا ملاحظاتك على التحسين.</string>
+    <string name="product_rating_help">تابع إلى Google Play لتقييم التطبيق.</string>
     <string name="product_rating_submit">إرسال الملاحظات</string>
-    <string name="product_rating_thanks">شكرًا على ملاحظاتك</string>
-    <string name="product_rating_local_confirmation">تم حفظ تقييمك على هذا الجهاز.</string>
-    <string name="product_rating_play_store">قيّم على Google Play</string>
     <plurals name="product_rating_star_count">
         <item quantity="zero">%1$d نجوم</item>
         <item quantity="one">%1$d نجمة</item>

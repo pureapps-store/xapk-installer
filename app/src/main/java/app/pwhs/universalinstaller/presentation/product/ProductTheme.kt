@@ -1,14 +1,17 @@
 package app.pwhs.universalinstaller.presentation.product
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
@@ -122,12 +125,19 @@ private val ProductTypography = NativeTypography.copy(
 
 internal fun productColorScheme(darkTheme: Boolean): ColorScheme = if (darkTheme) Dark else Light
 
+private val ButtonRipple = productRippleConfiguration(ProductPressedAlpha)
+
 @Composable
 fun PureAppsTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = productColorScheme(darkTheme),
         shapes = ProductShapes,
         typography = ProductTypography,
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(
+            LocalIndication provides ProductPressIndication(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.small),
+            LocalRippleConfiguration provides ButtonRipple,
+            content = content,
+        )
+    }
 }

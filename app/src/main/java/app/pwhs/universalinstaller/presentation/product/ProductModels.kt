@@ -16,6 +16,7 @@ sealed interface ProductPage {
         val sessionKey: String = "",
         val sharedStorage: Boolean = false,
         val breadcrumbs: List<String> = emptyList(),
+        val locatedFileId: String? = null,
     ) : ProductPage
     data class Review(
         val packageReview: ProductReview,
@@ -24,6 +25,7 @@ sealed interface ProductPage {
         val canQueueInstall: Boolean = false,
         val unpackingBundle: Boolean = false,
         val queuedInstallPackageName: String? = null,
+        val awaitingXapkInstall: Boolean = false,
     ) : ProductPage
     data class Progress(
         val appLabel: String?,
@@ -155,7 +157,13 @@ data class PickerFolderFile(
     val id: String, val name: String, val format: String, val sizeBytes: Long?, val dateMillis: Long? = null,
 )
 
-data class PickerDirectory(val id: String, val name: String)
+data class PickerDirectory(
+    val id: String,
+    val name: String,
+    val summary: PickerFolderSummary? = null,
+)
+
+data class PickerFolderSummary(val packageCount: Int = 0, val formats: List<String> = emptyList())
 
 data class PickerFolderState(
     val label: String? = null,
@@ -207,6 +215,8 @@ data class ProductFile(
     val installedVersionCode: Long? = null,
     val requiresAdditionalApks: Boolean? = null,
     val splitFailureConfiguration: String? = null,
+    @Transient val archiveIcon: ImageBitmap? = null,
+    @Transient val archiveIconChecked: Boolean = false,
 ) {
     val storageDateMillis get() = addedAtMillis ?: modifiedAtMillis
     val appsDisplayName get() = installedAppLabel?.takeIf { showsInstalledIdentity } ?: name

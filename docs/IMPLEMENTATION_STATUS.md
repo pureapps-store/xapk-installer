@@ -1831,3 +1831,221 @@ Persistence has been designed for this local filesystem. A Codex account switch 
 
 - Owner-requested debug export for the browser location and Library search changes: output/PureApps-Installer-1.6.1-test-2026-12-14-library-search-location.apk. Build succeeded; APK signature, package ID, version, SDK targets and requested permissions match the previous Home illustration build. APK ZIP integrity and 16 KB alignment verified. All 31 JVM tests have passed; Android instrumentation compiled but not run. No device or live emulator update performed.
 - Pre-push verification: :app:testDebugUnitTest (31 passed), :core:testDebugUnitTest (24 passed), and :app:compileDebugAndroidTestKotlin succeeded. No new APK packaged.
+
+## 15 December 2026 — Open Google Play directly from rating submission
+
+- Submit feedback closes the rating dialog and opens the app’s Google Play listing for every selected score. The previous local score save remains in place. Removed the confirmation screen and updated the dialog copy in English and Arabic to name the destination.
+- The Home and Settings Android test now expects the Play Store intent from the initial submit action. Android test compilation and the app and core unit-test tasks succeeded. The Android UI test was compiled only.
+
+## 15 December 2026 — Animated PureApps startup logo
+
+- The startup screen uses the approved logo motion. The outline fades in, the green corner slides into position, and the app name is centered under the mark. The opening screen remains up until both the animation and the initial app layout are ready.
+- The platform launch window supplies the background for the handoff to the in-app animation. The app launcher icon and restored-activity behavior retain their existing roles.
+- App and core unit-test tasks and Android test compilation succeeded. The new startup layout and transition test was compiled only. No APK packaged.
+
+## 15 December 2026 — Home spacing and section hierarchy
+
+- Kept the Home illustration, installation action, guide, storage summaries, Browse shortcuts, and recent downloads. Grouped the installation content, used a light outline around the guide, gave the tinted storage panel more internal spacing, and separated recent downloads with an inset row divider and a section rule.
+- App and core unit-test tasks and Android UI-test compilation succeeded. Visual device verification is pending.
+
+## 15 December 2026 — First Library row spacing
+
+- Removed the extra 16 dp top inset above populated Library lists so the first APK or app uses the row’s own balanced vertical padding. Search animation and centered empty states keep their existing layout mechanisms.
+- App and core unit-test tasks and Android UI-test compilation succeeded. The new first-row spacing test for both tabs is pending a device run.
+
+## 15 December 2026 — Locate the package in Directory
+
+- The App details folder action now carries the selected file's exact document or shared-storage identity into Directory. It scrolls to the matching row and highlights it, including when folders and a partial results notice appear above the files. If Android only exposes the folder, Directory still opens normally.
+- App and core unit-test tasks and Android UI-test compilation succeeded. The focused device tests cover MediaStore resolution, folder navigation and scrolling to a located file. Device execution is pending.
+
+## 15 December 2026 — Muted folders without installer files
+
+- Directory uses the theme's muted text color for folders with no supported installer files directly inside, based on the same check used for the format icons. The folder names stay readable and the rows remain tappable.
+- App and core unit-test tasks and Android UI-test compilation succeeded. The existing format-icon test now also checks the different label colors and that both folders remain tappable. Device execution is pending.
+
+## 15 December 2026 — Keep the Directory header visible during search
+
+- Directory keeps the title, back, refresh and filter controls in place when the keyboard opens. The list still adjusts to the keyboard.
+- The emulator run exposed a race when locating a file as the list first opened. The scroll now waits for the list to lay out enough items to include the target.
+- The app and core unit-test tasks succeeded. Three focused tests passed on the separate Android emulator: keyboard and header visibility, muted folder names, and scrolling to a highlighted file.
+
+## 15 December 2026 — Toggle Directory search from the header
+
+- Added Search after Refresh and before Filter. The search field starts hidden, focuses immediately when opened, and clears its query when closed. The toolbar stays visible and the filter dropdown preserves the open field.
+- App and core unit-test tasks succeeded. Seven Directory UI tests passed on the separate Android emulator, covering default visibility, toolbar order, the keyboard, filters, breadcrumbs, type search, and file location.
+
+## 15 December 2026 — Search replaces the toolbar
+
+- Library (Apps and APKs) and Directory use the same in-header search field. The title and regular header controls are replaced by the focused field and a close button. Closing restores the toolbar; Library tabs and Directory breadcrumbs remain accessible.
+- App and core unit-test tasks succeeded. Twelve focused UI tests passed on the separate Android emulator, including keyboard visibility, toolbar restoration, filtering, per-tab search ownership, and search state on return from App details.
+- Exported the requested debug test APK as output/PureApps-Installer-1.6.1-test-2026-12-15-search-header.apk. Package ID, version, requested permissions, SDK targets and signing certificate match the previous test APK. APK signature, archive integrity and 16 KB alignment verified. The current build passed twelve focused search UI tests on the separate Android emulator.
+
+## 15 December 2026 — Transparent startup mark and visible motion
+
+- Removed the plate behind the startup logo and adjusted outline contrast for dark appearance. The name stays centered underneath.
+- The previous emulator capture showed the mark nearly settled when the app first became visible. Startup motion now waits for window focus and the Android splash handoff, with a bounded fallback for launches without a splash callback.
+- Debug build and unit-test tasks succeeded. Both focused startup tests passed. Cold-launch frame captures on the separate Android emulator showed the outline fading in, the offset green tile moving into place, and the settled mark on the plain screen background.
+
+## 15 December 2026 — Shorter search field
+
+- Reduced the shared in-header search field from 56 dp to 50 dp at standard text size. The height can grow for larger accessibility text. The toolbar height and search controls stay the same.
+- Debug build and unit-test tasks succeeded. Both focused search UI tests passed, including the 50 dp height assertion. Captured the compact field in Directory and Apps on the separate emulator.
+
+## 15 December 2026 — Back arrow inside search
+
+- The shared header search now uses a leading back arrow to close search. The field fills the space previously occupied by the external close button. The internal clear-text action still works when a query is present.
+- Debug build and unit-test tasks succeeded. Four focused emulator tests passed, covering arrow placement, closing search, header restoration, and filtering across Library and Directory.
+
+## 15 December 2026 — Visible button press feedback
+
+- Increased the theme's pressed ripple for standard buttons, icon controls, and clickable rows. The bottom navigation highlights its icon pill on press. Disclosure controls that previously suppressed a row highlight respond through their arrow.
+- Debug build and unit-test tasks succeeded. Two focused emulator tests passed, including a touch-down screenshot comparison for the outlined action, toolbar icon, and bottom tab.
+
+## 15 December 2026 — Lighter folder labels
+
+- Folders without supported installer files use a lighter gray in light mode and a more muted shade in dark mode. Folder names with installer files keep the standard text color. Label contrast against the Directory background is approximately 4.51:1 in light mode and 6.70:1 in dark mode.
+- App and core unit-test tasks and Android UI-test compilation succeeded. The folder UI test now checks both theme colors and is pending a device run.
+
+## 15 December 2026 — Defer XAPK unpacking until Install
+
+- Opening a filename or document identified as XAPK displays the available file metadata and an enabled Install button without staging the package. The browser/file-provider path reads display metadata only before the tap.
+- Tapping Install launches the existing verified installation flow and shows Unpacking, Reading, and Installing on the same button. XAPKs with expansion data still require their existing explicit consent. Android supplies the installation confirmation.
+- Debug build and app and core unit-test tasks succeeded. Six focused emulator tests passed, including the test proving that opening an XAPK creates no staged files. A synthetic XAPK reached Android's native confirmation after the Install tap. Canceling returned to the Install button.
+
+## 15 December 2026 — Silent successful file deletion
+
+- Successful APK or bundle deletion now refreshes the Library list without showing a success banner. A prior deletion error clears after a successful retry. Deletion errors and the confirmation flow remain available.
+- Debug build and unit-test tasks succeeded. Both focused deletion tests passed on the temporary emulator, including removal of the target file and the absence of a banner after success.
+
+## 15 December 2026 — Delete confirmation icon
+
+- Added the matching outlined trash icon in the theme's error color beside the Delete file? heading. The dialog keeps its existing confirmation and cancel actions.
+- App and core unit-test tasks and Android UI-test compilation succeeded. The updated deletion UI test checks the icon's alignment and is pending a device run.
+
+## 15 December 2026 — Embedded icons on the APKs tab
+
+- The existing background package scan loads each readable standalone APK's embedded app icon and uses it on the APKs tab. The icon comes from the archive's own resources. Bundles, invalid files and APKs without a readable icon keep their per-format glyphs.
+- Small bitmaps are cached in memory for unchanged files. The on-disk scan index contains package metadata only. The debug build, unit-test tasks, and three focused emulator tests succeeded, covering the first-scan icon, default fallbacks and deferred XAPK unpacking.
+
+## 15 December 2026 — Home storage card shortcuts
+
+- Made the entire Installed apps card open Library's Apps tab and the entire Installer files card open the APKs tab. The existing file-access action continues to lead to APKs when permission is needed.
+- App and core unit-test tasks and Android UI-test compilation succeeded. Emulator verification is pending APK packaging.
+
+## 15 December 2026 — Directory sorts folders by installer count
+
+- Directory gives priority to folders with the most readable installer files directly inside. Equal counts and folders without installer files are alphabetical. The same background count supplies the format icons and muted labels.
+- App and core unit-test tasks and Android UI-test compilation succeeded. The Android tests cover repeated file formats, nested-folder exclusion, and the count and name ordering. Device execution is pending.
+- Exported the requested APK as output/PureApps-Installer-1.6.1-test-2026-12-15-library-directory.apk. APK signature, archive integrity, alignment, and consistency with the previous build's identity and permissions were verified. Seven focused tests passed on the separate emulator, covering Home card destinations, APK icons, Directory folder count and ordering, file highlighting, folder label colors, and the delete confirmation.
+
+## 15 December 2026 — More visible startup logo motion
+
+- Added a visible scale and tilt to the outline, then a longer, separately timed slide and rotation for the green corner. The final logo stays visible briefly before Home. The transparent mark and centered name remain in place, and animation duration follows Android's motion settings.
+- App and core unit-test tasks and Android UI-test compilation succeeded. The updated startup test measures how far the green corner moves across frames and is pending a device run.
+
+## 15 December 2026 — Swap the Home storage cards
+
+- Installer files appears before Installed apps, on the left in English left-to-right layouts and above Installed apps when the cards stack. Both cards retain their Library destinations.
+- App and core unit-test tasks and Android UI-test compilation succeeded. The updated side-by-side assertion is pending a device run.
+
+## 15 December 2026 — Close blank search on tab change
+
+- Changing tabs clears an empty or whitespace-only Library search session. Searches with text keep their query and reopen when returning to their tab. Opening a second search retains the existing single-session behavior.
+- App and core unit-test tasks and Android UI-test compilation succeeded. The Library regression covers both empty search and whitespace, and checks that real text still persists. Device execution is pending.
+
+## 15 December 2026 — Keep package folders at the top in Directory
+
+- Directory reads child folder package counts before showing its first list. It sorts by count descending, then by name, and keeps the last sorted listing visible when reopened during a background refresh. Document providers have a bounded time to return folder summaries.
+- Offline :app:testDebugUnitTest, :core:testDebugUnitTest, and :app:compileDebugAndroidTestKotlin succeeded. The updated Android tests cover package count, sort order, and retaining the listing on reopen. Device execution is pending.
+
+## 15 December 2026 — Load XAPK details on browser handoff
+
+- XAPKs opened through Android's Open with and Share flows now load review details on first open, including files handed off with a generic MIME type. These flows use the existing selected-file inspection and still require an explicit Install action. Opening an XAPK inside Directory continues to defer installation preparation.
+- Offline :app:testDebugUnitTest, :core:testDebugUnitTest, and :app:compileDebugAndroidTestKotlin succeeded. The new Android regression covers package metadata from a synthetic XAPK in Downloads. Device execution is pending.
+
+## 15 December 2026 — Default Directory to most recent files
+
+- Directory opens with the newest package files first. Manual sort choices apply until Directory is reopened, and folders retain their package-count order.
+- Offline :app:testDebugUnitTest, :core:testDebugUnitTest, and :app:compileDebugAndroidTestKotlin succeeded. The updated Android test covers the default and reopening after a manual sort. Device execution is pending.
+
+## 15 December 2026 — Reduce the visual gap between package header actions
+
+- Library and Directory use matching 28 dp action glyphs for a tighter visual gap while using the existing Material icon button touch targets.
+- Offline :app:testDebugUnitTest, :core:testDebugUnitTest, and :app:compileDebugAndroidTestKotlin succeeded. On-device visual verification is pending.
+
+## 15 December 2026 — Updated phone test APK
+
+- Exported output/PureApps-Installer-1.6.1-test-2026-12-15-updated.apk from the Debug build. Offline :app:assembleDebug, :app:testDebugUnitTest, and :core:testDebugUnitTest succeeded. The APK passed signature, alignment, archive integrity, and manifest allowlist checks. Its package name, signing certificate, and declared permissions match the previous Library and Directory test APK.
+
+## 15 December 2026 — Return to the top after navigating away
+
+- Library, Home, Directory, and Settings open at the top on return. Library keeps the search text and chosen filters. A Directory jump from a file's location still scrolls to that file.
+- Offline :app:testDebugUnitTest, :core:testDebugUnitTest, and :app:compileDebugAndroidTestKotlin succeeded. The updated Library test covers returning from App details with an active search. Device execution is pending.
+
+## 15 December 2026 — Match Library and Directory header actions to Home
+
+- Library and Directory now share Home's 21 dp header action icon size. Offline :app:testDebugUnitTest, :core:testDebugUnitTest, and :app:compileDebugAndroidTestKotlin succeeded. On-device visual verification is pending.
+
+## 15 December 2026 — Match App details button heights
+
+- Reinstall, Uninstall, and Open share a minimum height and grow together for longer labels in both the single-row and stacked layouts.
+- Offline :app:testDebugUnitTest, :core:testDebugUnitTest, and :app:compileDebugAndroidTestKotlin succeeded. App details UI tests now compare the action heights in both layouts. Device execution is pending.
+
+## 15 December 2026 — Match destructive drop-down menus
+
+- Clear history shares Delete file's drop-down component, including the rounded corners, width limits, item layout, and delete icon. Each action keeps its existing confirmation.
+- Offline :app:testDebugUnitTest, :core:testDebugUnitTest, and :app:compileDebugAndroidTestKotlin succeeded. On-device visual verification is pending.
+
+## 15 December 2026 — Reuse browser XAPK details after restart
+
+- The installer journal stores verified XAPK review metadata with a regular-file revision and device configuration. Reopening the same unchanged browser download restores the saved label, version, SDK requirement, file details, and certificate without unpacking. A changed or uncheckable source is inspected again. Install still verifies the selected package before Android confirmation.
+- Offline :app:testDebugUnitTest, :core:testDebugUnitTest, and :app:compileDebugAndroidTestKotlin succeeded. The Android regression covers a fresh ViewModel, staging-free reopen, and a same-size replacement at the original URI. Device execution is pending.
+
+## 15 December 2026 — XAPK cache phone test APK
+
+- Exported output/PureApps-Installer-1.6.1-test-2026-12-15-xapk-cache.apk from the Debug build. Offline :app:assembleDebug, :app:testDebugUnitTest, and :core:testDebugUnitTest succeeded. Signature, archive integrity, alignment, and manifest allowlist checks passed. The package name, signing certificate, and declared permissions match the prior test APK. The phone restart scenario is pending a device run.
+
+## 15 December 2026 — Reduce repeated scanning and startup work
+
+- Home and Library navigation reuse a loaded index. Foreground refresh, explicit Reload, and post-install and post-delete checks still scan as needed. Completed rows are published before the optional cache write.
+- Warm startup skips the duplicate installed-storage query when the saved index supplies the overview. Later scans reuse labels, icons, and sizes for unchanged installed apps in the same locale while reading current permissions.
+- Offline :app:testDebugUnitTest, :core:testDebugUnitTest, and :app:compileDebugAndroidTestKotlin succeeded. Timing and interaction performance on older hardware are pending a device run.
+
+## 15 December 2026 — Reduce work on older devices
+
+- Library reuses its sorted rows when a search or format filter changes. Storage discovery reads size and timestamps in one metadata call on Android 8 and newer and retains the legacy file API on Android 7. Permission labels without useful text are looked up once per scan.
+- Background archive previews use one worker on low-RAM devices or devices with four or fewer reported processors to reduce contention during interaction.
+- Offline :app:testDebugUnitTest, :core:testDebugUnitTest, :app:compileDebugAndroidTestKotlin, and :app:lintDebug succeeded. The JVM test exercises the legacy metadata fallback. Performance timing is pending on older hardware.
+
+## 15 December 2026 — Retest on a constrained emulator
+
+- A fresh JVM rerun passed 56 tests with zero failures or skips. Debug lint passed. Nine focused Android tests passed with zero failures or skips on a disposable two-core Android 16 emulator. Coverage included search, sorting, foreground scan, first scan publication, archive icons, recent downloads, and manual refresh.
+- Corrected stale test setup and expectations for the APKs tab, foreground scanning, and keeping downloaded APKs after installation. No production code changes were needed. The emulator was stopped. Older Android versions and physical-device timing remain unverified.
+
+## 15 December 2026 — Apply consistent press feedback
+
+- Shared tap feedback highlights buttons and tappable rows using the navigation highlight strength. Filled buttons darken on contact, and outlined buttons, text buttons, cards, and list rows show a tinted highlight. Presses that turn into scrolling or cancellation do not activate the control.
+- Offline Debug builds, app and core unit tests, and Debug lint passed. Four focused tests passed on the disposable two-core Android 16 emulator. The visual test checked Select XAPK file, View all, Home and Library package rows, installed app rows, Settings, Home navigation, Uninstall, Reinstall, and Open. Other tests covered narrow layouts and long-press deletion.
+
+## 15 December 2026 — Press feedback phone test APK
+
+- Exported output/PureApps-Installer-1.6.1-test-2026-12-15-press-feedback.apk from the Debug build. Offline assembly and app and core unit-test tasks succeeded. The package name, signing certificate, and permissions matched the previous test APK. Signature, alignment, archive integrity, and manifest allowlist checks passed.
+
+## 15 December 2026 — Start Directory at Internal storage on every open
+
+- Browse Directory and Select XAPK file both start a fresh Directory session at Internal storage. In the scoped-storage variant, Browse Directory starts at the previously granted folder's root. File location shortcuts still open their specific folder, and returning from a file review still restores the enclosing Directory session.
+- Offline :app:testDebugUnitTest, :core:testDebugUnitTest, and :app:compileDebugAndroidTestKotlin succeeded. The updated Android test covers closing from a nested folder and reopening at Internal storage. Device execution is pending.
+
+## 15 December 2026 — Share XAPKs before installation preparation
+
+- Share on a deferred XAPK review now uses the selected original file, including when App details reopens from the browser cache. The existing read-grant check still runs before launching Android’s share chooser.
+- Offline Debug assembly, app and core unit tests, and Debug lint passed. Four tests passed on the disposable Android 16 emulator, including capturing the native chooser intent with the original APK and XAPK attachments, sharing an XAPK reopened from the browser cache, and reopening Directory at Internal storage.
+
+## 15 December 2026 — List a browser download only once
+
+- Library and Home merge recalled browser selections with shared-storage scan entries when the system identifies them as the same file. Android provider paths identify supported downloads, and opaque browser grants can match the same local file revision. Older saved records are reconciled on startup when their provider still resolves them. File actions use the original grant or the exact scanned file. Separate copies remain visible.
+- Offline Debug assembly, app and core unit tests, and Debug lint passed. Three focused tests passed on the Android 16 emulator, including upgrading a saved download record, retaining a separate copy with the same name and contents, and preserving XAPK sharing and the Home recent list.
+
+## 15 December 2026 — Download fixes phone test APK
+
+- Exported output/PureApps-Installer-1.6.1-test-2026-12-15-download-fixes.apk from Debug. Offline assembly and app and core unit-test tasks succeeded. Signature, alignment, archive integrity, and manifest allowlist checks passed. The package name, signing certificate, and permissions match the prior test APK.

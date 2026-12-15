@@ -27,7 +27,6 @@
     <string name="library_delete_file_title">هل تريد حذف الملف؟</string>
     <string name="library_delete_file_detail">هل تريد حذف «%1$s» نهائيًا من مساحة التخزين؟</string>
     <string name="library_delete_file_confirm">حذف</string>
-    <string name="library_delete_file_done">تم حذف %1$s.</string>
     <string name="library_delete_file_failed">تعذّر حذف الملف. حدّث قائمة التطبيقات أو جرّب تطبيق الملفات على هاتفك.</string>
     <string name="library_delete_file_pick_same">اختر الملف نفسه للسماح بحذفه.</string>
     <string name="library_dismiss">إغلاق الرسالة</string>

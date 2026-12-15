@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
@@ -35,6 +37,7 @@ import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -52,11 +55,15 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.intent.IntentCallback
 import androidx.test.runner.intent.IntentMonitorRegistry
 import app.pwhs.universalinstaller.presentation.product.ProductPage
+import app.pwhs.universalinstaller.presentation.product.DeviceAccess
 import app.pwhs.universalinstaller.presentation.product.HomeStorage
 import app.pwhs.universalinstaller.presentation.product.ProductAction
 import app.pwhs.universalinstaller.presentation.product.ProductFile
 import app.pwhs.universalinstaller.presentation.product.StorageSummary
 import app.pwhs.universalinstaller.presentation.product.ProductScreen
+import app.pwhs.universalinstaller.presentation.product.ProductReview
+import app.pwhs.universalinstaller.presentation.product.ProductRelation
+import app.pwhs.universalinstaller.presentation.product.ProductStartup
 import app.pwhs.universalinstaller.presentation.product.ProductTab
 import app.pwhs.universalinstaller.presentation.product.ProductTheme
 import app.pwhs.universalinstaller.presentation.product.PureAppsTheme
@@ -67,6 +74,8 @@ import app.pwhs.universalinstaller.state.ProductViewModel
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.roundToInt
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
@@ -84,6 +93,62 @@ class ProductHomeTest {
     @Before
     fun waitForHomeAfterStartup() {
         compose.waitUntil(timeoutMillis = 10_000) { homeTitle().isDisplayed() }
+    }
+
+    @Test
+    fun buttonsAndPackageRowsShowFeedbackWhileHeld() {
+        val apk = ProductFile("notes", "Notes.apk", "APK", 100L, 1L)
+        val installed = ProductFile("calendar", "Calendar", "", 200L, 1L, installed = true, installedOnly = true)
+        val page = mutableStateOf<ProductPage>(ProductPage.Home(recent = listOf(apk)))
+        val actions = mutableListOf<ProductAction>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                PureAppsTheme(darkTheme = false) { ProductScreen(page.value, onAction = { actions.add(it) }) }
+            }
+        }
+
+        fun verifyPress(node: SemanticsNodeInteraction) {
+            node.assertIsDisplayed()
+            val idle = node.captureToImage().toPixelMap()
+            node.performTouchInput { down(center) }
+            try {
+                compose.waitUntil(timeoutMillis = 2_000) {
+                    val pressed = node.captureToImage().toPixelMap()
+                    (0 until idle.height step 4).sumOf { y ->
+                        (0 until idle.width step 4).count { x ->
+                            val before = idle[x, y]
+                            val after = pressed[x, y]
+                            kotlin.math.abs(before.red - after.red) + kotlin.math.abs(before.green - after.green) +
+                                kotlin.math.abs(before.blue - after.blue) > 0.08f
+                        }
+                    } > 12
+                }
+            } finally {
+                node.performTouchInput { cancel() }
+            }
+            compose.waitForIdle()
+        }
+
+        verifyPress(text(R.string.home_select_xapk))
+        verifyPress(compose.onNodeWithContentDescription("Settings"))
+        verifyPress(homeTab())
+        verifyPress(text(R.string.product_see_all_files).performScrollTo())
+        verifyPress(compose.onNodeWithText(apk.name).performScrollTo())
+
+        compose.runOnIdle { page.value = ProductPage.Files(listOf(apk), deviceAccess = DeviceAccess.Ready, tab = ProductTab.Apks) }
+        verifyPress(compose.onNodeWithText(apk.name))
+        compose.runOnIdle { page.value = ProductPage.Files(listOf(installed), deviceAccess = DeviceAccess.Ready) }
+        verifyPress(compose.onNodeWithText(installed.name))
+        compose.runOnIdle {
+            page.value = ProductPage.Review(ProductReview(
+                "Calendar", "Calendar.apk", "com.example.calendar", "APK", 200L,
+                relation = ProductRelation.Update, canOpenApp = true,
+            ))
+        }
+        verifyPress(text(R.string.library_uninstall).performScrollTo())
+        verifyPress(text(R.string.product_reinstall_app).performScrollTo())
+        verifyPress(text(R.string.flow_review_open_app).performScrollTo())
+        compose.runOnIdle { assertTrue(actions.isEmpty()) }
     }
 
     @Test
@@ -278,6 +343,30 @@ class ProductHomeTest {
     }
 
     @Test
+    fun storageCardsOpenTheirLibraryTabs() {
+        val home = ProductPage.Home(storage = HomeStorage(
+            installed = StorageSummary(2, 1_000_000L), installers = StorageSummary(4, 2_000_000L),
+        ))
+        val page = mutableStateOf<ProductPage>(home)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                PureAppsTheme {
+                    ProductScreen(page.value, onAction = { action ->
+                        if (action is ProductAction.SelectTab) {
+                            page.value = if (action.tab == ProductTab.Home) home else ProductPage.Files(emptyList(), tab = action.tab)
+                        }
+                    })
+                }
+            }
+        }
+        text(R.string.home_installed_files).performScrollTo().assertHasClickAction().performClick()
+        text(R.string.product_apps).assertIsSelected()
+        homeTab().performClick()
+        text(R.string.home_installer_downloads).performScrollTo().assertHasClickAction().performClick()
+        text(R.string.product_apks).assertIsSelected()
+    }
+
+    @Test
     fun storageCardsStaySideBySideAtNormalNarrowPhoneWidth() {
         compose.runOnUiThread {
             compose.activity.setContent {
@@ -295,10 +384,10 @@ class ProductHomeTest {
         }
         val installed = text(R.string.home_installed_files).performScrollTo().assertIsDisplayed()
         val installers = text(R.string.home_installer_downloads).assertIsDisplayed()
-        val left = installed.fetchSemanticsNode().boundsInRoot
-        val right = installers.fetchSemanticsNode().boundsInRoot
+        val left = installers.fetchSemanticsNode().boundsInRoot
+        val right = installed.fetchSemanticsNode().boundsInRoot
         assertEquals("Storage cards must start at the same height", left.top, right.top, 1f)
-        assertTrue("Installer files must appear beside installed apps", left.center.x < right.center.x)
+        assertTrue("Installer files must appear to the left of installed apps", left.center.x < right.center.x)
     }
 
     @Test
@@ -448,7 +537,7 @@ class ProductHomeTest {
     }
 
     @Test
-    fun homeAndSettingsRateFeedbackOffersGooglePlayEquallyForEveryScore() {
+    fun homeAndSettingsSubmitFeedbackOpensGooglePlayDirectlyForEveryScore() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val intents = IntentMonitorRegistry.getInstance()
         val opening = AtomicReference<Intent>()
@@ -468,18 +557,14 @@ class ProductHomeTest {
             val dialog = hasAnyAncestor(isDialog())
             val title = compose.onNode(hasText("Rate PureApps Installer") and dialog)
             val submit = compose.onNode(hasText("Submit feedback") and dialog)
-            val review = compose.onNode(hasText("Rate on Google Play") and dialog)
             fun assertRating(score: Int, openRating: () -> Unit) {
                 openRating()
                 title.assertIsDisplayed()
                 submit.assertIsNotEnabled()
                 compose.onNodeWithContentDescription(if (score == 1) "1 star" else "$score stars").performClick().assertIsSelected()
                 submit.assertIsEnabled().performClick()
-                compose.onNode(hasText("Thanks for your feedback") and dialog).assertIsDisplayed()
-                assertEquals(null, opening.get())
-                assertEquals(score, preferences.getInt("last_score", 0))
-                review.assertIsDisplayed().assertIsEnabled().performClick()
                 compose.waitUntil { opening.get() != null }
+                assertEquals(score, preferences.getInt("last_score", 0))
                 val intent = checkNotNull(opening.getAndSet(null))
                 assertEquals(Intent.ACTION_VIEW, intent.action)
                 assertEquals("com.android.vending", intent.`package`)
@@ -506,6 +591,58 @@ class ProductHomeTest {
             check(edit.commit())
             intents.removeIntentCallback(callback)
             instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test
+    fun startupNameIsCenteredBelowTheLogoAndHandoffWaitsForAnimation() {
+        var animationFinished = false
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductStartup(onAnimationFinished = { animationFinished = true })
+                    }
+                }
+            }
+            compose.mainClock.advanceTimeBy(230)
+            val logoNode = compose.onNodeWithTag("startup-logo").assertIsDisplayed()
+            val logo = logoNode.fetchSemanticsNode().boundsInRoot
+            val name = compose.onNodeWithText("PureApps Installer").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(name.top > logo.bottom)
+            assertEquals(logo.center.x, name.center.x, 1f)
+            compose.runOnIdle { assertFalse(animationFinished) }
+
+            fun greenCenterX(): Float? {
+                val pixels = logoNode.captureToImage().toPixelMap()
+                var greenPixels = 0
+                var xTotal = 0L
+                for (y in 0 until pixels.height) {
+                    for (x in 0 until pixels.width) {
+                        val pixel = pixels[x, y]
+                        if (pixel.green > pixel.red + .12f && pixel.green > pixel.blue + .08f) {
+                            greenPixels++
+                            xTotal += x
+                        }
+                    }
+                }
+                return if (greenPixels > 20) xTotal.toFloat() / greenPixels else null
+            }
+            assertEquals(null, greenCenterX())
+            compose.mainClock.advanceTimeBy(260)
+            val incomingTileX = checkNotNull(greenCenterX())
+
+            compose.mainClock.advanceTimeBy(630)
+            val settledTileX = checkNotNull(greenCenterX())
+            assertTrue("The green corner should visibly travel inward", incomingTileX - settledTileX > logo.width * 0.12f)
+            val settled = logoNode.captureToImage().toPixelMap()
+            assertEquals(Color.White, settled[settled.width / 2, settled.height / 12])
+
+            compose.mainClock.advanceTimeBy(300)
+            compose.runOnIdle { assertTrue(animationFinished) }
+        } finally {
+            compose.mainClock.autoAdvance = true
         }
     }
 
@@ -565,15 +702,29 @@ class ProductHomeTest {
     }
 
     @Test
-    fun appDetailsSharesTheOriginalApkWithAnAttributedCaption() {
+    fun appDetailsSharesTheOriginalApkWithAnAttributedCaption() =
+        verifyArchiveShare("APK", "application/vnd.android.package-archive")
+
+    @Test
+    fun appDetailsSharesAnXapkBeforePreparingItForInstall() =
+        verifyArchiveShare("XAPK", "application/xapk-package-archive")
+
+    private fun verifyArchiveShare(format: String, mimeType: String) {
         val activity = compose.activity
         assumeTrue(DevicePackageFiles.hasAccess(activity))
         val folder = File(DevicePackageFiles.primaryStorage, "00Share-${UUID.randomUUID()}")
         check(folder.mkdir())
-        val fileName = "Share sample.apk"
-        val fixture = File(activity.applicationInfo.sourceDir).copyTo(File(folder, fileName))
+        val fileName = "Share sample.${format.lowercase()}"
+        val originalApk = File(activity.applicationInfo.sourceDir)
+        val fixture = File(folder, fileName)
+        if (format == "XAPK") {
+            ZipOutputStream(fixture.outputStream().buffered()).use { zip ->
+                zip.putNextEntry(ZipEntry("base.apk"))
+                originalApk.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        } else originalApk.copyTo(fixture)
         val uri = DevicePackageFiles.uri(activity, fixture.canonicalFile)
-        val appLabel = activity.applicationInfo.loadLabel(activity.packageManager)
         val appName = activity.getString(R.string.product_name)
         lateinit var model: ProductViewModel
         compose.runOnUiThread { model = ViewModelProvider(activity)[ProductViewModel::class.java] }
@@ -593,17 +744,21 @@ class ProductHomeTest {
                 val review = model.page.value as? ProductPage.Review
                 review?.inspecting == false && review.packageReview.canShare
             }
+            val review = model.page.value as ProductPage.Review
+            assertEquals(format == "XAPK", review.awaitingXapkInstall)
+            val appLabel = review.packageReview.appLabel.takeUnless { it == fileName }
             compose.onNodeWithContentDescription("Share original").performClick()
             compose.waitUntil { chooser.get() != null }
             val share = checkNotNull(IntentCompat.getParcelableExtra(
                 checkNotNull(chooser.get()), Intent.EXTRA_INTENT, Intent::class.java,
             ))
             assertEquals(Intent.ACTION_SEND, share.action)
-            assertEquals("application/vnd.android.package-archive", share.type)
+            assertEquals(mimeType, share.type)
             assertEquals(uri, IntentCompat.getParcelableExtra(share, Intent.EXTRA_STREAM, Uri::class.java))
             assertEquals(uri, share.clipData?.getItemAt(0)?.uri)
             assertTrue(share.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
-            assertEquals("$appLabel\n\nAttached APK: $fileName\n\nShared via $appName", share.getStringExtra(Intent.EXTRA_TEXT))
+            val message = listOfNotNull(appLabel, "Attached $format: $fileName", "Shared via $appName").joinToString("\n\n")
+            assertEquals(message, share.getStringExtra(Intent.EXTRA_TEXT))
         } finally {
             intents.removeIntentCallback(callback)
             instrumentation.removeMonitor(monitor)

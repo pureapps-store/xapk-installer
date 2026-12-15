@@ -18,6 +18,7 @@ import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import androidx.annotation.RequiresApi
 import app.pwhs.core.install.packageFileFormat
 import app.pwhs.core.install.packageFileFormats
 import app.pwhs.core.install.safeDisplayFileName
@@ -26,6 +27,7 @@ import app.pwhs.universalinstaller.R
 import app.pwhs.universalinstaller.presentation.product.PickerDirectory
 import app.pwhs.universalinstaller.presentation.product.PickerFolderFile
 import app.pwhs.universalinstaller.presentation.product.PickerFolderState
+import app.pwhs.universalinstaller.presentation.product.PickerFolderSummary
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.file.Files
@@ -33,6 +35,12 @@ import java.nio.file.attribute.BasicFileAttributes
 
 internal const val EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY = "com.android.externalstorage.documents"
 internal const val DOWNLOAD_DIRECTORY_NAME = "Download"
+
+internal data class PackageFileMetadata(
+    val sizeBytes: Long,
+    val modifiedAtMillis: Long?,
+    val createdAtMillis: Long?,
+)
 
 internal object DevicePackageFiles {
     val enabled = BuildConfig.DEVICE_PACKAGE_ACCESS
@@ -76,7 +84,9 @@ internal object DevicePackageFiles {
         val roots = roots(context)
         if (path == null) return PickerFolderState(
             label = context.getString(R.string.picker_storage_locations),
-            directories = roots.filter { it.isDirectory && it.canRead() }.map { PickerDirectory(it.path, storageLabel(context, it)) },
+            directories = roots.filter { it.isDirectory && it.canRead() }.map { root ->
+                PickerDirectory(root.path, storageLabel(context, root), folderSummary(root, root, checkCancelled))
+            },
         )
         val directory = File(path)
         val root = browseRoot(roots, directory) ?: return PickerFolderState(failed = true)
@@ -90,7 +100,9 @@ internal object DevicePackageFiles {
             val childName = safeDisplayFileName(child.name) ?: continue
             val format = packageExtension(child)
             if (child.isDirectory) {
-                if (canonical(child) == child) directories.add(PickerDirectory(child.path, childName))
+                if (canonical(child) == child) {
+                    directories.add(PickerDirectory(child.path, childName, folderSummary(root, child, checkCancelled)))
+                }
             } else if (format != null && child.isFile && canonical(child) == child) {
                 files[child] = PickerFolderFile(uri(context, child).toString(), childName, format, child.length())
             }
@@ -103,20 +115,24 @@ internal object DevicePackageFiles {
         return PickerFolderState(label = name, directories = directories, files = datedFiles)
     }
 
-    fun folderFormats(context: Context, path: String, checkCancelled: () -> Unit): Set<String> {
-        if (!hasAccess(context)) return emptySet()
-        val directory = File(path)
-        val root = browseRoot(roots(context), directory) ?: return emptySet()
+    private fun folderSummary(root: File, directory: File, checkCancelled: () -> Unit): PickerFolderSummary {
+        checkCancelled()
+        val children = try {
+            directory.listFiles().orEmpty()
+        } catch (_: SecurityException) {
+            return PickerFolderSummary()
+        }
         val formats = mutableSetOf<String>()
-        for (child in directory.listFiles().orEmpty()) {
+        var packageCount = 0
+        for (child in children) {
             checkCancelled()
             val format = packageExtension(child) ?: continue
-            if (format !in formats && allowedRelativePath(root, child) &&
-                child.isFile && child.canRead() && canonical(child) == child
-            ) formats.add(format)
-            if (formats.size == packageFileFormats.size) break
+            if (allowedRelativePath(root, child) && child.isFile && child.canRead() && canonical(child) == child) {
+                packageCount++
+                formats.add(format)
+            }
         }
-        return formats
+        return PickerFolderSummary(packageCount, packageFileFormats.filter { it in formats })
     }
 
     private fun browseRoot(roots: List<File>, directory: File): File? {
@@ -172,20 +188,28 @@ internal object DevicePackageFiles {
             }
         }
 
-    fun creationDate(file: File): Long? = if (Build.VERSION.SDK_INT >= 26) {
-        runCatching {
-            val attributes = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
-            // Android can substitute the modification time when creation time is unavailable.
-            attributes.creationTime().toMillis().takeIf {
-                it > 0 && it != attributes.lastModifiedTime().toMillis()
-            }
-        }.getOrNull()
-    } else null
+    @RequiresApi(26)
+    private fun readNioFileMetadata(file: File): PackageFileMetadata? = runCatching {
+        val attributes = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+        val modified = attributes.lastModifiedTime().toMillis().takeIf { it > 0 }
+        // Android can substitute the modification time when creation time is unavailable.
+        val created = attributes.creationTime().toMillis().takeIf { it > 0 && it != modified }
+        PackageFileMetadata(attributes.size(), modified, created)
+    }.getOrNull()
+
+    fun creationDate(file: File): Long? =
+        if (Build.VERSION.SDK_INT >= 26) readNioFileMetadata(file)?.createdAtMillis else null
+
+    fun readFileMetadata(file: File): PackageFileMetadata {
+        if (Build.VERSION.SDK_INT >= 26) readNioFileMetadata(file)?.let { return it }
+        return PackageFileMetadata(file.length(), file.lastModified().takeIf { it > 0 }, null)
+    }
 
     fun readDates(context: Context, uri: Uri, checkCancelled: () -> Unit): Pair<Long?, Long?> {
         val file = resolve(context, uri) ?: return null to null
-        val added = indexedAddedDates(context, listOf(file), checkCancelled)[file.path] ?: creationDate(file)
-        return added to file.lastModified().takeIf { it > 0 }
+        val metadata = readFileMetadata(file)
+        val added = indexedAddedDates(context, listOf(file), checkCancelled)[file.path] ?: metadata.createdAtMillis
+        return added to metadata.modifiedAtMillis
     }
 
     fun resolve(context: Context, uri: Uri): File? {
@@ -251,8 +275,14 @@ internal object DevicePackageFiles {
         return resolve(context, uri(context, file))
     }
 
+    fun mediaDirectory(context: Context, source: Uri): String? = mediaPackageFile(context, source)?.parent
+
+    fun resolveDirectoryFile(context: Context, source: Uri): File? =
+        resolve(context, source) ?: resolveDocument(context, source) ?: resolveDownloadDocument(context, source)
+            ?: mediaPackageFile(context, source)?.let { resolve(context, uri(context, it)) }
+
     /** Read only the location of the selected system MediaStore item, never search by filename. */
-    fun mediaDirectory(context: Context, source: Uri): String? {
+    private fun mediaPackageFile(context: Context, source: Uri): File? {
         if (source.scheme != ContentResolver.SCHEME_CONTENT) return null
         val media = when {
             source.authority == MediaStore.AUTHORITY -> source
@@ -285,7 +315,7 @@ internal object DevicePackageFiles {
         }.getOrNull()
         // The provider may withhold absolute paths; use its volume and relative directory instead.
         read(MediaStore.MediaColumns.DATA)?.firstOrNull()?.let { path ->
-            sharedPackageDirectory(path, roots)?.let { return it }
+            sharedPackageFile(path, roots)?.let { return it }
         }
         if (Build.VERSION.SDK_INT < 29) return null
         val values = read(MediaStore.MediaColumns.VOLUME_NAME, MediaStore.MediaColumns.RELATIVE_PATH,
@@ -298,7 +328,7 @@ internal object DevicePackageFiles {
                 volume == MediaStore.VOLUME_EXTERNAL_PRIMARY
             else mounted?.uuid?.equals(volume, ignoreCase = true) == true)
         } ?: return null
-        return sharedPackageDirectoryFromMetadata(root, directory, name)
+        return sharedPackageFileFromMetadata(root, directory, name)
     }
 
     private fun storageDocumentUri(context: Context, file: File, target: File, roots: List<File>): Uri? {
@@ -317,18 +347,18 @@ internal fun isMediaLocationSource(uri: Uri): Boolean = uri.authority in setOf(
     MediaStore.AUTHORITY, "com.android.providers.media.documents", "com.android.providers.downloads.documents", "downloads",
 )
 
-internal fun sharedPackageDirectory(path: String, roots: List<File>): String? {
+internal fun sharedPackageFile(path: String, roots: List<File>): File? {
     val file = File(path)
     if (!file.isAbsolute || path.any(Char::isISOControl) || path.split('/').any { it == "." || it == ".." } || packageExtension(file) == null) return null
     val normalized = canonical(file) ?: return null
     // Only public shared storage; use the same exclusions as the internal directory browser.
-    return normalized.parent?.takeIf { roots.any { root -> allowedRelativePath(root, normalized) } }
+    return normalized.takeIf { roots.any { root -> allowedRelativePath(root, normalized) } }
 }
 
-internal fun sharedPackageDirectoryFromMetadata(root: File, relativePath: String?, name: String?): String? {
+internal fun sharedPackageFileFromMetadata(root: File, relativePath: String?, name: String?): File? {
     if (relativePath == null || name.isNullOrBlank() || '/' in name || name == "." || name == ".." ||
         relativePath.startsWith('/') || relativePath.split('/').any { it == "." || it == ".." }) return null
-    return sharedPackageDirectory(File(File(root, relativePath), name).path, listOf(root))
+    return sharedPackageFile(File(File(root, relativePath), name).path, listOf(root))
 }
 
 internal fun mediaDateMillis(seconds: Long): Long? =

@@ -1,4 +1,5 @@
 <resources>
+    <string name="picker_located_file">الملف المحدد</string>
     <string name="picker_internal_storage">وحدة التخزين الداخلية</string>
     <string name="picker_storage_locations">وحدات التخزين</string>
     <string name="picker_directory_title">المجلدات</string>
@@ -8,6 +9,7 @@
     <string name="picker_files_access_action">السماح بالوصول إلى الملفات</string>
     <string name="picker_folder_fallback">المجلد المحدد</string>
     <string name="picker_refresh">تحديث المجلد</string>
+    <string name="picker_toggle_search">البحث في المجلد</string>
     <string name="picker_search">البحث بالاسم أو الصيغة</string>
     <string name="picker_empty">لم يُعثر على ملفات حزم</string>
     <string name="picker_empty_detail">تظهر هنا الملفات الموجودة مباشرةً داخل المجلد المحدد فقط.</string>

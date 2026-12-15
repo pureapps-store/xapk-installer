@@ -3,6 +3,7 @@ package app.pwhs.universalinstaller.presentation.product
 import android.text.format.Formatter
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -38,7 +39,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -58,12 +58,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
@@ -115,7 +117,6 @@ fun ProductScreen(
     onAction: (ProductAction) -> Unit,
     modifier: Modifier = Modifier,
     finishingUninstall: Boolean = false,
-    onFolderFormats: suspend (String) -> List<String> = { emptyList() },
 ) {
     val posture = LocalAdaptiveLayoutInfo.current.posture
     val density = LocalDensity.current
@@ -141,7 +142,7 @@ fun ProductScreen(
         }
         val wideNavigation = maxWidth >= 840.dp && density.fontScale < 1.5f && posture == FoldablePosture.Normal
         Box(Modifier.fillMaxSize(), contentAlignment = alignment) {
-            ProductPageContent(page, back, onAction, frame, wideNavigation, onFolderFormats)
+            ProductPageContent(page, back, onAction, frame, wideNavigation)
         }
     }
     if (finishingUninstall) UninstallProgressDialog()
@@ -193,7 +194,6 @@ private fun ProductPageContent(
     onAction: (ProductAction) -> Unit,
     modifier: Modifier,
     wideNavigation: Boolean,
-    onFolderFormats: suspend (String) -> List<String>,
 ) {
     val tab = when (page) {
         is ProductPage.Home -> ProductTab.Home
@@ -203,42 +203,30 @@ private fun ProductPageContent(
     }
     var searching by remember(tab, page is ProductPage.Picker) { mutableStateOf(false) }
     var showRating by rememberSaveable(page::class) { mutableStateOf(false) }
-    // Keep the Apps position while viewing details, including activity recreation.
-    val appsListState = rememberLazyListState()
-    val apksListState = rememberLazyListState()
     // Only one Library tab can own the shared, saveable search session at a time.
     var librarySearchTab by rememberSaveable { mutableStateOf<ProductTab?>(null) }
     val librarySearch = rememberTextFieldState()
-    val onNavigationAction: (ProductAction) -> Unit = { action ->
-        if (action == ProductAction.ShowFiles ||
-            (action is ProductAction.SelectTab && action.tab == ProductTab.Files && tab != ProductTab.Files)
-        ) {
-            appsListState.requestScrollToItem(0)
+    LaunchedEffect(tab) {
+        if (tab != null && librarySearchTab != tab && librarySearch.text.isBlank()) {
+            librarySearchTab = null
         }
-        if (action is ProductAction.SelectTab && action.tab == ProductTab.Apks && tab != ProductTab.Apks) {
-            apksListState.requestScrollToItem(0)
-        }
-        onAction(action)
     }
     val typing = searching && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val tabBar: @Composable () -> Unit = {
-        if (tab != null && !typing) ProductTabBar(tab, wideNavigation) { onNavigationAction(ProductAction.SelectTab(it)) }
+        if (tab != null && !typing) ProductTabBar(tab, wideNavigation) { onAction(ProductAction.SelectTab(it)) }
     }
     val navigation: @Composable () -> Unit = { if (wideNavigation) tabBar() }
     val bottomBar: @Composable () -> Unit = { if (!wideNavigation) tabBar() }
     val pageState = rememberSaveableStateHolder()
     var previousPickerKey by rememberSaveable { mutableStateOf<String?>(null) }
     when (page) {
-        is ProductPage.Home -> pageState.SaveableStateProvider("home") {
-            ProductHome(
-                onAction = onNavigationAction, onRate = { showRating = true }, modifier = modifier, recent = page.recent,
-                feedback = page.feedback, storage = page.storage, navigation = navigation, bottomBar = bottomBar,
-            )
-        }
+        is ProductPage.Home -> ProductHome(
+            onAction = onAction, onRate = { showRating = true }, modifier = modifier, recent = page.recent,
+            feedback = page.feedback, storage = page.storage, navigation = navigation, bottomBar = bottomBar,
+        )
         is ProductPage.Files -> pageState.SaveableStateProvider("library/${page.tab.name}") {
             ProductFiles(
                 page, onAction, modifier, navigation, bottomBar,
-                listState = if (page.tab == ProductTab.Apks) apksListState else appsListState,
                 onSearchFocus = { searching = it },
                 search = librarySearch,
                 searchOpen = librarySearchTab == page.tab,
@@ -261,9 +249,9 @@ private fun ProductPageContent(
                     onFolderFile = { onAction(ProductAction.ChooseFolderFile(it)) },
                     onEnterDirectory = { onAction(ProductAction.EnterDirectory(it)) },
                     onOpenBreadcrumb = { onAction(ProductAction.OpenDirectoryBreadcrumb(it)) },
-                    onFolderFormats = onFolderFormats,
                     onRequestDeviceAccess = { onAction(ProductAction.RequestDeviceAccess) },
                     sharedStorage = page.sharedStorage,
+                    locatedFileId = page.locatedFileId,
                     onRefreshFolder = { onAction(ProductAction.RefreshFolder) },
                 )
             }
@@ -349,13 +337,14 @@ private fun ProductPageContent(
     }
 }
 
+internal val productHeaderActionIconSize = 21.dp
+
 @Composable
 internal fun ProductFrame(
     @StringRes title: Int,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
-    editingText: Boolean = false,
-    avoidKeyboard: Boolean = editingText,
+    avoidKeyboard: Boolean = false,
     navigation: @Composable () -> Unit = {},
     headingTab: ProductTab? = null,
     actions: @Composable RowScope.() -> Unit = {},
@@ -363,6 +352,7 @@ internal fun ProductFrame(
     backEnabled: Boolean = true,
     @StringRes backDescription: Int = R.string.product_back,
     showHeaderDivider: Boolean = true,
+    headerContent: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -378,7 +368,7 @@ internal fun ProductFrame(
                     .windowInsetsPadding(systemInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (!editingText) BoxWithConstraints(
+                BoxWithConstraints(
                     Modifier.fillMaxWidth(), contentAlignment = Alignment.Center,
                 ) {
                     val compact = maxWidth < 840.dp
@@ -389,20 +379,24 @@ internal fun ProductFrame(
                             .heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (onBack != null) {
-                            IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.productFocusRing(CircleShape)) {
-                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(backDescription))
+                        if (headerContent != null) {
+                            headerContent()
+                        } else {
+                            if (onBack != null) {
+                                IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.productFocusRing(CircleShape)) {
+                                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(backDescription))
+                                }
                             }
+                            Row(Modifier.weight(1f).padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                headingTab?.let { ProductTabIcon(it, tint = colors.onPrimaryContainer, inHeading = true) }
+                                Text(titleText, style = MaterialTheme.typography.titleLarge)
+                            }
+                            navigation()
+                            actions()
                         }
-                        Row(Modifier.weight(1f).padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            headingTab?.let { ProductTabIcon(it, tint = colors.onPrimaryContainer, inHeading = true) }
-                            Text(titleText, style = MaterialTheme.typography.titleLarge)
-                        }
-                        navigation()
-                        actions()
                     }
                 }
                 if (showHeaderDivider) HorizontalDivider(color = colors.outlineVariant)
@@ -465,6 +459,8 @@ internal fun ProductSupportingText(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+internal val productButtonMinHeight = 52.dp
+
 @Composable
 internal fun ProductButton(
     @StringRes label: Int,
@@ -496,16 +492,22 @@ internal fun ProductButton(
         )
         else -> buttonColors
     }
-    Button(onClick, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp)
-        .productFocusRing(shape, if (destructive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary),
-        shape = shape, enabled = canClick, colors = colors, interactionSource = interactions) {
-        if (progressLabel != null) {
-            InstallingButtonContent(label, progressLabel)
-        } else {
-            Text(stringResource(label))
-            if (forward) {
-                Spacer(Modifier.width(8.dp))
-                Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp))
+    val focusColor = if (destructive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+    CompositionLocalProvider(LocalRippleConfiguration provides ProductFeedbackRipple) {
+        Button(
+            onClick, modifier = modifier.fillMaxWidth().heightIn(min = productButtonMinHeight)
+                .productFocusRing(shape, focusColor)
+                .productPressFeedback(interactions, MaterialTheme.shapes.medium, Color.Black),
+            shape = shape, enabled = canClick, colors = colors, interactionSource = interactions,
+        ) {
+            if (progressLabel != null) {
+                InstallingButtonContent(label, progressLabel)
+            } else {
+                Text(stringResource(label))
+                if (forward) {
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp))
+                }
             }
         }
     }
@@ -547,7 +549,7 @@ internal fun ProductConfirmDialog(
                     }
                     Text(stringResource(message), style = MaterialTheme.typography.bodyLarge)
                     ProductButton(confirm, destructive = destructive, onClick = onConfirm)
-                    TextButton(
+                    ProductTextButton(
                         onClick = onDismiss,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).productFocusRing(),
                     ) { Text(stringResource(dismiss)) }
@@ -612,10 +614,11 @@ private fun ProductTabBar(selected: ProductTab, wide: Boolean, onSelect: (Produc
                 val isLibrary = tab == ProductTab.Files
                 val active = if (isLibrary) selected == ProductTab.Files || selected == ProductTab.Apks else tab == selected
                 val label = stringResource(if (isLibrary) R.string.product_library else tab.title)
+                val interactions = remember { MutableInteractionSource() }
                 Column(
                     Modifier.weight(1f).productFocusRing().selectable(
                         selected = active,
-                        interactionSource = null,
+                        interactionSource = interactions,
                         indication = tabIndication,
                         role = Role.Tab,
                         onClick = {
@@ -628,9 +631,16 @@ private fun ProductTabBar(selected: ProductTab, wide: Boolean, onSelect: (Produc
                     verticalArrangement = Arrangement.Center,
                 ) {
                     if (!wide) {
+                        val pressed by interactions.collectIsPressedAsState()
+                        val base = if (active) colors.primaryContainer else Color.Transparent
+                        val pillColor by animateColorAsState(
+                            targetValue = if (pressed) colors.primary.copy(alpha = ProductPressedAlpha).compositeOver(base) else base,
+                            animationSpec = tween(if (pressed) 60 else 140),
+                            label = "Navigation press",
+                        )
                         Surface(
                             shape = CircleShape,
-                            color = if (active) colors.primaryContainer else Color.Transparent,
+                            color = pillColor,
                             contentColor = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
                         ) {
                             Box(Modifier.size(width = 48.dp, height = 26.dp), contentAlignment = Alignment.Center) {

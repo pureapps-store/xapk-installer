@@ -3,6 +3,7 @@ package app.pwhs.universalinstaller
 import android.app.Application
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Environment
 import android.text.format.Formatter
@@ -39,6 +40,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -58,6 +60,8 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -67,6 +71,7 @@ import app.pwhs.universalinstaller.presentation.product.FileTypeFilter
 import app.pwhs.universalinstaller.presentation.product.PickerFolderFile
 import app.pwhs.universalinstaller.presentation.product.PickerDirectory
 import app.pwhs.universalinstaller.presentation.product.PickerFolderState
+import app.pwhs.universalinstaller.presentation.product.PickerFolderSummary
 import app.pwhs.universalinstaller.presentation.product.ProductAction
 import app.pwhs.universalinstaller.presentation.product.ProductFile
 import app.pwhs.universalinstaller.presentation.product.ProductFileRow
@@ -75,6 +80,7 @@ import app.pwhs.universalinstaller.presentation.product.ProductReview
 import app.pwhs.universalinstaller.presentation.product.ProductScreen
 import app.pwhs.universalinstaller.presentation.product.ProductTab
 import app.pwhs.universalinstaller.presentation.product.PureAppsTheme
+import app.pwhs.universalinstaller.presentation.product.productColorScheme
 import app.pwhs.universalinstaller.state.DevicePackageFiles
 import app.pwhs.universalinstaller.state.InstallerJournal
 import app.pwhs.universalinstaller.state.ProductViewModel
@@ -106,17 +112,35 @@ class ProductLibraryTest {
     private val actions = mutableListOf<ProductAction>()
 
     @Test
-    fun directoryFilterSitsAfterRefreshAndKeepsFoldersVisible() {
-        display(ProductPage.Picker(PickerFolderState("Download", listOf(app, bundle),
-            directories = listOf(PickerDirectory("nested", "Nested")))))
+    fun directoryHeaderTogglesSearchAfterRefreshAndKeepsFiltersSeparate() {
+        val directory = ProductPage.Picker(PickerFolderState(
+            "Download", listOf(bundle.copy(dateMillis = 1L), app.copy(dateMillis = 2L)),
+            directories = listOf(PickerDirectory("nested", "Nested")),
+        ))
+        var page by mutableStateOf<ProductPage>(directory)
+        compose.runOnUiThread {
+            compose.activity.setContent { PureAppsTheme { ProductScreen(page, {}) } }
+        }
+        fun rowTop(name: String) = compose.onNodeWithText(name).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        assertTrue(rowTop(app.name) < rowTop(bundle.name))
         val search = compose.onNodeWithContentDescription("Search by name or format")
         val filter = compose.onNodeWithContentDescription("Filter files").assertIsDisplayed()
         val refresh = compose.onNodeWithContentDescription("Refresh folder").assertIsDisplayed()
+        val openSearch = compose.onNodeWithContentDescription("Search directory").assertIsDisplayed()
         val filterBounds = filter.fetchSemanticsNode().boundsInRoot
         val refreshBounds = refresh.fetchSemanticsNode().boundsInRoot
-        assertTrue(filterBounds.left >= refreshBounds.right)
-        assertEquals(refreshBounds.center.y, filterBounds.center.y, 1f)
-        assertTrue(filterBounds.bottom <= search.fetchSemanticsNode().boundsInRoot.top)
+        val searchButtonBounds = openSearch.fetchSemanticsNode().boundsInRoot
+        assertTrue(searchButtonBounds.left >= refreshBounds.right)
+        assertTrue(filterBounds.left >= searchButtonBounds.right)
+        assertEquals(refreshBounds.center.y, searchButtonBounds.center.y, 1f)
+        search.assertDoesNotExist()
+        openSearch.performClick()
+        search.assertIsDisplayed().assertIsFocused()
+        assertEquals(refreshBounds.center.y, search.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        refresh.assertDoesNotExist()
+        filter.assertDoesNotExist()
+        compose.onNodeWithText("Directory").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Close search").performClick()
         filter.performClick()
         compose.onNodeWithText("Sort").assertIsDisplayed()
         compose.onNodeWithText("File type").performClick()
@@ -132,11 +156,22 @@ class ProductLibraryTest {
         compose.onNodeWithText(app.name).assertIsDisplayed()
         filter.performClick()
         compose.onNodeWithText("Sort").performClick()
-        compose.onNodeWithText("Name").assertIsSelected()
+        compose.onNodeWithText("Most recent").assertIsSelected()
         compose.onNodeWithText("Largest first").performClick()
         val larger = compose.onNodeWithText(bundle.name).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
         val smaller = compose.onNodeWithText(app.name).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
         assertTrue(larger < smaller)
+        openSearch.performClick()
+        search.performTextReplacement("xapk")
+        compose.onNodeWithText(app.name).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Close search").performClick()
+        search.assertDoesNotExist()
+        compose.onNodeWithText(app.name).assertIsDisplayed()
+
+        compose.runOnIdle { page = ProductPage.Home() }
+        compose.onNodeWithText("Directory").assertDoesNotExist()
+        compose.runOnIdle { page = directory }
+        assertTrue(rowTop(app.name) < rowTop(bundle.name))
     }
 
     @Test
@@ -146,7 +181,8 @@ class ProductLibraryTest {
         compose.runOnUiThread {
             compose.activity.setContent { PureAppsTheme { ProductScreen(page, {}) } }
         }
-        val search = compose.onNodeWithContentDescription("Search by name or format")
+        val search = compose.onNodeWithContentDescription("Search directory")
+        compose.onNodeWithContentDescription("Search by name or format").assertDoesNotExist()
         val path = compose.onNodeWithText("Internal storage")
         val searchBounds = search.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val pathBounds = path.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -158,12 +194,58 @@ class ProductLibraryTest {
     }
 
     @Test
+    fun directoryScrollsToAndHighlightsTheFileFromAppDetails() {
+        val target = PickerFolderFile("target", "Zulu Target.apk", "APK", 200)
+        val files = List(30) { index -> PickerFolderFile("file-$index", "Archive $index.apk", "APK", 100) }
+        val subfolders = List(5) { index -> PickerDirectory("folder-$index", "Folder $index") }
+        display(ProductPage.Picker(
+            PickerFolderState("Download", files + target, incomplete = true, directories = subfolders),
+            sharedStorage = true,
+            breadcrumbs = listOf("Storage locations", "Internal storage", "Download"),
+            locatedFileId = target.id,
+        ))
+        val targetRow = compose.onNodeWithText(target.name)
+        compose.waitUntil(timeoutMillis = 5_000) { targetRow.isDisplayed() }
+        val highlight = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Located file")
+        compose.onNode(highlight, useUnmergedTree = true).assertIsDisplayed()
+        targetRow.performClick()
+        compose.runOnIdle { assertEquals(listOf(ProductAction.ChooseFolderFile(target.id)), actions) }
+    }
+
+    @Test
+    fun directoryKeepsSearchInTheHeaderWhileKeyboardIsOpen() {
+        display(ProductPage.Picker(PickerFolderState("Downloads", listOf(app, bundle)), sharedStorage = true))
+        val header = compose.onNodeWithText("Directory").assertIsDisplayed()
+        val search = compose.onNodeWithContentDescription("Search by name or format")
+        val originalHeader = compose.onNodeWithContentDescription("Refresh folder").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithContentDescription("Search directory").performClick()
+        search.assertIsFocused()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.runOnIdle {
+                ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+        }
+        header.assertDoesNotExist()
+        assertEquals(originalHeader.center.y, search.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        compose.onNodeWithContentDescription("Refresh folder").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Filter files").assertDoesNotExist()
+        search.performTextReplacement("xapk")
+        compose.onNodeWithText(bundle.name).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close search").performClick()
+        header.assertIsDisplayed()
+        compose.onNodeWithContentDescription("Refresh folder").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Filter files").assertIsDisplayed()
+    }
+
+    @Test
     fun directoryShowsClickableBreadcrumbsBelowSearch() {
         display(ProductPage.Picker(PickerFolderState("Packages", listOf(app)), sharedStorage = true,
             breadcrumbs = listOf("Storage locations", "Internal storage", "Download", "Packages")))
         compose.onNodeWithText("Directory").assertIsDisplayed()
         compose.onNodeWithText("Storage locations").assertDoesNotExist()
         compose.onNodeWithContentDescription("Choose a file").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Search directory").performClick()
         val search = compose.onNodeWithContentDescription("Search by name or format").assertIsDisplayed()
         val root = compose.onNodeWithText("Internal storage").assertIsDisplayed()
         val parent = compose.onNodeWithText("Download").assertIsDisplayed()
@@ -178,17 +260,43 @@ class ProductLibraryTest {
     }
 
     @Test
-    fun folderRowsShowSmallIconsForTheirPackageFormats() {
-        val folders = listOf(PickerDirectory("apps", "App packages"), PickerDirectory("empty", "Empty folder"))
-        display(ProductPage.Picker(PickerFolderState("Downloads", directories = folders)),
-            onFolderFormats = { if (it == "apps") listOf("APK", "XAPK") else emptyList() })
+    fun directorySortsFoldersByPackageCountThenAlphabetically() {
+        val folders = listOf("Alpha Empty", "Beta Packages", "Gamma Packages", "Omega Packages", "Zulu Empty")
+        val counts = listOf(0, 2, 2, 5, 0)
+        val directories = folders.zip(counts).map { (name, count) ->
+            PickerDirectory(name, name, PickerFolderSummary(count, if (count == 0) emptyList() else listOf("APK")))
+        }
+        display(ProductPage.Picker(PickerFolderState("Downloads", directories = directories)))
+        val order = listOf("Omega Packages", "Beta Packages", "Gamma Packages", "Alpha Empty", "Zulu Empty")
+        val positions = order.map { compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top }
+        assertTrue("Visible folder order: $positions", positions.zipWithNext().all { (above, below) -> above < below })
+    }
+
+    @Test
+    fun folderRowsShowFormatIconsAndMuteFoldersWithoutPackages() {
+        val folders = listOf(
+            PickerDirectory("apps", "App packages", PickerFolderSummary(2, listOf("APK", "XAPK"))),
+            PickerDirectory("empty", "Empty folder", PickerFolderSummary()),
+        )
+        display(ProductPage.Picker(PickerFolderState("Downloads", directories = folders)))
         val folder = compose.onNodeWithText("App packages", useUnmergedTree = true).assertIsDisplayed()
         for (format in listOf("APK", "XAPK")) {
             val icon = compose.onNodeWithContentDescription(format, useUnmergedTree = true).assertIsDisplayed()
             assertTrue(icon.fetchSemanticsNode().boundsInRoot.left > folder.fetchSemanticsNode().boundsInRoot.left)
         }
+        fun labelColor(node: SemanticsNodeInteraction): Color {
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.single().layoutInput.style.color
+        }
+        val empty = compose.onNodeWithText("Empty folder", useUnmergedTree = true).assertIsDisplayed()
+        val uiMode = compose.activity.resources.configuration.uiMode
+        val colors = productColorScheme(uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+        assertEquals(colors.onSurface, labelColor(folder))
+        assertEquals(colors.outline, labelColor(empty))
+        compose.onNodeWithText("Empty folder").performClick()
         compose.onNodeWithText("App packages").performClick()
-        compose.runOnIdle { assertEquals(listOf(ProductAction.EnterDirectory("apps")), actions) }
+        compose.runOnIdle { assertEquals(listOf(ProductAction.EnterDirectory("empty"), ProductAction.EnterDirectory("apps")), actions) }
     }
 
     @Test
@@ -212,6 +320,7 @@ class ProductLibraryTest {
     @Test
     fun scopedEmptySearchKeepsSingleDocumentFallback() {
         display(ProductPage.Picker(PickerFolderState("Packages", listOf(app, bundle), incomplete = true)))
+        compose.onNodeWithContentDescription("Search directory").performClick()
         compose.onNodeWithContentDescription("Search by name or format").performTextReplacement("missing")
         compose.onNodeWithText("No match in the files shown.", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Choose a file").performScrollTo().performClick()
@@ -221,6 +330,7 @@ class ProductLibraryTest {
     @Test
     fun exactFormatSearchMatchesTheSameSingleFileInFolderAndLibrary() {
         display(ProductPage.Picker(PickerFolderState("Packages", listOf(app, bundle))))
+        compose.onNodeWithContentDescription("Search directory").performClick()
         compose.onNodeWithContentDescription("Search by name or format").performTextReplacement(".apk")
         compose.onNodeWithText("1 matching file").assertDoesNotExist()
         compose.onNodeWithText("Notes.apk").assertIsDisplayed()
@@ -251,8 +361,13 @@ class ProductLibraryTest {
         for (file in files) {
             val row = compose.onNodeWithText(file.installedAppLabel ?: file.name).assertIsDisplayed()
             row.performTouchInput { longClick() }
-            compose.onNodeWithTag("package_delete_icon", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag("destructive_menu_icon", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithText("Delete file").assertIsDisplayed().performClick()
+            val title = compose.onNodeWithText("Delete file?").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val icon = compose.onNodeWithTag("package_delete_dialog_icon", useUnmergedTree = true)
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(icon.right <= title.left)
+            assertEquals(title.center.y, icon.center.y, 1f)
             compose.onNodeWithText("Permanently delete “${file.name}” from storage?").assertIsDisplayed()
             compose.onNodeWithText("Cancel").performClick()
             compose.runOnIdle { assertTrue(actions.isEmpty()) }
@@ -676,18 +791,15 @@ class ProductLibraryTest {
 
         searchButton.performClick()
         searchField.assertIsDisplayed().assertIsFocused()
-        assertEquals(filterCenter, sortedFilterButton.fetchSemanticsNode().boundsInRoot.center)
+        assertEquals(searchCenter.y, searchField.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        sortedFilterButton.assertDoesNotExist()
+        refreshButton.assertDoesNotExist()
         searchField.performTextReplacement("Notes.apk")
-        val searchBounds = searchField.fetchSemanticsNode().boundsInRoot
-        sortedFilterButton.performClick()
-        searchField.assertExists()
-        assertEquals(searchBounds, searchField.fetchSemanticsNode().boundsInRoot)
-        type.performClick()
-        searchField.assertExists()
-        compose.onNodeWithText("XAPK").assertIsDisplayed()
-        compose.onNodeWithText("All files").performClick()
-        searchField.assertIsDisplayed()
         compose.onNodeWithText("Notes.xapk").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Close search").performClick()
+        searchField.assertDoesNotExist()
+        assertEquals(filterCenter, sortedFilterButton.fetchSemanticsNode().boundsInRoot.center)
+        compose.onNodeWithText("Notes.xapk").assertIsDisplayed()
     }
 
     @Test
@@ -716,6 +828,20 @@ class ProductLibraryTest {
         val appSearch = compose.onNodeWithContentDescription("Search by name")
         val openSearch = compose.onNodeWithContentDescription("Search files")
         openSearch.performClick()
+        apkSearch.assertIsDisplayed()
+        compose.onNodeWithText("Apps").performClick()
+        compose.onNodeWithText("APKs").performClick()
+        apkSearch.assertDoesNotExist()
+
+        compose.onNodeWithText("Apps").performClick()
+        openSearch.performClick()
+        appSearch.performTextReplacement("   ")
+        compose.onNodeWithText("APKs").performClick()
+        compose.onNodeWithText("Apps").performClick()
+        appSearch.assertDoesNotExist()
+
+        compose.onNodeWithText("APKs").performClick()
+        openSearch.performClick()
         apkSearch.performTextReplacement("Notes")
         compose.onNodeWithText("Maps.apk").assertDoesNotExist()
 
@@ -733,9 +859,7 @@ class ProductLibraryTest {
         appSearch.assertIsDisplayed()
         appSearch.performTextReplacement("Clock")
         compose.onNodeWithText("Reader").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Sort apps, Most recent").performClick()
-        appSearch.assertExists()
-        compose.onNodeWithText("Name").performClick()
+        compose.onNodeWithContentDescription("Sort apps, Most recent").assertDoesNotExist()
         appSearch.assertIsDisplayed().assertTextContains("Clock")
         compose.onNodeWithText("Reader").assertDoesNotExist()
 
@@ -813,7 +937,7 @@ class ProductLibraryTest {
     }
 
     @Test
-    fun returningFromAppDetailsPreservesAppsSearchAndScrollPosition() {
+    fun returningFromAppDetailsPreservesAppsSearchAndReturnsToTheTop() {
         val results = (1..32).map { ProductFile("notes-$it", "Notes $it.apk", "APK", 100L, 1L) }
         val notes = results[14]
         val weather = ProductFile("weather", "Weather.apk", "APK", 200L, 2L)
@@ -841,16 +965,15 @@ class ProductLibraryTest {
         search.performTextReplacement("Notes")
         compose.onNodeWithText(weather.name).assertDoesNotExist()
         list.performScrollToIndex(14)
-        val before = scrollPosition()
-        assertTrue(before > 0f)
+        assertTrue(scrollPosition() > 0f)
         compose.onNodeWithText(notes.name).performClick()
         compose.onNodeWithText("App details").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
 
         search.assertIsDisplayed().assertTextContains("Notes").assertIsNotFocused()
         compose.onNodeWithContentDescription("Close search").assertIsDisplayed()
-        assertEquals(before, scrollPosition(), 0f)
-        compose.onNodeWithText(notes.name).assertIsDisplayed()
+        assertEquals(0f, scrollPosition(), 0f)
+        compose.onNodeWithText(results.first().name).assertIsDisplayed()
         search.performTextReplacement("Weather")
         compose.onNodeWithText(weather.name).assertIsDisplayed()
         compose.onNodeWithText(notes.name).assertDoesNotExist()
@@ -889,24 +1012,25 @@ class ProductLibraryTest {
     }
 
     @Test
-    fun openingAppsSearchMovesTheFirstRowThroughAnIntermediatePosition() {
+    fun appsSearchReplacesTheToolbarWithoutPushingTheFirstRowDown() {
         val file = ProductFile(app.id, app.name, app.format, app.sizeBytes, 1L)
         display(ProductPage.Files(listOf(file), deviceAccess = DeviceAccess.Ready))
         val row = compose.onNodeWithText(file.name)
-        val start = row.fetchSemanticsNode().boundsInRoot.top
-        compose.mainClock.autoAdvance = false
-        try {
-            compose.onNodeWithContentDescription("Search files").performClick()
-            compose.mainClock.advanceTimeBy(64)
-            val intermediate = row.fetchSemanticsNode().boundsInRoot.top
-            compose.mainClock.advanceTimeBy(300)
-            val end = row.fetchSemanticsNode().boundsInRoot.top
-            assertTrue("The list should move smoothly through an intermediate position: $start, $intermediate, $end",
-                intermediate > start + 1f && intermediate < end - 1f)
-            compose.onNodeWithContentDescription("Search by name").assertIsDisplayed().assertIsFocused()
-        } finally {
-            compose.mainClock.autoAdvance = true
-        }
+        val originalTop = row.fetchSemanticsNode().boundsInRoot.top
+        compose.onNodeWithContentDescription("Search files").performClick()
+        val search = compose.onNodeWithContentDescription("Search by name").assertIsDisplayed().assertIsFocused()
+        val compactHeight = with(compose.density) { 50.dp.toPx() }
+        val fieldBounds = search.fetchSemanticsNode().boundsInRoot
+        assertEquals(compactHeight, fieldBounds.height, 1f)
+        val closeSearch = compose.onNodeWithContentDescription("Close search").assertIsDisplayed()
+        val arrowBounds = closeSearch.fetchSemanticsNode().boundsInRoot
+        assertTrue(arrowBounds.left >= fieldBounds.left && arrowBounds.right < fieldBounds.center.x)
+        assertEquals(fieldBounds.center.y, arrowBounds.center.y, 1f)
+        compose.onNodeWithContentDescription("Refresh device files").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Sort apps, Most recent").assertDoesNotExist()
+        assertEquals(originalTop, row.fetchSemanticsNode().boundsInRoot.top, 1f)
+        closeSearch.performClick()
+        compose.onNodeWithContentDescription("Refresh device files").assertIsDisplayed()
     }
 
     @Test
@@ -923,7 +1047,7 @@ class ProductLibraryTest {
         compose.onNodeWithText("All files").performClick()
         filter.assertIsNotSelected()
         search.performClick()
-        closeSearch.assertIsSelected().performClick()
+        closeSearch.assertIsDisplayed().performClick()
         search.assertIsNotSelected()
     }
 
@@ -1114,6 +1238,19 @@ class ProductLibraryTest {
     }
 
     @Test
+    fun firstLibraryRowHasNoExtraTopGapInEitherTab() {
+        val archive = ProductFile("apk", "First.apk", "APK", 100L, 1L)
+        val installed = ProductFile("app", "First app", "", 100L, 1L, installed = true, installedOnly = true)
+        for ((tab, file) in listOf(ProductTab.Apks to archive, ProductTab.Files to installed)) {
+            display(ProductPage.Files(listOf(file), deviceAccess = DeviceAccess.Ready, tab = tab), Modifier.width(320.dp))
+            val row = compose.onNodeWithText(file.name).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+                .fetchSemanticsNode().boundsInRoot
+            assertEquals("Extra space above the first row in $tab", list.top, row.top, 1f)
+        }
+    }
+
+    @Test
     fun apkRowsOpenDetailsWithoutAnInstallButton() {
         display(ProductPage.Files(listOf(
             ProductFile(app.id, app.name, app.format, app.sizeBytes, 1L, installed = true, installedAppLabel = "Installed app"),
@@ -1174,6 +1311,9 @@ class ProductLibraryTest {
     fun manualRefreshReturnsToTopAndMarksOnlyItsNewFiles() {
         val application = compose.activity.applicationContext as Application
         assumeTrue("The refresh test requires shared file access", DevicePackageFiles.hasAccess(application))
+        assumeTrue("The refresh test requires install access", application.packageManager.canRequestPackageInstalls())
+        val journal = InstallerJournal(application)
+        val saved = runBlocking { journal.read() }
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val folder = File(downloads, "PureAppsRefresh-${UUID.randomUUID()}")
         check(folder.mkdir())
@@ -1182,6 +1322,7 @@ class ProductLibraryTest {
         val oldDate = 1_700_000_000_000L
         var scanModel: ProductViewModel? = null
         try {
+            runBlocking { journal.edit { it.copy(appsPermissionSetupComplete = true, appsFormatFilter = null) } }
             oldNames.forEachIndexed { index, name ->
                 File(folder, name).apply { writeText("Synthetic APK"); setLastModified(oldDate - 1_000L * index) }
             }
@@ -1190,7 +1331,10 @@ class ProductLibraryTest {
                 scanModel = model
                 compose.activity.setContent {
                     val page by model.page.collectAsState()
-                    LaunchedEffect(Unit) { model.action(ProductAction.ShowFiles) }
+                    LaunchedEffect(Unit) {
+                        model.onForeground()
+                        model.action(ProductAction.SelectTab(ProductTab.Apks))
+                    }
                     PureAppsTheme { ProductScreen(page, model::action) }
                 }
             }
@@ -1223,6 +1367,9 @@ class ProductLibraryTest {
         } finally {
             scanModel?.let { model -> compose.runOnUiThread { model.viewModelScope.cancel() } }
             folder.deleteRecursively()
+            runBlocking { journal.edit {
+                it.copy(appsPermissionSetupComplete = saved.appsPermissionSetupComplete, appsFormatFilter = saved.appsFormatFilter)
+            } }
         }
     }
 
@@ -1394,9 +1541,7 @@ class ProductLibraryTest {
         assertEquals(list.center.y, message.center.y, 1f)
     }
 
-    private fun display(
-        page: ProductPage, modifier: Modifier = Modifier, onFolderFormats: suspend (String) -> List<String> = { emptyList() },
-    ) {
+    private fun display(page: ProductPage, modifier: Modifier = Modifier) {
         var current by mutableStateOf(page)
         compose.runOnUiThread {
             compose.activity.setContent {
@@ -1407,7 +1552,7 @@ class ProductLibraryTest {
                         if (files != null && action is ProductAction.SetFileTypeFilter) {
                             current = files.copy(typeFilter = action.filter)
                         }
-                    }, modifier = modifier, onFolderFormats = onFolderFormats)
+                    }, modifier = modifier)
                 }
             }
         }

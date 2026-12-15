@@ -14,12 +14,12 @@ class DevicePackageFilesTest {
     @Test
     fun mediaRelativeDirectoryRequiresExplicitValidMetadata() {
         val root = folder.newFolder("primary").canonicalFile
-        assertEquals(File(root, "Download/Browser").path,
-            sharedPackageDirectoryFromMetadata(root, "Download/Browser/", "Example.xapk"))
-        assertNull(sharedPackageDirectoryFromMetadata(root, null, "Example.apk"))
-        assertNull(sharedPackageDirectoryFromMetadata(root, "../Download", "Example.apk"))
-        assertNull(sharedPackageDirectoryFromMetadata(root, "/Download", "Example.apk"))
-        assertNull(sharedPackageDirectoryFromMetadata(root, "Download", "../Example.apk"))
+        assertEquals(File(root, "Download/Browser/Example.xapk"),
+            sharedPackageFileFromMetadata(root, "Download/Browser/", "Example.xapk"))
+        assertNull(sharedPackageFileFromMetadata(root, null, "Example.apk"))
+        assertNull(sharedPackageFileFromMetadata(root, "../Download", "Example.apk"))
+        assertNull(sharedPackageFileFromMetadata(root, "/Download", "Example.apk"))
+        assertNull(sharedPackageFileFromMetadata(root, "Download", "../Example.apk"))
     }
 
     @Test
@@ -29,12 +29,12 @@ class DevicePackageFilesTest {
         val duplicate = File(root, "WhatsApp/Example.apk")
         listOf(expected, duplicate).forEach { it.parentFile!!.mkdirs(); it.writeText("apk") }
 
-        assertEquals(expected.parent, sharedPackageDirectory(expected.path, listOf(root)))
-        assertEquals(duplicate.parent, sharedPackageDirectory(duplicate.path, listOf(root)))
-        assertNull(sharedPackageDirectory(File(root, "Download/../WhatsApp/Example.apk").path, listOf(root)))
-        assertNull(sharedPackageDirectory(File(root, "Android/data/private/Example.apk").path, listOf(root)))
-        assertNull(sharedPackageDirectory("Example.apk", listOf(root)))
-        assertNull(sharedPackageDirectory(File(root, "Download/other.txt").path, listOf(root)))
+        assertEquals(expected, sharedPackageFile(expected.path, listOf(root)))
+        assertEquals(duplicate, sharedPackageFile(duplicate.path, listOf(root)))
+        assertNull(sharedPackageFile(File(root, "Download/../WhatsApp/Example.apk").path, listOf(root)))
+        assertNull(sharedPackageFile(File(root, "Android/data/private/Example.apk").path, listOf(root)))
+        assertNull(sharedPackageFile("Example.apk", listOf(root)))
+        assertNull(sharedPackageFile(File(root, "Download/other.txt").path, listOf(root)))
     }
 
     @Test
@@ -63,6 +63,19 @@ class DevicePackageFilesTest {
         val archive = File(root, "Archives/Later.xapk").apply { parentFile!!.mkdirs(); writeText("xapk") }
 
         assertEquals(listOf(download.canonicalFile, archive.canonicalFile), scanDevicePackages(listOf(root)).toList())
+    }
+
+    @Test
+    fun readsFileSizeAndModifiedDateWithTheLegacyFileApi() {
+        val file = folder.newFile("Example.apk").apply {
+            writeBytes(byteArrayOf(1, 2, 3))
+            check(setLastModified(1_700_000_000_000L))
+        }
+
+        val metadata = DevicePackageFiles.readFileMetadata(file)
+        assertEquals(3L, metadata.sizeBytes)
+        assertEquals(file.lastModified(), metadata.modifiedAtMillis)
+        assertNull(metadata.createdAtMillis)
     }
 
     @Test

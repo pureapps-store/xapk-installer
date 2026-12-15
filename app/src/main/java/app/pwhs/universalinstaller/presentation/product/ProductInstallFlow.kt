@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,10 +57,8 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -158,14 +158,17 @@ private fun ReviewActions(page: ProductPage.Review, onAction: (ProductAction) ->
         page.requestedAction != ProductAction.Install
     if (file.installedOnly || checkingPlayStoreArchive) {
         if (file.systemApp && !file.canOpenApp) return
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             if (!file.systemApp) {
-                ReviewOutlinedAction(uninstallLabel, Modifier.weight(1f), enabled = idle) {
+                ReviewOutlinedAction(uninstallLabel, Modifier.weight(1f).fillMaxHeight(), enabled = idle) {
                     onAction(ProductAction.UninstallReviewedApp)
                 }
             }
             if (file.canOpenApp) {
-                ProductButton(R.string.flow_review_open_app, Modifier.weight(1f), enabled = idle) {
+                ProductButton(R.string.flow_review_open_app, Modifier.weight(1f).fillMaxHeight(), enabled = idle) {
                     onAction(ProductAction.OpenReviewedApp)
                 }
             }
@@ -210,6 +213,8 @@ private fun ReviewActions(page: ProductPage.Review, onAction: (ProductAction) ->
             val progressLabel = when {
                 page.inspecting && page.unpackingBundle && (!installed || page.requestedAction == ProductAction.Install) ->
                     R.string.product_unpacking
+                page.inspecting && page.requestedAction == ProductAction.Install && file.format == "XAPK" ->
+                    R.string.product_reading_details
                 (progress != null && !progress.confirmationDismissed) || page.requestedAction == ProductAction.Install ->
                     R.string.product_installing
                 page.inspecting && !installed -> R.string.product_reading_details
@@ -260,9 +265,16 @@ private fun ReviewActionButtons(
         }
         val sideBySide = maxWidth >= minimumRowWidth * LocalDensity.current.fontScale
         val openInRow = onOpen.takeIf { sideBySide }
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!sideBySide && onOpen != null) {
-                ProductButton(R.string.flow_review_open_app, enabled = secondaryEnabled, keepEnabledColors = installing, onClick = onOpen)
+        val openAbove = onOpen.takeUnless { sideBySide }
+        Column(
+            modifier = if (openAbove != null) Modifier.height(IntrinsicSize.Min) else Modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (openAbove != null) {
+                ProductButton(
+                    R.string.flow_review_open_app, Modifier.weight(1f), enabled = secondaryEnabled,
+                    keepEnabledColors = installing, onClick = openAbove,
+                )
             }
             if (sideBySide || onOpen != null) {
                 val reinstallWeight = when {
@@ -270,24 +282,24 @@ private fun ReviewActionButtons(
                     openInRow != null -> 2f
                     else -> 1.5f
                 }
+                val rowHeight = if (openAbove != null) Modifier.weight(1f) else Modifier.height(IntrinsicSize.Min)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().then(rowHeight),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ReviewOutlinedAction(
-                        label, Modifier.weight(reinstallWeight), enabled = enabled,
+                        label, Modifier.weight(reinstallWeight).fillMaxHeight(), enabled = enabled,
                         progressLabel = progressLabel, onClick = onPrimary,
                     )
                     if (onUninstall != null) {
                         ReviewOutlinedAction(
-                            uninstallLabel, Modifier.weight(1f), enabled = secondaryEnabled,
+                            uninstallLabel, Modifier.weight(1f).fillMaxHeight(), enabled = secondaryEnabled,
                             keepEnabledColors = installing, onClick = onUninstall,
                         )
                     }
                     if (openInRow != null) {
                         ProductButton(
-                            R.string.flow_review_open_app, Modifier.weight(1f), enabled = secondaryEnabled,
+                            R.string.flow_review_open_app, Modifier.weight(1f).fillMaxHeight(), enabled = secondaryEnabled,
                             keepEnabledColors = installing, onClick = openInRow,
                         )
                     }
@@ -321,9 +333,9 @@ private fun ReviewOutlinedAction(
             else -> it
         }
     }
-    OutlinedButton(
+    ProductOutlinedButton(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).productFocusRing(shape),
+        modifier = modifier.fillMaxWidth().heightIn(min = productButtonMinHeight).productFocusRing(shape),
         enabled = canClick,
         shape = shape,
         border = BorderStroke(1.dp, if (canClick || keepEnabledColors) colors.outline else colors.outlineVariant),
@@ -770,7 +782,7 @@ private fun FileLocationValue(
             title = { Text(locationLabel) },
             text = { SelectableDetailValue(value, TextAlign.Start, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = {
-                TextButton(
+                ProductTextButton(
                     onClick = {
                         scope.launch {
                             clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(locationLabel, value)))
@@ -781,7 +793,7 @@ private fun FileLocationValue(
                 ) { Text(stringResource(R.string.flow_review_copy_path)) }
             },
             dismissButton = {
-                TextButton(onClick = { showLocation = false }, modifier = Modifier.productFocusRing()) {
+                ProductTextButton(onClick = { showLocation = false }, modifier = Modifier.productFocusRing()) {
                     Text(stringResource(R.string.product_done))
                 }
             },
@@ -985,7 +997,7 @@ private fun ReviewWarning(@StringRes title: Int, @StringRes detail: Int, error: 
 
 @Composable
 private fun SecondaryAction(@StringRes label: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    TextButton(onClick, modifier.fillMaxWidth().productFocusRing().heightIn(min = 48.dp)) { Text(stringResource(label)) }
+    ProductTextButton(onClick, modifier.fillMaxWidth().productFocusRing().heightIn(min = 48.dp)) { Text(stringResource(label)) }
 }
 
 // Keep short status pages balanced while allowing all content to scroll on a short display.
@@ -1183,7 +1195,7 @@ internal fun ProductResultContent(result: ProductResult, onAction: (ProductActio
                             style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr))
                     }
                 }
-                TextButton(onClick = { onAction(ProductAction.CopyDiagnostic) }, modifier = Modifier.productFocusRing()) { Text(stringResource(R.string.product_copy_diagnostic)) }
+                ProductTextButton(onClick = { onAction(ProductAction.CopyDiagnostic) }, modifier = Modifier.productFocusRing()) { Text(stringResource(R.string.product_copy_diagnostic)) }
             }
         }
     }

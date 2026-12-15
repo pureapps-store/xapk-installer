@@ -1,5 +1,6 @@
 package app.pwhs.universalinstaller.state
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ContentResolver
 import android.content.Intent
@@ -76,6 +77,7 @@ import app.pwhs.universalinstaller.presentation.product.newestPackageFirst
 import app.pwhs.universalinstaller.presentation.product.ProductTheme
 import app.pwhs.universalinstaller.presentation.product.encodeHistoryIcon
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -94,6 +96,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.zip.ZipFile
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -150,7 +153,6 @@ internal class ProductViewModel @JvmOverloads constructor(
     val finishingUninstall = mutableFinishingUninstall.asStateFlow()
     private val picker = PackagePickerSession(app, viewModelScope)
     val pickerPage = picker.page
-    suspend fun folderFormats(id: String): List<String> = picker.folderFormats(id)
     private val mutableTheme = MutableStateFlow<ProductTheme?>(null)
     val theme = mutableTheme.asStateFlow()
     private val pendingEffects = Channel<ProductEffect>(Channel.BUFFERED)
@@ -189,7 +191,11 @@ internal class ProductViewModel @JvmOverloads constructor(
     private var preparingInstalledShare: Job? = null
     private var deviceScan: Job? = null
     private var scanningSharedStorage = false
-    private val devicePreviewDispatcher = Dispatchers.IO.limitedParallelism(2)
+    private val devicePreviewDispatcher = Dispatchers.IO.limitedParallelism(
+        if (app.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true ||
+            Runtime.getRuntime().availableProcessors() <= 4
+        ) 1 else 2,
+    )
     private var manualDeviceRefresh: ManualDeviceRefresh? = null
     private var completedDeviceRefreshes = 0
     private var newDeviceFileIds = emptySet<String>()
@@ -200,10 +206,12 @@ internal class ProductViewModel @JvmOverloads constructor(
     private var archiveSplitRequirementsIndexed = false
     private var installedPackages: Map<String, InstalledAppPreview>? = null
     private var launcherApps = emptyList<ProductFile>()
+    private var launcherScanLocales: String? = null
     private data class InstalledStorage(val summary: StorageSummary, val largest: ProductFile?)
     private var startupInstalledStorage: InstalledStorage? = null
     private var sessionObserver: Job? = null
     private var plan: PackagePlan? = null
+    private var installDeferredXapk: ((ProductReview, Boolean) -> Unit)? = null
     private data class CachedReview(val plan: PackagePlan, val fileId: String, val configuration: String)
     private val cachedReviews = linkedMapOf<Uri, CachedReview>()
     private var latestSources = emptyList<Uri>()
@@ -225,7 +233,7 @@ internal class ProductViewModel @JvmOverloads constructor(
     private val knownDocumentProviders = mutableMapOf<String, Boolean>()
 
     private val startup = viewModelScope.launch {
-        val homePreload = if (destination == Destination.Home) viewModelScope.async(Dispatchers.IO) {
+        val homePreload = if (destination == Destination.Home) viewModelScope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
             val checkActive = currentCoroutineContext()::ensureActive
             try {
                 readStartupInstalledStorage(checkActive)
@@ -249,8 +257,16 @@ internal class ProductViewModel @JvmOverloads constructor(
             refreshGrants()
             snapshot = journal.edit { state ->
                 val merged = state.consolidateFiles(::documentKey, persistedReadGrants)
+                val canReadSharedFiles = DevicePackageFiles.hasAccess(app)
                 merged.copy(files = merged.files.map { file ->
-                    if (file.sourceLabel != null) file else file.copy(sourceLabel = documentSourceLabel(file.uri.toUri()))
+                    val source = file.uri.toUri()
+                    val sharedFile = if (canReadSharedFiles && file.sharedFileUri == null &&
+                        (isMediaLocationSource(source) || source.authority == EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY)
+                    ) DevicePackageFiles.resolveDirectoryFile(app, source) else null
+                    file.copy(
+                        sourceLabel = file.sourceLabel ?: documentSourceLabel(source),
+                        sharedFileUri = sharedFile?.let { DevicePackageFiles.uri(app, it).toString() } ?: file.sharedFileUri,
+                    )
                 })
             }
             reconcileReadGrants()
@@ -321,8 +337,36 @@ internal class ProductViewModel @JvmOverloads constructor(
             picker.close()
             if (sources.size == 1) temporaryReadGrants.add(sources.single().toString())
             val selectedFrom = if (retryPicker) AnalyticsSource.RETRY else if (fromPicker) AnalyticsSource.DOCUMENT else source
-            inspect(sources, flags, relink, source = selectedFrom, sourceFormat = packageFormatFromMimeType(mimeType))
+            val sourceFormat = packageFormatFromMimeType(mimeType)
+            // File providers often report XAPK downloads as plain ZIP or octet-stream.
+            val xapkPreview = sources.singleOrNull()?.let { uri ->
+                withContext(Dispatchers.IO) { documentXapkPreview(uri, sourceFormat) }
+            }
+            inspect(sources, flags, relink, source = selectedFrom, sourceFormat = sourceFormat, initialReview = xapkPreview)
         }
+    }
+
+    /** Query the provider's file metadata without opening the archive contents. */
+    private fun documentXapkPreview(uri: Uri, format: String?): ProductReview? {
+        val (name, size) = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (!cursor.moveToFirst()) return@use null
+                    val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }
+                        ?.let { safeDisplayFileName(cursor.getString(it)) }
+                    val size = cursor.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !cursor.isNull(it) }
+                        ?.let { cursor.getLong(it).takeIf { bytes -> bytes >= 0L } }
+                    name to size
+                }
+        }.getOrNull() ?: (null to null)
+        if (format != "XAPK" && packageFileFormat(name ?: uri.lastPathSegment.orEmpty()) != "XAPK") return null
+        return ProductReview(
+            appLabel = name ?: app.getString(R.string.product_selected_package),
+            fileName = name.orEmpty(),
+            packageName = null,
+            format = "XAPK",
+            sizeBytes = size,
+        )
     }
 
     fun folderSelected(tree: Uri?, flags: Int) {
@@ -571,7 +615,7 @@ internal class ProductViewModel @JvmOverloads constructor(
                 startup.join()
                 if (ready && !busy && snapshot.active == null && !unknownSession) {
                     if (DevicePackageFiles.enabled) picker.openSharedStorage()
-                    else if (picker.hasTree) picker.open() else chooseFolder()
+                    else if (picker.hasTree) picker.openGrantedFolder() else chooseFolder()
                 }
             }
             is ProductAction.EnterDirectory -> picker.enterDirectory(action.id)
@@ -640,7 +684,14 @@ internal class ProductViewModel @JvmOverloads constructor(
             is ProductAction.DeleteFile -> deleteFile(action)
             is ProductAction.Retry -> retry(action.historyId)
             ProductAction.Install, ProductAction.OpenReviewedApp, ProductAction.UninstallReviewedApp -> requestReviewedAction(action)
-            ProductAction.InstallWithoutData -> startInstall(acceptIncompleteData = true)
+            ProductAction.InstallWithoutData -> {
+                val review = mutablePage.value as? ProductPage.Review
+                if (review?.awaitingXapkInstall == true && review.packageReview.assets == ProductAssets.Unsupported) {
+                    installDeferredXapk?.invoke(review.packageReview, true)
+                } else {
+                    startInstall(acceptIncompleteData = true)
+                }
+            }
             ProductAction.OpenFileLocation -> openReviewFileLocation()
             ProductAction.OpenSecuritySettings -> if (Build.VERSION.SDK_INT < 26 &&
                 (mutablePage.value as? ProductPage.Result)?.result?.problem == ProductProblem.LegacyBlocked
@@ -754,7 +805,10 @@ internal class ProductViewModel @JvmOverloads constructor(
         request: FileRequest = FileRequest.Review,
         initialReview: ProductReview? = null,
         alternateArchive: Boolean = false,
-    ) = inspect(listOf(uri), flags, relinkFileId, sourceLabel, restoringReview, source, request, initialReview, alternateArchive)
+        expectedSourceRevision: String? = null,
+        acceptIncompleteData: Boolean = false,
+    ) = inspect(listOf(uri), flags, relinkFileId, sourceLabel, restoringReview, source, request, initialReview,
+        alternateArchive, expectedSourceRevision = expectedSourceRevision, acceptIncompleteData = acceptIncompleteData)
 
     private fun inspect(
         sources: List<Uri>, flags: Int = 0, relinkFileId: String? = null, sourceLabel: String? = null,
@@ -764,19 +818,15 @@ internal class ProductViewModel @JvmOverloads constructor(
         initialReview: ProductReview? = null,
         alternateArchive: Boolean = false,
         sourceFormat: String? = null,
+        expectedSourceRevision: String? = null,
+        acceptIncompleteData: Boolean = false,
     ) {
         if (busy || snapshot.active != null || unknownSession) return
-        busy = true
         manualDeviceRefresh = null
         latestSources = sources
         val uri = sources.singleOrNull()
         val key = uri?.let { documentKey(it.toString()) }
         val previous = if (key == null) null else snapshot.files.firstOrNull { documentKey(it.uri) == key }
-        val recordInspection = !restoringReview
-        inspectionMeasurement = if (!recordInspection) null else analytics.consentEpoch()?.let {
-            InspectionMeasurement(it, source, SystemClock.elapsedRealtime())
-        }
-        if (recordInspection) analytics.track(AnalyticsEvent.INSPECTION_STARTED, AnalyticsScreen.INSPECTION, source = source)
         latestFileName = if (uri == null) app.getString(R.string.state_selected_apks, sources.size)
             else initialReview?.fileName ?: previous?.filename
         latestRecord = null
@@ -799,23 +849,66 @@ internal class ProductViewModel @JvmOverloads constructor(
             (preview.canShare || hasReadGrant(uri))
         val directory = if (uri != null && isMediaLocationSource(uri)) {
             previous?.archiveDetails?.location ?: sourceLabel?.takeIf { source == AnalyticsSource.FOLDER }
-        } else preview.fileLocation ?: uri?.let(::reviewFileDirectory)
+        } else previous?.archiveDetails?.location ?: preview.fileLocation ?: uri?.let(::reviewFileDirectory)
+        val reviewPreview = preview.copy(
+            canShare = canShare, systemApp = systemApp, fileLocation = directory,
+            canBrowseFileLocation = canBrowseFileLocation(uri, directory),
+        )
+        val isXapk = preview.format == "XAPK" || packageFileFormat(preview.fileName) == "XAPK"
+        val externalReview = request == FileRequest.Review &&
+            source in setOf(AnalyticsSource.OPEN_WITH, AnalyticsSource.SHARE)
+        if (request == FileRequest.Review && uri != null && isXapk && !externalReview) {
+            val oldPlan = plan
+            plan = null
+            val isAlternate = alternateArchive || (restoringReview && savedState.get<Boolean>(REVIEW_ALTERNATE_ARCHIVE) == true)
+            if (!restoringReview) clearReview()
+            inspectionMeasurement = null
+            val deferredReview = ProductPage.Review(reviewPreview.copy(format = "XAPK"), awaitingXapkInstall = true)
+            installDeferredXapk = { chosen, _ ->
+                inspect(uri, flags, relinkFileId, sourceLabel, source = source, request = FileRequest.Install,
+                    initialReview = chosen, alternateArchive = isAlternate)
+            }
+            mutablePage.value = deferredReview
+            viewModelScope.launch {
+                oldPlan?.let { discardUnlessCached(it) }
+                if (reviewPreview.canBrowseFileLocation) return@launch
+                val location = withContext(Dispatchers.IO) {
+                    DevicePackageFiles.resolveDirectoryFile(app, uri)?.parent ?: DevicePackageFiles.mediaDirectory(app, uri)
+                } ?: return@launch
+                if (mutablePage.value === deferredReview) {
+                    mutablePage.value = deferredReview.copy(packageReview = reviewPreview.copy(
+                        format = "XAPK", fileLocation = location, canBrowseFileLocation = canBrowseFileLocation(uri, location),
+                    ))
+                }
+            }
+            return
+        }
+        installDeferredXapk = null
+        busy = true
+        val recordInspection = !restoringReview
+        inspectionMeasurement = if (!recordInspection) null else analytics.consentEpoch()?.let {
+            InspectionMeasurement(it, source, SystemClock.elapsedRealtime())
+        }
+        if (recordInspection) analytics.track(AnalyticsEvent.INSPECTION_STARTED, AnalyticsScreen.INSPECTION, source = source)
         val splitConfiguration = splitConfiguration()
         val cached = uri?.let(cachedReviews::get)?.takeIf {
             request == FileRequest.Review && relinkFileId == null && previous != null && previous.id == it.fileId &&
                 !previous.needsReselection && it.configuration == splitConfiguration
         }
+        val savedXapk = previous?.xapkReview?.takeIf {
+            externalReview && relinkFileId == null && previous.format == PackageFormat.XAPK.name &&
+                it.configuration == splitConfiguration
+        }
         val pendingReview = ProductPage.Review(
-            preview.copy(canShare = canShare, systemApp = systemApp, fileLocation = directory,
-                canBrowseFileLocation = canBrowseFileLocation(uri, directory)),
+            reviewPreview,
             inspecting = true,
             requestedAction = ProductAction.Install.takeIf { request == FileRequest.Install },
-            canQueueInstall = initialReview != null && request == FileRequest.Review && !preview.installedFromPlayStore,
-            unpackingBundle = preview.format in packageBundleFormats || packageFileFormat(preview.fileName) in packageBundleFormats,
+            canQueueInstall = !externalReview && initialReview != null && request == FileRequest.Review &&
+                !preview.installedFromPlayStore,
+            unpackingBundle = savedXapk == null &&
+                (preview.format in packageBundleFormats || packageFileFormat(preview.fileName) in packageBundleFormats),
         )
         if (cached == null) mutablePage.value = pendingReview
-        val externalReview = initialReview == null && request == FileRequest.Review &&
-            source in setOf(AnalyticsSource.OPEN_WITH, AnalyticsSource.SHARE)
         if (externalReview) cancelDeviceScan()
         work = viewModelScope.launch {
             val oldPlan = plan
@@ -888,23 +981,57 @@ internal class ProductViewModel @JvmOverloads constructor(
                     deviceFiles[DevicePackageFiles.uri(app, localFile).toString()]?.let { indexedArchive = localFile to it }
                 }
                 val localBundle = localFile?.takeIf { packageFileFormat(it.name) in packageBundleFormats }
+                // Keep the original grant for opening and sharing, and record its exact shared-storage alias.
+                val sharedFile = localFile ?: uri?.takeIf(::hasReadGrant)?.let { document ->
+                    withContext(Dispatchers.IO) { DevicePackageFiles.resolveDirectoryFile(app, document) }
+                }
+                if (savedXapk != null && uri != null && previous.packageName != null && previous.versionCode != null &&
+                    hasReadGrant(uri) && inspector.sourceRevision(uri, localBundle) == savedXapk.sourceRevision
+                ) {
+                    takeReadGrant(uri, flags)
+                    val alias = findSharedFileAlias(uri, sharedFile, previous.filename, savedXapk.sourceRevision)
+                    if (alias != previous.sharedFileUri) {
+                        snapshot = journal.edit { state ->
+                            state.copy(files = state.files.map { if (it.id == previous.id) it.copy(sharedFileUri = alias) else it })
+                        }
+                    }
+                    latestFileName = previous.filename
+                    savedState[REVIEW_FILE] = previous.id
+                    installDeferredXapk = { chosen, withoutData ->
+                        inspect(uri, flags, sourceLabel = sourceLabel, source = source, request = FileRequest.Install,
+                            initialReview = chosen, expectedSourceRevision = savedXapk.sourceRevision,
+                            acceptIncompleteData = withoutData)
+                    }
+                    val stored = savedXapkDetails(previous, savedXapk)
+                    val problem = showReview(stored, uri, savedXapkInstalledRelation(previous, savedXapk), awaitingXapkInstall = true)
+                    if (recordInspection) recordInspectionEnd(
+                        if (problem == null) AnalyticsOutcome.READY else AnalyticsOutcome.BLOCKED,
+                        AnalyticsScreen.REVIEW, problem,
+                    )
+                    return@launch
+                }
+                if (savedXapk != null) mutablePage.value = pendingReview.copy(unpackingBundle = true)
                 if (preview.format in packageBundleFormats || localBundle != null) {
                     // Let the user-selected bundle use the storage bandwidth before background discovery.
                     cancelDeviceScan()
                 }
                 val sourceMetadata = uri?.let { document ->
-                    val onDevice = deviceFiles[document.toString()]
+                    val sharedUri = sharedFile?.let { DevicePackageFiles.uri(app, it).toString() }
+                    val onDevice = deviceFiles[sharedUri ?: document.toString()]
                     async(Dispatchers.IO) {
                         val dates = when {
                             onDevice != null -> onDevice.addedAtMillis to onDevice.modifiedAtMillis
                             DevicePackageFiles.owns(app, document) ->
                                 DevicePackageFiles.readDates(app, document, currentCoroutineContext()::ensureActive)
+                            sharedFile != null -> {
+                                val metadata = DevicePackageFiles.readFileMetadata(sharedFile)
+                                val dates = readDocumentDates(resolver, document)
+                                (dates.first ?: metadata.createdAtMillis) to metadata.modifiedAtMillis
+                            }
                             else -> readDocumentDates(resolver, document)
                         }
                         val details = onDevice?.archiveDetails ?: ArchiveDetails(
-                            localFile?.parent ?: document.takeIf(::hasReadGrant)
-                                ?.let { DevicePackageFiles.resolveDownloadDocument(app, it)?.parent }
-                                ?: DevicePackageFiles.mediaDirectory(app, document)
+                            sharedFile?.parent ?: DevicePackageFiles.mediaDirectory(app, document)
                                 ?: reviewFileDirectory(document)
                                 ?: sourceLabel?.takeIf { source == AnalyticsSource.FOLDER },
                             reviewBrowserUri(document)?.toString(),
@@ -968,6 +1095,10 @@ internal class ProductViewModel @JvmOverloads constructor(
                     minSdk = inspected.minSdk,
                     archiveDetails = archiveDetails,
                     versionCode = inspected.versionCode,
+                    sharedFileUri = findSharedFileAlias(uri, sharedFile, inspected.filename, inspected.sourceRevision),
+                    xapkReview = inspected.sourceRevision?.takeIf { inspected.format == PackageFormat.XAPK }?.let { revision ->
+                        SavedXapkReview(revision, splitConfiguration, inspected.label, inspected.obbCount > 0, inspected.signerHistory)
+                    },
                 )
                 val old = snapshot.files
                 snapshot = journal.edit { state ->
@@ -990,7 +1121,11 @@ internal class ProductViewModel @JvmOverloads constructor(
                 showReview(inspected, recordInspection = recordInspection)
                 val matchesInstalled = (mutablePage.value as? ProductPage.Review)?.packageReview?.hasMatchingInstall == true
                 actionAfterInspection = when {
-                    request == FileRequest.Install -> ProductAction.Install.takeIf { inspected.obbCount == 0 }
+                    request == FileRequest.Install -> ProductAction.Install.takeIf {
+                        (inspected.obbCount == 0 || acceptIncompleteData) &&
+                            (!isXapk || preview.packageName == null || preview.packageName == inspected.packageName) &&
+                            (expectedSourceRevision == null || expectedSourceRevision == inspected.sourceRevision)
+                    }
                     requested == ProductAction.Install -> requested.takeIf {
                         inspected.obbCount == 0 && (!preview.installedOnDevice || matchesInstalled)
                     }
@@ -1027,10 +1162,26 @@ internal class ProductViewModel @JvmOverloads constructor(
                 staged?.let { unconditionallyDiscard(it.operationId) }
             }
             if (actionAfterInspection == ProductAction.Install) {
-                startInstall(acceptIncompleteData = false)
+                startInstall(acceptIncompleteData)
             } else {
                 actionAfterInspection?.let(::requestReviewedAction)
             }
+        }
+    }
+
+    private suspend fun findSharedFileAlias(
+        source: Uri, sharedFile: File?, fileName: String, sourceRevision: String?,
+    ): String? {
+        if (DevicePackageFiles.owns(app, source)) return null
+        if (sharedFile != null) return DevicePackageFiles.uri(app, sharedFile).toString()
+        if (sourceRevision == null || !DevicePackageFiles.hasAccess(app)) return null
+        return withContext(Dispatchers.IO) {
+            val downloads = runCatching { DevicePackageFiles.primaryDownloads.canonicalFile }.getOrNull()
+                ?: return@withContext null
+            val candidate = DevicePackageFiles.uri(app, File(downloads, fileName))
+            val actual = DevicePackageFiles.resolve(app, candidate) ?: return@withContext null
+            // Opaque browser providers can expose the same file descriptor under a different URI.
+            candidate.toString().takeIf { inspector.sourceRevision(source, actual) == sourceRevision }
         }
     }
 
@@ -1064,64 +1215,88 @@ internal class ProductViewModel @JvmOverloads constructor(
         recordInspection: Boolean = false,
         installedRelation: InstalledRelation = inspected.installedRelation,
     ) {
-        val ownPackage = inspected.packageName == app.packageName
-        val ownReinstall = ownPackage && installedRelation == InstalledRelation.REINSTALL
-        val problem = when {
-            requiresPlaySelfUpdate(inspected.packageName) -> ProductProblem.PlaySelfUpdate
-            !ownPackage && installedRelation == InstalledRelation.SIGNATURE_CONFLICT -> ProductProblem.SignatureConflict
-            else -> null
-        }
-        if (recordInspection) recordInspectionEnd(if (problem == null) AnalyticsOutcome.READY else AnalyticsOutcome.BLOCKED,
-            AnalyticsScreen.REVIEW, problem, inspected)
-        val fileId = savedState.get<String>(REVIEW_FILE)
-        val selected = snapshot.files.find { it.id == fileId }
+        val selected = snapshot.files.find { it.id == savedState.get<String>(REVIEW_FILE) }
         val source = inspected.sources.singleOrNull()
-        val knownInstall = snapshot.knownAppInstall(inspected.packageName, inspected.signerFingerprints)
         val archiveDetails = selected?.archiveDetails ?: source?.let { deviceFiles[it.toString()]?.archiveDetails }
         val fileLocation = archiveDetails?.location ?: source?.let(::reviewFileDirectory)
             ?: selected?.sourceLabel?.takeUnless { source?.let(::isMediaLocationSource) == true }
+        val details = ProductReview(
+            appLabel = inspected.label, fileName = latestFileName ?: inspected.filename, packageName = inspected.packageName,
+            format = inspected.format.name.replace('_', ' '), sizeBytes = inspected.sourceBytes,
+            version = inspected.versionName ?: inspected.versionCode.toString(), minSdk = inspected.minSdk,
+            signerFingerprints = inspected.signerFingerprints, addedAtMillis = selected?.addedAtMillis,
+            modifiedAtMillis = selected?.modifiedAtMillis, fileLocation = fileLocation,
+            assets = if (inspected.obbCount > 0) ProductAssets.Unsupported else ProductAssets.None,
+        )
+        val problem = showReview(details, source, installedRelation)
+        if (recordInspection) recordInspectionEnd(if (problem == null) AnalyticsOutcome.READY else AnalyticsOutcome.BLOCKED,
+            AnalyticsScreen.REVIEW, problem, inspected)
+    }
+
+    private fun savedXapkDetails(file: SelectedFile, saved: SavedXapkReview) = ProductReview(
+        appLabel = saved.label, fileName = file.filename, packageName = file.packageName,
+        format = PackageFormat.XAPK.name, sizeBytes = file.bytes, version = file.version, minSdk = file.minSdk,
+        signerFingerprints = file.archiveDetails?.signerFingerprints.orEmpty(),
+        addedAtMillis = file.addedAtMillis, modifiedAtMillis = file.modifiedAtMillis,
+        fileLocation = file.archiveDetails?.location,
+        assets = if (saved.hasExpansion) ProductAssets.Unsupported else ProductAssets.None,
+    )
+
+    private fun savedXapkInstalledRelation(file: SelectedFile, saved: SavedXapkReview): InstalledRelation =
+        inspector.installedRelation(
+            requireNotNull(file.packageName), requireNotNull(file.versionCode),
+            file.archiveDetails?.signerFingerprints.orEmpty(), saved.signerHistory,
+        )
+
+    private fun showReview(
+        details: ProductReview,
+        source: Uri?,
+        installedRelation: InstalledRelation,
+        awaitingXapkInstall: Boolean = false,
+    ): ProductProblem? {
+        val packageName = requireNotNull(details.packageName)
+        val ownPackage = packageName == app.packageName
+        val ownReinstall = ownPackage && installedRelation == InstalledRelation.REINSTALL
+        val problem = when {
+            requiresPlaySelfUpdate(packageName) -> ProductProblem.PlaySelfUpdate
+            !ownPackage && installedRelation == InstalledRelation.SIGNATURE_CONFLICT -> ProductProblem.SignatureConflict
+            else -> null
+        }
+        val knownInstall = snapshot.knownAppInstall(packageName, details.signerFingerprints)
         val previousReview = when (val current = mutablePage.value) {
             is ProductPage.Review -> current.packageReview
             is ProductPage.Progress -> current.review
             else -> null
-        }?.takeIf { it.packageName == inspected.packageName }
-        val systemApp = previousReview?.systemApp == true || isInstalledSystemApp(inspected.packageName)
+        }?.takeIf { it.packageName == packageName }
+        val systemApp = previousReview?.systemApp == true || isInstalledSystemApp(packageName)
         val hasRelatedInstall = installedRelation in setOf(InstalledRelation.UPDATE, InstalledRelation.REINSTALL, InstalledRelation.DOWNGRADE)
         val relatedInstallSource = if (hasRelatedInstall) {
-            indexedInstallSource(inspected.packageName) ?: previousReview?.installSource
-                ?: readInstalledSource(inspected.packageName, systemApp)
+            indexedInstallSource(packageName) ?: previousReview?.installSource
+                ?: readInstalledSource(packageName, systemApp)
         } else null
         val matchesInstalledApp = if (ownPackage) ownReinstall else
             hasRelatedInstall && savedState.get<Boolean>(REVIEW_ALTERNATE_ARCHIVE) != true &&
             (relatedInstallSource != AppInstallSource.GooglePlay || installedRelation == InstalledRelation.REINSTALL)
         val installSource = relatedInstallSource.takeIf { matchesInstalledApp }
-        val installedPreview = if (matchesInstalledApp) installedPackages?.get(inspected.packageName) else null
+        val installedPreview = if (matchesInstalledApp) installedPackages?.get(packageName) else null
         val installedDetails = installedPreview?.details
         val previousInstalledReview = previousReview?.takeIf {
             matchesInstalledApp && (it.hasMatchingInstall || it.installedOnDevice)
         }
         val icon = installedPreview?.icon ?: previousInstalledReview?.icon
         val review = ProductPage.Review(
-            packageReview = ProductReview(
-                appLabel = inspected.label, fileName = latestFileName ?: inspected.filename, packageName = inspected.packageName,
-                format = inspected.format.name.replace('_', ' '), sizeBytes = inspected.sourceBytes,
-                version = inspected.versionName ?: inspected.versionCode.toString(), minSdk = inspected.minSdk,
-                signerFingerprints = inspected.signerFingerprints,
-                addedAtMillis = selected?.addedAtMillis,
-                modifiedAtMillis = selected?.modifiedAtMillis,
-                fileLocation = fileLocation,
-                canBrowseFileLocation = canBrowseFileLocation(source, fileLocation),
+            packageReview = details.copy(
+                canBrowseFileLocation = canBrowseFileLocation(source, details.fileLocation),
                 relation = if (matchesInstalledApp) ProductRelation.Update else ProductRelation.Unknown,
                 problem = problem,
-                assets = if (inspected.obbCount > 0) ProductAssets.Unsupported else ProductAssets.None,
                 icon = icon,
                 installedAppLabel = installedPreview?.label ?: previousInstalledReview?.installedAppLabel,
                 installSource = installSource,
                 installedBaseApkPath = if (installSource == AppInstallSource.GooglePlay) {
-                    previousReview?.installedBaseApkPath ?: installedBaseApkPath(inspected.packageName, installedDetails)
+                    previousReview?.installedBaseApkPath ?: installedBaseApkPath(packageName, installedDetails)
                 } else null,
                 installedMinSdk = installedDetails?.minSdk ?: previousInstalledReview?.installedMinSdk
-                    ?: knownInstall?.let { inspected.minSdk ?: it.minSdk },
+                    ?: knownInstall?.let { details.minSdk ?: it.minSdk },
                 firstInstalledAtMillis = listOfNotNull(
                     knownInstall?.firstInstalledAtMillis, installedDetails?.firstInstalledAtMillis,
                     previousInstalledReview?.firstInstalledAtMillis,
@@ -1132,6 +1307,7 @@ internal class ProductViewModel @JvmOverloads constructor(
                 canShare = !systemApp && source != null && hasReadGrant(source),
                 systemApp = systemApp,
             ),
+            awaitingXapkInstall = awaitingXapkInstall,
         )
         mutablePage.value = review
         val needsInstalledDetails = matchesInstalledApp &&
@@ -1140,30 +1316,31 @@ internal class ProductViewModel @JvmOverloads constructor(
         if (needsInstalledDetails || needsSavedDetails) {
             viewModelScope.launch {
                 val installed = if (needsInstalledDetails) withContext(Dispatchers.IO) {
-                    installedAppPreview(inspected.packageName)
+                    installedAppPreview(packageName)
                 } else null
                 if (mutablePage.value === review) {
-                    val fresh = installed?.withKnownDetails(installedPackages?.get(inspected.packageName))
-                    if (fresh != null) installedPackages = installedPackages.orEmpty() + (inspected.packageName to fresh)
-                    val details = fresh?.details
+                    val fresh = installed?.withKnownDetails(installedPackages?.get(packageName))
+                    if (fresh != null) installedPackages = installedPackages.orEmpty() + (packageName to fresh)
+                    val installedInfo = fresh?.details
                     val previous = review.packageReview
                     val updated = previous.copy(
                         icon = fresh?.icon ?: previous.icon,
                         installedAppLabel = fresh?.label ?: previous.installedAppLabel,
-                        installedMinSdk = details?.minSdk ?: previous.installedMinSdk,
+                        installedMinSdk = installedInfo?.minSdk ?: previous.installedMinSdk,
                         firstInstalledAtMillis = listOfNotNull(
-                            details?.firstInstalledAtMillis, previous.firstInstalledAtMillis,
+                            installedInfo?.firstInstalledAtMillis, previous.firstInstalledAtMillis,
                         ).minOrNull(),
-                        installedPermissions = details?.permissions ?: previous.installedPermissions,
+                        installedPermissions = installedInfo?.permissions ?: previous.installedPermissions,
                         canOpenApp = previous.canOpenApp || (previous.hasMatchingInstall && fresh?.canOpenApp == true),
                     )
                     mutablePage.value = review.copy(packageReview = updated)
                     if (matchesInstalledApp) rememberViewedInstall(KnownAppInstall(
-                        inspected.packageName, inspected.signerFingerprints, updated.installedMinSdk, updated.firstInstalledAtMillis,
+                        packageName, details.signerFingerprints, updated.installedMinSdk, updated.firstInstalledAtMillis,
                     ))
                 }
             }
         }
+        return problem
     }
 
     private fun requiresPlaySelfUpdate(packageName: String): Boolean =
@@ -1179,13 +1356,17 @@ internal class ProductViewModel @JvmOverloads constructor(
         if (picker.reopenContainingFolder(source)) return
         val location = details.fileLocation ?: return
         viewModelScope.launch {
-            val path = withContext(Dispatchers.IO) {
-                runCatching { DevicePackageFiles.directoryBreadcrumbs(app, location) }.getOrNull()
+            val (path, locatedFileId) = withContext(Dispatchers.IO) {
+                val file = runCatching { DevicePackageFiles.resolveDirectoryFile(app, source) }.getOrNull()
+                val breadcrumbs = runCatching {
+                    DevicePackageFiles.directoryBreadcrumbs(app, file?.parent ?: location)
+                }.getOrNull()
+                breadcrumbs to file?.let { DevicePackageFiles.uri(app, it).toString() }
             }
             if (latestSource != source || mutablePage.value !is ProductPage.Review || pickerPage.value != null ||
                 busy || snapshot.active != null || unknownSession
             ) return@launch
-            if (path != null) picker.openFileLocation(path) else emit(ProductEffect.FileLocationUnavailable)
+            if (path != null) picker.openFileLocation(path, locatedFileId) else emit(ProductEffect.FileLocationUnavailable)
         }
     }
 
@@ -1193,6 +1374,10 @@ internal class ProductViewModel @JvmOverloads constructor(
         val review = mutablePage.value as? ProductPage.Review ?: return
         if (action == ProductAction.UninstallReviewedApp && review.packageReview.systemApp) return
         if (action == ProductAction.Install && review.packageReview.installedOnly) return
+        if (review.awaitingXapkInstall && action == ProductAction.Install) {
+            if (review.packageReview.assets != ProductAssets.Unsupported) installDeferredXapk?.invoke(review.packageReview, false)
+            return
+        }
         if (review.inspecting) {
             if (review.requestedAction != null || snapshot.active != null || unknownSession) return
             if (action == ProductAction.Install) {
@@ -1228,13 +1413,24 @@ internal class ProductViewModel @JvmOverloads constructor(
             performInstalledAppAction(review.packageReview.packageName, effect)
             return
         }
-        val current = plan ?: return
-
-        when (val relation = inspector.installedRelation(current)) {
-            InstalledRelation.UPDATE, InstalledRelation.REINSTALL, InstalledRelation.DOWNGRADE ->
-                emit(effect(current.packageName))
-            InstalledRelation.UNKNOWN, InstalledRelation.SIGNATURE_CONFLICT ->
-                showReview(current, installedRelation = relation)
+        val current = plan
+        if (current != null) {
+            when (val relation = inspector.installedRelation(current)) {
+                InstalledRelation.UPDATE, InstalledRelation.REINSTALL, InstalledRelation.DOWNGRADE ->
+                    emit(effect(current.packageName))
+                InstalledRelation.UNKNOWN, InstalledRelation.SIGNATURE_CONFLICT ->
+                    showReview(current, installedRelation = relation)
+            }
+        } else if (review.awaitingXapkInstall) {
+            val selectedId = savedState.get<String>(REVIEW_FILE)
+            val selected = snapshot.files.firstOrNull { it.id == selectedId } ?: return
+            val saved = selected.xapkReview ?: return
+            when (val relation = savedXapkInstalledRelation(selected, saved)) {
+                InstalledRelation.UPDATE, InstalledRelation.REINSTALL, InstalledRelation.DOWNGRADE ->
+                    emit(effect(requireNotNull(selected.packageName)))
+                InstalledRelation.UNKNOWN, InstalledRelation.SIGNATURE_CONFLICT ->
+                    showReview(savedXapkDetails(selected, saved), latestSource, relation, awaitingXapkInstall = true)
+            }
         }
     }
 
@@ -1931,14 +2127,17 @@ internal class ProductViewModel @JvmOverloads constructor(
                 }
             }
         } else if (details.canShare) {
-            val source = if (page is ProductPage.Review && !page.inspecting) plan?.sources?.singleOrNull()
-                else latestSources.singleOrNull()
-            if (source != null) {
-                val extension = packageFileFormat(details.fileName)
-                val format = if (details.format == "APKS" && extension == "APK+") extension
-                    else details.format.ifBlank { extension.orEmpty() }
-                shareArchive(source, format, details.fileName, details.appLabel.takeIf { details.fileName.isNotBlank() })
+            val source = if (page is ProductPage.Review && !page.inspecting && !page.awaitingXapkInstall) {
+                plan?.sources?.singleOrNull()
+            } else latestSource
+            if (source == null) {
+                reportUnavailableShare()
+                return
             }
+            val extension = packageFileFormat(details.fileName)
+            val format = if (details.format == "APKS" && extension == "APK+") extension
+                else details.format.ifBlank { extension.orEmpty() }
+            shareArchive(source, format, details.fileName, details.appLabel.takeIf { details.fileName.isNotBlank() })
         }
     }
 
@@ -2016,7 +2215,7 @@ internal class ProductViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             try {
                 when (val result = withContext(Dispatchers.IO) { deletePackageFile(app, source, file, document) }) {
-                    is PackageFileDeletion.Deleted -> finishFileDeletion(file, result.sources)
+                    is PackageFileDeletion.Deleted -> finishFileDeletion(result.sources)
                     is PackageFileDeletion.NeedsGrant -> if (document == null) {
                         pendingFileDeletion = PendingFileDeletion(file, source, result.document)
                         emit(ProductEffect.GrantFileDeletion(result.document))
@@ -2029,18 +2228,20 @@ internal class ProductViewModel @JvmOverloads constructor(
         }
     }
 
-    private suspend fun finishFileDeletion(file: ProductFile, sources: Set<Uri>) {
+    private suspend fun finishFileDeletion(sources: Set<Uri>) {
         cancelDeviceScan()
         val removedUris = sources.mapTo(mutableSetOf(), Uri::toString)
         val removedKeys = removedUris.mapTo(mutableSetOf(), ::documentKey)
-        val removedReviews = cachedReviews.filterKeys { documentKey(it.toString()) in removedKeys }.values
+        val remembered = snapshot.files.filter { documentKey(it.uri) in removedKeys || it.sharedFileUri in removedUris }
+        val rememberedIds = remembered.mapTo(mutableSetOf(), SelectedFile::id)
+        val removedReviews = cachedReviews.filter { (uri, cached) ->
+            cached.fileId in rememberedIds || documentKey(uri.toString()) in removedKeys
+        }.values
         removedReviews.forEach { unconditionallyDiscard(it.plan.operationId) }
-        val remembered = snapshot.files.filter { documentKey(it.uri) in removedKeys }
         if (remembered.isNotEmpty()) {
-            val ids = remembered.mapTo(mutableSetOf(), SelectedFile::id)
-            snapshot = snapshot.copy(files = snapshot.files.filterNot { it.id in ids })
+            snapshot = snapshot.copy(files = snapshot.files.filterNot { it.id in rememberedIds })
             try {
-                snapshot = journal.edit { state -> state.copy(files = state.files.filterNot { it.id in ids }) }
+                snapshot = journal.edit { state -> state.copy(files = state.files.filterNot { it.id in rememberedIds }) }
             } catch (_: IOException) {
                 // The archive is already gone. Keep the current list in sync even if the journal write fails.
             }
@@ -2048,8 +2249,12 @@ internal class ProductViewModel @JvmOverloads constructor(
         }
         deviceFiles = deviceFiles - removedUris
         newDeviceFileIds = newDeviceFileIds - removedUris
+        when (savedState.get<String>(FEEDBACK)) {
+            app.getString(R.string.library_delete_file_failed),
+            app.getString(R.string.library_delete_file_pick_same) -> savedState.remove<String>(FEEDBACK)
+        }
         scanDeviceFiles()
-        setFeedback(R.string.library_delete_file_done, file.name)
+        refreshLibrary()
     }
 
     private fun back() {
@@ -2105,9 +2310,7 @@ internal class ProductViewModel @JvmOverloads constructor(
         route.add(Destination.Home)
         if (to != Destination.Home) route.add(to)
         saveRoute()
-        if (to.isLibrary || to == Destination.Home && DevicePackageFiles.hasAccess(app)) {
-            refreshDeviceFiles()
-        } else showDestination()
+        showNavigationDestination(to)
     }
 
     private fun navigate(to: Destination) {
@@ -2116,7 +2319,18 @@ internal class ProductViewModel @JvmOverloads constructor(
             route.add(to)
             saveRoute()
         }
-        if (to.isLibrary) refreshDeviceFiles() else showDestination()
+        showNavigationDestination(to)
+    }
+
+    private fun showNavigationDestination(to: Destination) {
+        if (to.isLibrary || to == Destination.Home) {
+            val hasDeviceAccess = DevicePackageFiles.hasAccess(app)
+            if (installedPackages == null ||
+                hasDeviceAccess && !initialAppsScanComplete ||
+                !hasDeviceAccess && scanningSharedStorage
+            ) scanDeviceFiles()
+        }
+        showDestination()
     }
 
     private fun refreshDeviceFiles(manual: Boolean = false) {
@@ -2174,10 +2388,12 @@ internal class ProductViewModel @JvmOverloads constructor(
             cancelDeviceScan()
             manualDeviceRefresh = ManualDeviceRefresh(TimeSource.Monotonic.markNow(), deviceFiles.keys)
         }
-        val savedPackages = snapshot.files.mapNotNull(::savedPackageName).toSet()
         if (deviceScan?.isActive != true) {
+            val savedPackages = snapshot.files.mapNotNull(::savedPackageName).toSet()
             val publishPartialResults = hasDeviceAccess && !initialAppsScanComplete
-            val previousLauncherApps = launcherApps.associateBy(ProductFile::packageName)
+            val locales = app.resources.configuration.locales.toLanguageTags()
+            val previousLauncherApps = launcherApps.takeIf { launcherScanLocales == locales }.orEmpty()
+                .associateBy(ProductFile::packageName)
             val previousFiles = deviceFiles
             val reuseArchiveMetadata = archiveSplitRequirementsIndexed
             val showSystemApps = snapshot.showSystemApps
@@ -2195,6 +2411,7 @@ internal class ProductViewModel @JvmOverloads constructor(
                         )
                         withContext(Dispatchers.Main) {
                             launcherApps = visibleApps
+                            launcherScanLocales = locales
                             installedPackages = installedPackages.orEmpty() + installed
                             startupInstalledStorage = null
                             refreshAppsAfterScan()
@@ -2210,11 +2427,12 @@ internal class ProductViewModel @JvmOverloads constructor(
                         for (file in batch) {
                             scope.ensureActive()
                             val name = safeDisplayFileName(file.name) ?: continue
-                            val modifiedAt = file.lastModified().takeIf { it > 0 }
-                            val addedAt = addedDates[file.path] ?: DevicePackageFiles.creationDate(file)
+                            val metadata = DevicePackageFiles.readFileMetadata(file)
+                            val modifiedAt = metadata.modifiedAtMillis
+                            val addedAt = addedDates[file.path] ?: metadata.createdAtMillis
                             val uri = DevicePackageFiles.uri(app, file)
                             val id = uri.toString()
-                            val bytes = file.length()
+                            val bytes = metadata.sizeBytes
                             val cached = previousFiles[id]?.takeIf {
                                 reuseArchiveMetadata && it.archiveDetails != null &&
                                     it.requiresAdditionalApks != null &&
@@ -2230,7 +2448,10 @@ internal class ProductViewModel @JvmOverloads constructor(
                                     modifiedAt ?: 0L, sourceLabel = safeDisplayFileName(file.parentFile?.name),
                                     discovered = true, addedAtMillis = addedAt, modifiedAtMillis = modifiedAt,
                                     archiveDetails = ArchiveDetails(safeDisplayFileName(file.parent), folder?.toString(), emptyList()),
-                                ).also { filesToInspect.add(file to it) }
+                                )
+                            }
+                            if (cached == null || (row.format == "APK" && !row.archiveIconChecked)) {
+                                filesToInspect.add(file to row)
                             }
                             discovered[id] = row
                         }
@@ -2250,12 +2471,23 @@ internal class ProductViewModel @JvmOverloads constructor(
                         val inspected = batch.map { (file, row) ->
                             async(devicePreviewDispatcher) {
                                 val previewScope = currentCoroutineContext()
-                                val preview = readDevicePackagePreview(file, app.cacheDir, previewScope::ensureActive)
-                                if (preview == null) row.copy(requiresAdditionalApks = false) else row.copy(
-                                    packageName = preview.packageName, version = preview.version, minSdk = preview.minSdk,
-                                    versionCode = preview.versionCode, requiresAdditionalApks = preview.requiresAdditionalApks,
-                                    archiveDetails = row.archiveDetails?.copy(signerFingerprints = preview.signerFingerprints),
-                                )
+                                val identified = if (row.requiresAdditionalApks != null) row else {
+                                    val preview = readDevicePackagePreview(file, app.cacheDir, previewScope::ensureActive)
+                                    if (preview == null) row.copy(requiresAdditionalApks = false) else row.copy(
+                                        packageName = preview.packageName, version = preview.version, minSdk = preview.minSdk,
+                                        versionCode = preview.versionCode, requiresAdditionalApks = preview.requiresAdditionalApks,
+                                        archiveDetails = row.archiveDetails?.copy(signerFingerprints = preview.signerFingerprints),
+                                    )
+                                }
+                                previewScope.ensureActive()
+                                if (identified.format == "APK" && !identified.archiveIconChecked) {
+                                    identified.copy(
+                                        archiveIcon = if (identified.packageName != null && identified.requiresAdditionalApks != true) {
+                                            loadArchiveIcon(file)
+                                        } else null,
+                                        archiveIconChecked = true,
+                                    )
+                                } else identified
                             }
                         }.awaitAll()
                         for (row in inspected) discovered[row.id] = row
@@ -2270,9 +2502,6 @@ internal class ProductViewModel @JvmOverloads constructor(
                         }
                     }
                     discovered to installed
-                }
-                if (hasDeviceAccess && DevicePackageFiles.hasAccess(app)) {
-                    appsIndex.save(DeviceAppsSnapshot(files.values.toList(), launcherApps, installed, archiveSplitRequirementsIndexed = true))
                 }
                 // Leave time to see the spinner move when a manual scan finishes quickly.
                 manualDeviceRefresh?.let { delay(600.milliseconds - it.startedAt.elapsedNow()) }
@@ -2289,9 +2518,13 @@ internal class ProductViewModel @JvmOverloads constructor(
                     newDeviceFileIds = newDeviceFileIds.intersect(deviceFiles.keys)
                 }
                 installedPackages = installed
-                deviceScan = null
                 manualDeviceRefresh = null
                 refreshAppsAfterScan()
+                // The index is optional. Show the completed scan before encoding and writing it.
+                if (hasDeviceAccess && stillHasDeviceAccess) {
+                    appsIndex.save(DeviceAppsSnapshot(files.values.toList(), launcherApps, installed, archiveSplitRequirementsIndexed = true))
+                }
+                deviceScan = null
             }
         }
     }
@@ -2365,15 +2598,18 @@ internal class ProductViewModel @JvmOverloads constructor(
                 val details = installedAppDetails(info, permissionLabels)
                 val firstInstalled = details.firstInstalledAtMillis
                 val lastUpdated = info.lastUpdateTime.takeIf { it > 0 }
-                val label = loadInstalledLabel(application) ?: application.packageName
-                val icon = previousApps[application.packageName]?.takeIf { it.modifiedAtMillis == lastUpdated }?.installedIcon
-                    ?: loadInstalledIcon(application)
+                val previous = previousApps[application.packageName]?.takeIf {
+                    lastUpdated != null && it.modifiedAtMillis == lastUpdated && it.addedAtMillis == firstInstalled
+                }
+                val label = previous?.installedAppLabel ?: loadInstalledLabel(application) ?: application.packageName
+                val icon = previous?.installedIcon ?: loadInstalledIcon(application)
+                val size = previous?.sizeBytes ?: installedAppSize(application)
                 val installSource = readInstalledSource(application.packageName, systemApp, info.lastUpdateTime)
                 installed[application.packageName] = InstalledAppPreview(
                     label, icon, canOpenApp = true, systemApp, details, installSource,
                 )
                 ProductFile(
-                    id = "installed:${application.packageName}", name = label, format = "", sizeBytes = installedAppSize(application),
+                    id = "installed:${application.packageName}", name = label, format = "", sizeBytes = size,
                     selectedAtMillis = firstInstalled ?: 0L, addedAtMillis = firstInstalled,
                     modifiedAtMillis = lastUpdated, packageName = application.packageName,
                     installed = true, installedIcon = icon, installedAppLabel = label, installedOnly = true,
@@ -2463,9 +2699,10 @@ internal class ProductViewModel @JvmOverloads constructor(
             val granted = flags?.getOrNull(index)?.let { it and PackageInfo.REQUESTED_PERMISSION_GRANTED != 0 }
             if (granted != true) return@mapIndexedNotNull null
             val displayName = safeDisplayFileName(name) ?: return@mapIndexedNotNull null
-            val label = labels.getOrPut(name) {
+            val label = if (name in labels) labels[name] else {
                 runCatching { manager.getPermissionInfo(name, 0).loadLabel(manager).toString() }
                     .getOrNull()?.let(::safeDisplayFileName)?.takeUnless { it == displayName }
+                    .also { labels[name] = it }
             }
             InstalledPermission(name = displayName, label = label, granted = granted)
         }.distinctBy(InstalledPermission::name).sortedBy(InstalledPermission::name)
@@ -2476,6 +2713,21 @@ internal class ProductViewModel @JvmOverloads constructor(
 
     private fun loadInstalledIcon(application: ApplicationInfo): ImageBitmap? = runCatching {
         application.loadIcon(app.packageManager).toBitmap(width = 96, height = 96).asImageBitmap()
+    }.getOrNull()
+
+    /** Use the selected archive's resources, even when another build of the app is installed. */
+    private fun loadArchiveIcon(file: File): ImageBitmap? = runCatching {
+        val resourcesSize = ZipFile(file).use { it.getEntry("resources.arsc")?.size } ?: return null
+        if (resourcesSize !in 1L..(32L * 1024 * 1024)) return null
+
+        val packages = app.packageManager
+        @Suppress("DEPRECATION")
+        val application = packages.getPackageArchiveInfo(file.absolutePath, 0)?.applicationInfo ?: return null
+        if (application.icon == 0) return null
+        application.sourceDir = file.absolutePath
+        application.publicSourceDir = file.absolutePath
+        packages.getResourcesForApplication(application).getDrawable(application.icon, null)
+            .toBitmap(width = 64, height = 64).asImageBitmap()
     }.getOrNull()
 
     private fun showDestination() {
@@ -2585,7 +2837,9 @@ internal class ProductViewModel @JvmOverloads constructor(
         val files = libraryFiles(snapshot.files, useDeviceIndex = initialAppsScanComplete)
         val installedByName = installedPackages
         val hideInstalled = snapshot.hideInstalledApps
-        val savedUris = snapshot.files.associate { it.id to it.uri }
+        val saved = snapshot.files.associateBy(SelectedFile::id)
+        val savedUris = saved.mapValues { (_, file) -> file.sharedFileUri ?: file.uri }
+        val knownDeviceFiles = mutableSetOf<String>()
         val splitConfiguration = splitConfiguration()
         val incompleteDocuments = listedDeviceFiles.values.asSequence()
             .filter { it.requiresAdditionalApks == true || it.splitFailureConfiguration == splitConfiguration }
@@ -2596,13 +2850,18 @@ internal class ProductViewModel @JvmOverloads constructor(
             }.toSet()
         val listed = files.mapNotNull { file ->
             if (incompleteDocuments.isNotEmpty() &&
-                savedUris[file.id]?.toUri()?.let(::externalStorageDocumentId) in incompleteDocuments
+                saved[file.id]?.uri?.toUri()?.let(::externalStorageDocumentId) in incompleteDocuments
             ) return@mapNotNull null
-            listedDeviceFiles[savedUris[file.id]]?.let { deviceFile ->
+            val sharedAlias = saved[file.id]?.sharedFileUri
+            val deviceFile = listedDeviceFiles[savedUris[file.id]]
+            val sharedSource = deviceFile?.id ?: sharedAlias?.takeIf { file.available }
+            if (sharedSource != null && !knownDeviceFiles.add(sharedSource)) return@mapNotNull null
+            deviceFile?.let {
                 if (!file.available) return@let deviceFile
                 val sameSnapshot = file.packageName == deviceFile.packageName && file.sizeBytes == deviceFile.sizeBytes &&
                     file.modifiedAtMillis == deviceFile.modifiedAtMillis
-                file.copy(format = deviceFile.format, sizeBytes = deviceFile.sizeBytes, listedOnDevice = true,
+                val row = if (sharedAlias != null) deviceFile else file
+                row.copy(format = deviceFile.format, sizeBytes = deviceFile.sizeBytes, listedOnDevice = true,
                     addedAtMillis = deviceFile.addedAtMillis,
                     modifiedAtMillis = deviceFile.modifiedAtMillis,
                     packageName = deviceFile.packageName ?: file.packageName,
@@ -2611,11 +2870,12 @@ internal class ProductViewModel @JvmOverloads constructor(
                     minSdk = deviceFile.minSdk ?: file.minSdk.takeIf { sameSnapshot },
                     requiresAdditionalApks = deviceFile.requiresAdditionalApks,
                     splitFailureConfiguration = deviceFile.splitFailureConfiguration,
+                    archiveIcon = deviceFile.archiveIcon,
+                    archiveIconChecked = deviceFile.archiveIconChecked,
                     archiveDetails = file.archiveDetails.takeIf { sameSnapshot } ?: deviceFile.archiveDetails)
             } ?: file
         }
-        val knownSources = savedUris.values.toHashSet()
-        val matching = (listed + listedDeviceFiles.values.filterNot { it.id in knownSources })
+        val matching = (listed + listedDeviceFiles.values.filterNot { it.id in knownDeviceFiles })
             .filter { it.available && it.requiresAdditionalApks != true && it.splitFailureConfiguration != splitConfiguration }
         val launchersByPackage = launcherApps.associateBy(ProductFile::packageName)
         val matchingInstalledVersions = matching.asSequence()
@@ -2628,7 +2888,8 @@ internal class ProductViewModel @JvmOverloads constructor(
             val sourceId = lastUpdate?.let { snapshot.completedInstall(packageName, it)?.operation?.fileId }
                 ?: return@mapNotNull null
             val sourceUri = savedUris[sourceId]
-            candidates.firstOrNull { it.id == sourceId || it.id == sourceUri }?.let { packageName to it }
+            candidates.firstOrNull { it.id == sourceId || (savedUris[it.id] ?: it.id) == sourceUri }
+                ?.let { packageName to it }
         }.toMap()
         val visibleArchives = matching.mapNotNull { file ->
             val packageName = file.packageName
@@ -2861,6 +3122,7 @@ internal class ProductViewModel @JvmOverloads constructor(
         (uri.toString() in temporaryReadGrants && hasReadGrant(uri))
 
     private fun clearReview() {
+        installDeferredXapk = null
         savedState.remove<String>(REVIEW_FILE)
         savedState.remove<Boolean>(REVIEW_ALTERNATE_ARCHIVE)
         savedState.remove<ArrayList<String>>(REVIEW_SET)

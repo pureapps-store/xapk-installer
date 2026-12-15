@@ -31,6 +31,17 @@ internal data class SelectedFile(
     val minSdk: Int? = null,
     val archiveDetails: ArchiveDetails? = null,
     val versionCode: Long? = null,
+    val xapkReview: SavedXapkReview? = null,
+    val sharedFileUri: String? = null,
+)
+
+@Serializable
+internal data class SavedXapkReview(
+    val sourceRevision: String,
+    val configuration: String,
+    val label: String,
+    val hasExpansion: Boolean,
+    val signerHistory: Set<String>,
 )
 
 @Serializable
