@@ -17,6 +17,10 @@
     <string name="device_access_refresh">تحديث ملفات الجهاز</string>
     <string name="device_access_empty">لم يتم العثور على ملفات حزم التطبيقات</string>
     <string name="local_privacy_heading">بيانات التطبيق على هذا الجهاز</string>
-    <string name="local_privacy_detail">عند السماح بالوصول إلى الملفات، يمكن للتطبيق تحديث القائمة عند تشغيله. يحفظ أسماء الملفات ومواقعها وأحجامها وتواريخها وتفاصيل التطبيقات على جهازك دون رفع القائمة. تبقى آخر قائمة محفوظة بين مرات التشغيل وتتحدث عند الفحص. بعد إلغاء إذن الملفات، افتح التطبيق لمسح فهرس الفحص. لمسح كل البيانات المحلية بما فيها السجل، امسح مساحة تخزين التطبيق من إعدادات أندرويد.</string>
-    <string name="website_privacy">سياسة خصوصية الموقع</string>
+    <string name="local_privacy_saved_heading">ما يبقى على هذا الجهاز</string>
+    <string name="local_privacy_saved_detail">يحفظ PureApps APK Installer أسماء ملفات الحزم ومواقعها وأحجامها وتواريخها، بالإضافة إلى تفاصيل التطبيقات وسجل التثبيت. تبقى قائمة ملفاتك وسجل التثبيت على هذا الجهاز.</string>
+    <string name="local_privacy_access_heading">كيفية استخدام إذن الملفات</string>
+    <string name="local_privacy_access_detail">عند السماح بالوصول إلى الملفات، يحدّث PureApps APK Installer قائمة ملفات APK والحزم عند فتح التطبيق. لحذف قائمة الفحص المحفوظة، أوقف إذن الوصول إلى الملفات في إعدادات Android ثم أعد فتح التطبيق.</string>
+    <string name="local_privacy_clear_heading">كيفية مسح بيانات التطبيق</string>
+    <string name="local_privacy_clear_detail">افتح PureApps APK Installer في إعدادات تطبيقات Android واختر مسح مساحة التخزين. يؤدي ذلك إلى إعادة ضبط الإعدادات ومسح سجل التثبيت. تبقى الحزم التي نزّلتها والتطبيقات المثبتة على الجهاز.</string>
 </resources>

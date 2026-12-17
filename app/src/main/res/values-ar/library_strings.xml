@@ -11,7 +11,7 @@
     <string name="library_empty_files">ستظهر هنا الملفات التي تراجعها.</string>
     <string name="library_no_installed_apps">لم يتم العثور على تطبيقات مثبّتة</string>
     <string name="library_no_installed_apps_hint">ستظهر هنا التطبيقات المتاحة على هذا الجهاز.</string>
-    <string name="library_empty_history">ستظهر هنا عمليات التثبيت والإزالة التي تتم عبر PureApps Installer.</string>
+    <string name="library_empty_history">ستظهر هنا عمليات التثبيت والإزالة التي تتم عبر PureApps APK Installer.</string>
     <string name="library_no_recent_files">لا توجد ملفات حديثة</string>
     <string name="library_installed_apps_hidden">التطبيقات المثبّتة مخفية</string>
     <string name="library_show_installed_apps_hint">فعّل خيار «إظهار التطبيقات المثبّتة» في الإعدادات.</string>
@@ -21,6 +21,7 @@
     <string name="library_find_file">تحديد موقع الملف</string>
     <string name="library_new_file">جديد</string>
     <string name="library_system_app">النظام</string>
+    <string name="library_installed_version">مثبّت</string>
     <string name="library_older_version">إصدار قديم</string>
     <string name="library_newer_version">أحدث</string>
     <string name="library_delete_file">حذف الملف</string>
@@ -39,8 +40,8 @@
     <string name="library_help_permission_title">كيف أسمح بالتثبيت؟</string>
     <string name="library_help_access_title">لماذا يتعذّر فتح الملف مجددًا؟</string>
     <string name="library_help_access">إذا تغيّر مكان الملف أو انتهى إذن الوصول، فاضغط على «اختيار ملف» وحدّده من جديد. إذا كان الملف في التخزين السحابي، فتأكد أولًا من أنه يفتح في تطبيق التخزين.</string>
-    <string name="library_help_picker_title">ماذا أفعل إذا لم يظهر PureApps Installer في مدير الملفات؟</string>
-    <string name="library_help_picker">افتح «تصفّح المجلدات» في PureApps Installer واختر الحزمة. تتعامل بعض تطبيقات إدارة الملفات مع XAPK وتنسيقات الحزم الأخرى على أنها أرشيفات ZIP عادية.</string>
+    <string name="library_help_picker_title">ماذا أفعل إذا لم يظهر PureApps APK Installer في مدير الملفات؟</string>
+    <string name="library_help_picker">افتح «تصفّح المجلدات» في PureApps APK Installer واختر الحزمة. تتعامل بعض تطبيقات إدارة الملفات مع XAPK وتنسيقات الحزم الأخرى على أنها أرشيفات ZIP عادية.</string>
     <string name="library_help_history_title">ماذا يحدث عند مسح قائمتي؟</string>
     <string name="library_help_history">تُحفظ قائمتا «التطبيقات» و«السجل» على جهازك. تؤدي إزالة ملف من القائمة إلى حذف اختصاره، بينما يؤدي مسح السجل إلى حذف سجلات التثبيت والإزالة. تبقى ملفاتك الأصلية وتطبيقاتك المثبّتة في مكانها.</string>
     <string name="library_license_components">المكوّنات</string>

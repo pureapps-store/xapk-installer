@@ -25,6 +25,7 @@ internal data class AnalyticsParticipation(
     val epoch: Long = 0,
     val opened: Boolean = false,
     val activated: Boolean = false,
+    val promptAnswered: Boolean = false,
 )
 
 /** Best-effort delivery with no disk queue. Participation markers always stay on the device. */
@@ -41,6 +42,10 @@ internal class ProductAnalytics internal constructor(
     private var participation = initial
     private val consent = MutableStateFlow(available && initial.destination == destination)
     val enabled: StateFlow<Boolean> = consent.asStateFlow()
+    private val prompt = MutableStateFlow(
+        available && !initial.promptAnswered && initial.destination == null && initial.epoch == 0L,
+    )
+    val shouldPromptOnLaunch: StateFlow<Boolean> = prompt.asStateFlow()
 
     private val worker = ThreadPoolExecutor(
         0, 1, 15, TimeUnit.SECONDS, ArrayBlockingQueue(32),
@@ -51,13 +56,14 @@ internal class ProductAnalytics internal constructor(
 
     init {
         if (initial.destination != null && !consent.value) {
-            save(AnalyticsParticipation(epoch = initial.epoch + 1))
+            save(AnalyticsParticipation(epoch = initial.epoch + 1, promptAnswered = true))
         }
     }
 
     private fun save(state: AnalyticsParticipation) {
         persist(state)
         participation = state
+        if (state.promptAnswered) prompt.value = false
     }
 
     /** Never sent to Plausible. Rejects operations that predate the current participation choice. */
@@ -66,8 +72,12 @@ internal class ProductAnalytics internal constructor(
 
     fun setEnabled(value: Boolean) {
         val cancel = synchronized(this) {
-            if (!available || consent.value == value) return
-            save(AnalyticsParticipation(destination.takeIf { value }, participation.epoch + 1))
+            if (!available) return
+            if (consent.value == value) {
+                if (!participation.promptAnswered) save(participation.copy(promptAnswered = true))
+                return
+            }
+            save(AnalyticsParticipation(destination.takeIf { value }, participation.epoch + 1, promptAnswered = true))
             consent.value = value
             worker.queue.clear()
             active.also { active = null }
@@ -192,6 +202,7 @@ internal class ProductAnalytics internal constructor(
                     preferences.getLong("epoch", 0),
                     preferences.getBoolean("opened", false),
                     preferences.getBoolean("activated", false),
+                    preferences.getBoolean("prompt_answered", false),
                 ),
                 persist = { state ->
                     preferences.edit()
@@ -199,6 +210,7 @@ internal class ProductAnalytics internal constructor(
                         .putLong("epoch", state.epoch)
                         .putBoolean("opened", state.opened)
                         .putBoolean("activated", state.activated)
+                        .putBoolean("prompt_answered", state.promptAnswered)
                         .apply()
                 },
                 openConnection = { URL(endpoint).openConnection() as HttpsURLConnection },

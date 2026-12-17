@@ -26,12 +26,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -54,7 +59,10 @@ internal fun ProductRatingDialog(onDismiss: () -> Unit, onRateOnPlayStore: () ->
     var score by rememberSaveable { mutableIntStateOf(0) }
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
+    val tv = LocalConfiguration.current.isTvMode()
+    val fifthStarFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        LaunchedEffect(Unit) { if (tv) fifthStarFocus.requestFocus() }
         BoxWithConstraints(
             Modifier.safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
@@ -93,7 +101,9 @@ internal fun ProductRatingDialog(onDismiss: () -> Unit, onRateOnPlayStore: () ->
                         for (value in 1..5) {
                             val label = pluralStringResource(R.plurals.product_rating_star_count, value, value)
                             Box(
-                                Modifier.weight(1f).heightIn(min = 48.dp).productFocusRing(CircleShape)
+                                Modifier.weight(1f).heightIn(min = 48.dp)
+                                    .then(if (tv && value == 5) Modifier.focusRequester(fifthStarFocus) else Modifier)
+                                    .productFocusRing(CircleShape)
                                     .selectable(selected = value == score, role = Role.RadioButton, onClick = { score = value })
                                     .semantics { contentDescription = label },
                                 contentAlignment = Alignment.Center,
@@ -105,10 +115,6 @@ internal fun ProductRatingDialog(onDismiss: () -> Unit, onRateOnPlayStore: () ->
                             }
                         }
                     }
-                    Text(
-                        stringResource(R.string.product_rating_help), color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-                    )
                     ProductButton(R.string.product_rating_submit, enabled = score in 1..5) {
                         // Private, device-local feedback until a feedback service is configured.
                         // Never pre-screen or redirect users based on their rating.

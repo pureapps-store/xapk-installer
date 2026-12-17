@@ -24,11 +24,10 @@
     <string name="product_settings">Settings</string>
     <string name="product_rate_us">Rate us</string>
     <string name="product_view_play_store">View on Play Store</string>
-    <string name="product_rate_title">Rate PureApps Installer</string>
-    <string name="product_rate_message">Share your experience on Google Play. Your rating helps us improve PureApps Installer.</string>
+    <string name="product_rate_title">Rate PureApps APK Installer</string>
+    <string name="product_rate_message">Share your experience on Google Play. Your rating helps us improve PureApps APK Installer.</string>
     <string name="product_rating_close">Close rating</string>
     <string name="product_rating_question">How has your experience been?</string>
-    <string name="product_rating_help">Continue to Google Play to leave your rating.</string>
     <string name="product_rating_submit">Submit feedback</string>
     <plurals name="product_rating_star_count">
         <item quantity="one">%1$d star</item>
@@ -66,7 +65,7 @@
     <string name="product_assets_included">This package includes extra app data.</string>
     <string name="product_assets_unsupported_title">Extra app data will be left out</string>
     <string name="product_assets_consent">I want to install without the extra app data</string>
-    <string name="product_install_permission_title">Allow installs from PureApps Installer</string>
+    <string name="product_install_permission_title">Allow installs from PureApps APK Installer</string>
     <string name="product_file_name">Source file</string>
     <string name="product_package_id">Package ID</string>
     <string name="product_certificate_fingerprint">Certificate SHA-256</string>
@@ -84,7 +83,7 @@
     <string name="product_problem_unreadable">Can’t open this file</string>
     <string name="product_problem_unreadable_detail">Choose it again from your files.</string>
     <string name="product_problem_invalid">Package check failed</string>
-    <string name="product_problem_invalid_detail">PureApps Installer couldn’t verify the app files in this package. Choose a complete copy from the app’s original source.</string>
+    <string name="product_problem_invalid_detail">PureApps APK Installer couldn’t verify the app files in this package. Choose a complete copy from the app’s original source.</string>
     <string name="product_problem_splits">This package is missing app files</string>
     <string name="product_problem_splits_detail">Choose a complete package, or select the base APK and its matching parts together.</string>
     <string name="product_problem_abi">This build needs a different processor</string>
@@ -100,7 +99,7 @@
     <string name="product_problem_signer">This update doesn’t match the installed app</string>
     <string name="product_problem_signer_detail">Get the update from the original source.</string>
     <string name="product_problem_play_self_update">Update through Google Play</string>
-    <string name="product_problem_play_self_update_detail">Manage updates for PureApps Installer in Google Play.</string>
+    <string name="product_problem_play_self_update_detail">Manage updates for PureApps APK Installer in Google Play.</string>
     <string name="product_problem_blocked">Android blocked the installation</string>
     <string name="product_problem_blocked_detail">Check your device settings or contact your device administrator.</string>
     <string name="product_problem_assets">Extra app data was left out</string>
@@ -126,7 +125,7 @@
     <string name="product_sort_size">Largest first</string>
     <string name="product_clear_history">Clear history</string>
     <string name="product_clear_history_title">Clear history?</string>
-    <string name="product_clear_history_detail">This removes installation and uninstall records from PureApps Installer. Your source files and installed apps stay on your device.</string>
+    <string name="product_clear_history_detail">This removes installation and uninstall records from PureApps APK Installer. Your source files and installed apps stay on your device.</string>
     <string name="product_settings_appearance">Appearance</string>
     <string name="product_theme_light">Light</string>
     <string name="product_theme_dark">Dark</string>
@@ -138,6 +137,7 @@
     <string name="product_terms">Terms of Service</string>
     <string name="product_terms_back">Back, opens pureapps.com in your browser</string>
     <string name="product_terms_load_failed">Couldn’t load the Terms of Service.</string>
+    <string name="product_privacy_load_failed">Couldn’t load the privacy policy.</string>
     <string name="product_source">Corresponding source</string>
     <string name="product_support">Contact support</string>
     <string name="product_help_formats_title">Which files can I install?</string>

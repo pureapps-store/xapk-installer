@@ -3,4 +3,7 @@
     <string name="product_diagnostic_label">تفاصيل تشخيص التثبيت</string>
     <string name="product_selected_file">ملف التطبيق المحدّد</string>
     <string name="product_share_chooser">مشاركة ملف التطبيق</string>
+    <string name="product_file_access_manual">ابحث عن الوصول إلى كل الملفات ضمن الأذونات أو الوصول الخاص للتطبيقات في إعدادات أندرويد.</string>
+    <string name="product_tv_file_access_manual">مرّر لأسفل إلى الأذونات، وافتح الملفات والوسائط، ثم اختر السماح طوال الوقت.</string>
+    <string name="product_tv_picker_unavailable">لا يتوفر منتقي ملفات. افتح ملف APK أو XAPK من مدير الملفات في التلفاز.</string>
 </resources>

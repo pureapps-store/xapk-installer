@@ -17,9 +17,12 @@ import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.stopScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,6 +31,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -90,6 +95,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
@@ -442,7 +448,7 @@ private fun AppsFileList(
                 LazyColumn(
                     state = listState,
                     userScrollEnabled = !page.showsLoadingIndicator,
-                    modifier = Modifier.fillMaxWidth().weight(1f).appsScrollbar(listState),
+                    modifier = Modifier.fillMaxWidth().weight(1f).productScrollbar(listState),
                     contentPadding = PaddingValues(
                         start = 12.dp, end = 12.dp, top = emptyStateInset,
                         bottom = if (centerEmptyState) emptyStateInset else listInset,
@@ -498,7 +504,7 @@ private fun AppsFileList(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             if (showGlyph) {
-                                val icon = if (page.tab == ProductTab.Apks) selected.archiveIcon.takeIf { selected.format == "APK" }
+                                val icon = if (page.tab == ProductTab.Apks) selected.archivesTabIcon
                                     else selected.installedIcon
                                 FileGlyph(selected.format, installedIcon = icon)
                             }
@@ -577,12 +583,12 @@ private fun AppsFileList(
 }
 
 @Composable
-private fun Modifier.appsScrollbar(list: LazyListState): Modifier {
-    val scrolling = list.isScrollInProgress
+internal fun Modifier.productScrollbar(scroll: ScrollableState): Modifier {
+    val scrolling = scroll.isScrollInProgress
     val opacity = animateFloatAsState(
         targetValue = if (scrolling) 1f else 0f,
         animationSpec = if (scrolling) snap() else tween(durationMillis = 180, delayMillis = 450),
-        label = "Apps scrollbar",
+        label = "Vertical scrollbar",
     )
     val color = MaterialTheme.colorScheme.onSurfaceVariant
     return drawWithCache {
@@ -596,7 +602,7 @@ private fun Modifier.appsScrollbar(list: LazyListState): Modifier {
             drawContent()
             val alpha = opacity.value
             if (alpha == 0f || trackHeight <= 0f) return@onDrawWithContent
-            val indicator = list.scrollIndicatorState ?: return@onDrawWithContent
+            val indicator = scroll.scrollIndicatorState ?: return@onDrawWithContent
             val content = indicator.contentSize
             val viewport = indicator.viewportSize
             val offset = indicator.scrollOffset
@@ -605,8 +611,8 @@ private fun Modifier.appsScrollbar(list: LazyListState): Modifier {
             }
             val thumbHeight = (trackHeight * (viewport.toFloat() / content)).coerceIn(minThumbHeight, trackHeight)
             val position = when {
-                !list.canScrollBackward -> 0f
-                !list.canScrollForward -> 1f
+                !scroll.canScrollBackward -> 0f
+                !scroll.canScrollForward -> 1f
                 else -> (offset.toFloat() / (content - viewport)).coerceIn(0f, 1f)
             }
             drawRoundRect(
@@ -621,32 +627,59 @@ private fun Modifier.appsScrollbar(list: LazyListState): Modifier {
 }
 
 @Composable
-private fun AppsPermissions(page: ProductPage.Files, onAction: (ProductAction) -> Unit) {
+internal fun AppsPermissions(
+    page: ProductPage.Files,
+    onAction: (ProductAction) -> Unit,
+    entryButtonModifier: Modifier = Modifier,
+    actionButtonModifier: (ProductAction) -> Modifier = { Modifier },
+    sideBySide: Boolean = false,
+) {
     val showFileAccess = page.deviceAccess != DeviceAccess.Unavailable
     val filesDescription = stringResource(R.string.device_access_explanation)
     val installDescription = stringResource(R.string.install_access_explanation)
     val cardPadding = 16.dp
     val checkGap = 12.dp
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ProductHeading(stringResource(R.string.apps_permissions_title))
-        if (showFileAccess) {
-            AppsPermissionOption(
-                R.string.device_access_title, filesDescription, R.string.device_access_grant,
-                cardPadding, checkGap, granted = !page.needsPermissions,
-                onGrant = { onAction(ProductAction.RequestDeviceAccess) },
-            )
-        }
+    val fileAccess: @Composable (Modifier) -> Unit = { modifier ->
+        AppsPermissionOption(
+            R.string.device_access_title, filesDescription, R.string.device_access_grant,
+            cardPadding, checkGap, granted = !page.needsPermissions, modifier = modifier,
+            buttonModifier = actionButtonModifier(ProductAction.RequestDeviceAccess)
+                .then(if (page.needsPermissions) entryButtonModifier else Modifier),
+            onGrant = { onAction(ProductAction.RequestDeviceAccess) },
+        )
+    }
+    val installAccess: @Composable (Modifier) -> Unit = { modifier ->
         AppsPermissionOption(
             R.string.install_access_title, installDescription, R.string.install_access_grant,
-            cardPadding, checkGap, granted = page.installAccessGranted,
+            cardPadding, checkGap, granted = page.installAccessGranted, modifier = modifier,
+            buttonModifier = actionButtonModifier(ProductAction.RequestInstallAccess)
+                .then(if (!page.needsPermissions && !page.installAccessGranted) entryButtonModifier else Modifier),
             onGrant = { onAction(ProductAction.RequestInstallAccess) },
         )
-        val steps = if (showFileAccess) listOf(!page.needsPermissions, page.installAccessGranted)
-            else listOf(page.installAccessGranted)
-        AppsPermissionStepper(steps)
-        val showLabel = if (page.tab == ProductTab.Apks) R.string.apps_show_apks else R.string.apps_show_apps
-        ProductButton(showLabel, enabled = page.permissionsGranted) {
-            onAction(ProductAction.ShowAppsAfterPermissions)
+    }
+    val footerSpacing = if (sideBySide) 24.dp else 0.dp
+    Column(Modifier.fillMaxWidth().padding(bottom = footerSpacing), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        ProductHeading(stringResource(R.string.apps_permissions_title))
+        if (sideBySide && showFileAccess) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                fileAccess(Modifier.weight(1f).fillMaxHeight())
+                installAccess(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            if (showFileAccess) fileAccess(Modifier)
+            installAccess(Modifier)
+        }
+        Column(Modifier.fillMaxWidth().padding(top = footerSpacing), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            val steps = if (showFileAccess) listOf(!page.needsPermissions, page.installAccessGranted)
+                else listOf(page.installAccessGranted)
+            AppsPermissionStepper(steps)
+            val showLabel = if (page.tab == ProductTab.Apks) R.string.apps_show_apks else R.string.apps_show_apps
+            val showButtonModifier = if (sideBySide) Modifier.align(Alignment.CenterHorizontally).widthIn(max = 300.dp) else Modifier
+            ProductButton(showLabel, modifier = showButtonModifier.then(actionButtonModifier(ProductAction.ShowAppsAfterPermissions))
+                .then(if (page.permissionsGranted) entryButtonModifier else Modifier),
+                enabled = page.permissionsGranted) {
+                onAction(ProductAction.ShowAppsAfterPermissions)
+            }
         }
     }
 }
@@ -709,11 +742,13 @@ private fun AppsPermissionOption(
     cardPadding: Dp,
     checkGap: Dp,
     granted: Boolean,
+    modifier: Modifier,
+    buttonModifier: Modifier,
     onGrant: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        Modifier.fillMaxWidth(),
+        modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = colors.surfaceContainerLow,
         border = BorderStroke(1.dp, colors.outlineVariant),
@@ -741,11 +776,16 @@ private fun AppsPermissionOption(
                     )
                 }
             }
-            ProductButton(
-                label = if (granted) R.string.apps_permission_allowed else button,
-                enabled = !granted,
-                onClick = onGrant,
-            )
+            if (LocalConfiguration.current.isTvMode() && !granted) {
+                TvButton(button, buttonModifier.fillMaxWidth(), filled = true, onClick = onGrant)
+            } else {
+                ProductButton(
+                    label = if (granted) R.string.apps_permission_allowed else button,
+                    modifier = buttonModifier,
+                    enabled = !granted,
+                    onClick = onGrant,
+                )
+            }
         }
     }
 }
@@ -844,6 +884,17 @@ private fun FileGlyph(format: String, selected: Boolean = false, installedIcon: 
     }
 }
 
+private val ProductFile.matchesInstalledArchive: Boolean
+    get() = available && !installedOnly &&
+        (isInstalledVersion || (versionCode != null && versionCode == installedVersionCode))
+
+private val ProductFile.archivesTabIcon: ImageBitmap?
+    get() = when (format) {
+        "APK" -> archiveIcon
+        "XAPK" -> installedIcon.takeIf { matchesInstalledArchive }
+        else -> null
+    }
+
 @Composable
 internal fun ProductFileRow(
     file: ProductFile,
@@ -881,9 +932,10 @@ internal fun ProductFileRow(
                 !inFilesPage -> null
                 file.isOlderVersion -> R.string.library_older_version
                 file.isNewerVersion -> R.string.library_newer_version
+                archivesTab && file.matchesInstalledArchive -> R.string.library_installed_version
                 else -> null
             },
-            installedIcon = if (archivesTab) file.archiveIcon.takeIf { file.format == "APK" }
+            installedIcon = if (archivesTab) file.archivesTabIcon
                 else file.installedIcon.takeIf { showInstalledIdentity },
             singleLineFilename = inFilesPage && !showInstalledIdentity,
             appLabel = inFilesPage && showInstalledIdentity,
@@ -917,33 +969,45 @@ private fun DestructiveActionMenu(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.large
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val background = if (pressed) colors.onSurface.copy(alpha = ProductPressedAlpha).compositeOver(colors.surface)
+        else colors.surface
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        modifier = Modifier.widthIn(min = 164.dp, max = 220.dp),
+        // Put feedback outside the menu's built-in padding so it covers the whole card.
+        modifier = Modifier.widthIn(min = 164.dp, max = 220.dp)
+            .productFocusRing(shape)
+            .clickable(
+                interactionSource = interactions,
+                indication = null,
+                enabled = expanded,
+                role = Role.Button,
+                onClick = {
+                    onDismiss()
+                    onClick()
+                },
+            ),
         offset = DpOffset(8.dp, 4.dp),
-        shape = MaterialTheme.shapes.large,
-        containerColor = colors.surface,
+        shape = shape,
+        containerColor = background,
         shadowElevation = 6.dp,
         border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
-        DropdownMenuItem(
-            text = {
-                Text(stringResource(label), style = MaterialTheme.typography.titleSmall, color = colors.error)
-            },
-            leadingIcon = {
-                Icon(
-                    Icons.Outlined.Delete, contentDescription = null,
-                    modifier = Modifier.size(22.dp).testTag("destructive_menu_icon"),
-                    tint = colors.error,
-                )
-            },
-            modifier = Modifier.productFocusRing(),
-            onClick = {
-                onDismiss()
-                onClick()
-            },
-        )
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Outlined.Delete, contentDescription = null,
+                modifier = Modifier.size(22.dp).testTag("destructive_menu_icon"),
+                tint = colors.error,
+            )
+            Text(stringResource(label), style = MaterialTheme.typography.titleSmall, color = colors.error)
+        }
     }
 }
 
@@ -990,10 +1054,11 @@ internal fun PackageRow(
     dividerEndInset: Dp? = null,
     title: String = name,
     trailingContent: (@Composable (showName: () -> Unit) -> Unit)? = null,
+    focusModifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val showGlyph = LocalDensity.current.fontScale < 1.3f
-    val contentInset = if (selected != null) 10.dp else 0.dp
+    val contentInset = tvFocusContentInset(if (selected != null) 10.dp else 0.dp)
     val showName = if (showFilenamePreview) rememberSaveable(name) { mutableStateOf(false) } else null
     val showFileName = { showName?.value = true }
     val role = if (selected == null) Role.Button else Role.RadioButton
@@ -1014,7 +1079,7 @@ internal fun PackageRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).productFocusRing().then(rowAction)
+            Modifier.weight(1f).then(focusModifier).productFocusRing().then(rowAction)
                 .then(if (selected != null) Modifier.semantics { this.selected = selected } else Modifier)
                 .heightIn(min = 76.dp)
                 .padding(start = contentInset, end = contentInset + trailingGap, top = 10.dp, bottom = 10.dp),
@@ -1040,7 +1105,11 @@ internal fun PackageRow(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (versionBadge != null) FileRowBadge(versionBadge, colors.secondaryContainer, colors.onSecondaryContainer)
+                    if (versionBadge == R.string.library_installed_version) {
+                        FileRowBadge(versionBadge, colors.primaryContainer, colors.onPrimaryContainer)
+                    } else if (versionBadge != null) {
+                        FileRowBadge(versionBadge, colors.secondaryContainer, colors.onSecondaryContainer)
+                    }
                     if (systemApp) FileRowBadge(R.string.library_system_app, colors.secondaryContainer, colors.onSecondaryContainer)
                 }
             }
@@ -1271,7 +1340,7 @@ internal fun HistoryMenu(hasEntries: Boolean, onAction: (ProductAction) -> Unit)
     var confirm by rememberSaveable { mutableStateOf(false) }
     if (!hasEntries) return
     Box {
-        IconButton(onClick = { expanded = true }, modifier = Modifier.productFocusRing(CircleShape)) {
+        ProductHeaderIconButton(onClick = { expanded = true }) {
             Icon(Icons.Outlined.MoreVert, stringResource(R.string.library_history_options))
         }
         DestructiveActionMenu(expanded, { expanded = false }, R.string.product_clear_history) {
@@ -1369,7 +1438,7 @@ internal fun ProductHistory(entries: List<ProductHistoryEntry>, onAction: (Produ
 }
 
 @Composable
-private fun HistoryEntryIcon(entry: ProductHistoryEntry) {
+internal fun HistoryEntryIcon(entry: ProductHistoryEntry) {
     val context = LocalContext.current
     val icon by produceState<ImageBitmap?>(null, entry.iconPng, entry.packageName) {
         value = withContext(Dispatchers.IO) { loadHistoryIcon(context, entry.iconPng, entry.packageName) }

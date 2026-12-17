@@ -11,7 +11,7 @@
     <string name="library_empty_files">Files you review will appear here.</string>
     <string name="library_no_installed_apps">No installed apps found</string>
     <string name="library_no_installed_apps_hint">Apps available on this device appear here.</string>
-    <string name="library_empty_history">Installations and uninstalls from PureApps Installer will appear here.</string>
+    <string name="library_empty_history">Installations and uninstalls from PureApps APK Installer will appear here.</string>
     <string name="library_no_recent_files">No recent files</string>
     <string name="library_installed_apps_hidden">Installed apps are hidden</string>
     <string name="library_show_installed_apps_hint">Turn on Show installed apps in Settings.</string>
@@ -21,6 +21,7 @@
     <string name="library_find_file">Find file</string>
     <string name="library_new_file">New</string>
     <string name="library_system_app">System</string>
+    <string name="library_installed_version">Installed</string>
     <string name="library_older_version">Old version</string>
     <string name="library_newer_version">Newer</string>
     <string name="library_delete_file">Delete file</string>
@@ -39,13 +40,13 @@
     <string name="library_help_permission_title">How do I allow installation?</string>
     <string name="library_help_access_title">Why can’t I reopen a file?</string>
     <string name="library_help_access">If the file moved or access expired, tap “Choose a file” and select it again. For a cloud file, check that it opens in your storage app first.</string>
-    <string name="library_help_picker_title">What if my file manager doesn’t show PureApps Installer?</string>
-    <string name="library_help_picker">Open Browse directory in PureApps Installer and select the package. Some file managers treat XAPK and other package formats as ordinary ZIP archives.</string>
+    <string name="library_help_picker_title">What if my file manager doesn’t show PureApps APK Installer?</string>
+    <string name="library_help_picker">Open Browse directory in PureApps APK Installer and select the package. Some file managers treat XAPK and other package formats as ordinary ZIP archives.</string>
     <string name="library_help_history_title">What happens when I clear my list?</string>
     <string name="library_help_history">Apps and History are stored on this device. Removing a file from Apps clears its shortcut. Clearing History removes installation and uninstall records. Your original files and installed apps stay where they are.</string>
     <string name="library_license_components">Components</string>
     <string name="library_license_texts">License texts</string>
-    <string name="library_license_product_names" translatable="false">PureApps Installer · Universal Installer</string>
+    <string name="library_license_product_names" translatable="false">PureApps APK Installer · Universal Installer</string>
     <string name="library_license_product">Based on Universal Installer by Nguyen Quang Minh and contributors. Distributed under GNU GPL v3.</string>
     <string name="library_license_ackpine" translatable="false">Ackpine · Ackpine Compress</string>
     <string name="library_license_ackpine_detail">Installation sessions and package processing by Ilya Fomichev, Ackpine contributors and Apache Commons Compress contributors. Apache License 2.0.</string>

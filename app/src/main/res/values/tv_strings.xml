@@ -1,0 +1,8 @@
+<resources>
+    <string name="tv_library">Library</string>
+    <string name="tv_view_all">View all</string>
+    <string name="tv_time">Time</string>
+    <string name="tv_help_feedback">Help &amp; feedback</string>
+    <string name="tv_exit_title">Exit app?</string>
+    <string name="tv_exit_message">Are you sure you want to exit PureApps APK Installer?</string>
+</resources>

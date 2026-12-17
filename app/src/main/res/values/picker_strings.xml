@@ -26,4 +26,5 @@
         <item quantity="one">%1$d file shown</item>
         <item quantity="other">%1$d files shown</item>
     </plurals>
+    <string name="picker_tv_files_access_detail">To browse your files, scroll down to Permissions in app settings and allow files access.</string>
 </resources>

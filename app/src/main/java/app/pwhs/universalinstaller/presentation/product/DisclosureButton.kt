@@ -73,7 +73,7 @@ internal fun DisclosureButton(
             role = Role.Button,
             onClick = onToggle,
         ).semantics { stateDescription = state }.heightIn(min = 56.dp)
-            .padding(horizontal = horizontalPadding, vertical = 8.dp),
+            .padding(horizontal = tvFocusContentInset(horizontalPadding), vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -1,15 +1,20 @@
 package app.pwhs.universalinstaller.state
 
 import android.app.Application
+import android.app.UiModeManager
 import android.content.ComponentName
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.FileObserver
+import android.provider.Settings
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.view.ContextThemeWrapper
 import android.widget.ProgressBar
@@ -17,6 +22,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.core.content.res.use
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pwhs.core.install.InstalledRelation
 import app.pwhs.core.install.MAX_SELECTED_APKS
@@ -27,6 +33,8 @@ import app.pwhs.core.install.PackageProblem
 import app.pwhs.core.install.readDevicePackagePreview
 import app.pwhs.universalinstaller.BuildConfig
 import app.pwhs.universalinstaller.MainActivity
+import app.pwhs.universalinstaller.launchFileAccessSettings
+import app.pwhs.universalinstaller.launchTvPackagePicker
 import app.pwhs.universalinstaller.R
 import app.pwhs.universalinstaller.presentation.product.AppInstallSource
 import app.pwhs.universalinstaller.presentation.product.ArchiveDetails
@@ -35,6 +43,7 @@ import app.pwhs.universalinstaller.presentation.product.InstalledPermission
 import app.pwhs.universalinstaller.presentation.product.ProductAction
 import app.pwhs.universalinstaller.presentation.product.ProductAssets
 import app.pwhs.universalinstaller.presentation.product.ProductFile
+import app.pwhs.universalinstaller.presentation.product.ProductLink
 import app.pwhs.universalinstaller.presentation.product.ProductPage
 import app.pwhs.universalinstaller.presentation.product.ProductTab
 import app.pwhs.universalinstaller.presentation.product.ProductPhase
@@ -485,6 +494,123 @@ class ProductStartupTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val spinner = ProgressBar(ContextThemeWrapper(application, theme))
             assertEquals(0f, spinner.alpha, 0f)
+        }
+    }
+
+    @Test
+    fun tvBrowseDirectoryWithoutAllFilesAccessShowsPermissionPrompt() {
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        assumeTrue(application.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION)
+        assumeTrue(DevicePackageFiles.enabled && !DevicePackageFiles.hasAccess(application))
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        lateinit var model: ProductViewModel
+        instrumentation.runOnMainSync { model = ProductViewModel(application, SavedStateHandle()) }
+        try {
+            runBlocking { withTimeout(5_000) { model.initialized.first { it } } }
+            instrumentation.runOnMainSync { model.action(ProductAction.BrowseDirectory) }
+            runBlocking { withTimeout(5_000) { model.pickerPage.first { it?.folder?.needsDeviceAccess == true } } }
+            val effect = runBlocking { withTimeoutOrNull(1_000) { model.effects.first() } }
+            assertNull("Opening Directory should wait for the user to request access", effect)
+        } finally {
+            instrumentation.runOnMainSync { model.viewModelScope.cancel() }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun tvPackagePickerUsesDownloadsAndFallsBackToFileManager() {
+        val attempts = mutableListOf<Intent>()
+        assertTrue(launchTvPackagePicker { intent ->
+            attempts.add(intent)
+            if (intent.action == Intent.ACTION_OPEN_DOCUMENT) throw ActivityNotFoundException()
+        })
+        assertEquals(listOf(Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT), attempts.map { it.action })
+        for (intent in attempts) {
+            assertEquals(DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download"),
+                intent.getParcelableExtra<Uri>(DocumentsContract.EXTRA_INITIAL_URI))
+            assertTrue(intent.hasCategory(Intent.CATEGORY_OPENABLE))
+            assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+            assertEquals(0, intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        assertEquals(0, attempts.last().flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        assertFalse(launchTvPackagePicker { throw ActivityNotFoundException() })
+    }
+
+    @Test
+    fun fileAccessSettingsFallBackWhenTvPermissionActivitiesAreMissing() {
+        val attempted = mutableListOf<Intent>()
+        var manualInstructions = false
+        launchFileAccessSettings("com.example.installer", { intent ->
+            attempted.add(intent)
+            if (intent.action == Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION) throw ActivityNotFoundException()
+        }) { manualInstructions = true }
+        assertEquals(listOf(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), attempted.map { it.action })
+        assertEquals(Uri.parse("package:com.example.installer"), attempted.first().data)
+        assertFalse(manualInstructions)
+
+        attempted.clear()
+        launchFileAccessSettings("com.example.installer", { intent ->
+            attempted.add(intent)
+            if (intent.action != Settings.ACTION_APPLICATION_DETAILS_SETTINGS) throw SecurityException()
+        }) { manualInstructions = true }
+        assertTrue(manualInstructions)
+        assertEquals(listOf(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION, Settings.ACTION_APPLICATION_DETAILS_SETTINGS), attempted.map { it.action })
+        assertEquals(Uri.parse("package:com.example.installer"), attempted.last().data)
+    }
+
+    @Test
+    fun tvFileAccessInstructionsAreShownOnceBeforeSettingsOpens() {
+        for (fallback in listOf(false, true)) {
+            val events = mutableListOf<String>()
+            launchFileAccessSettings("com.example.installer", { intent ->
+                events.add(intent.action.orEmpty())
+                if (fallback && intent.action != Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
+                    throw ActivityNotFoundException()
+                }
+            }, showInstructionsImmediately = true) { events.add("instructions") }
+            assertEquals("instructions", events.first())
+            assertEquals(1, events.count { it == "instructions" })
+            assertEquals(if (fallback) Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                else Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, events.last())
+        }
+    }
+
+    @Test
+    fun coldLaunchAppliesSavedAppearanceToAndroid() {
+        if (Build.VERSION.SDK_INT < 31) return
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val journal = InstallerJournal(application)
+        val previousTheme = runBlocking { journal.read().theme }
+        val nightMode = application.getSystemService(UiModeManager::class.java)
+        try {
+            val cases = buildList {
+                add(Triple(ProductTheme.Dark, UiModeManager.MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_YES))
+                add(Triple(ProductTheme.Light, UiModeManager.MODE_NIGHT_YES, Configuration.UI_MODE_NIGHT_NO))
+                if (application.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION) {
+                    add(Triple(ProductTheme.System, UiModeManager.MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_YES))
+                }
+            }
+            for ((theme, opposite, expected) in cases) {
+                nightMode.setApplicationNightMode(opposite)
+                runBlocking { journal.edit { it.copy(theme = theme.name) } }
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    runBlocking {
+                        withTimeout(5_000) {
+                            while (application.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != expected) {
+                                delay(50)
+                            }
+                        }
+                    }
+                    scenario.onActivity { activity ->
+                        assertEquals(expected, activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+                    }
+                }
+            }
+        } finally {
+            runBlocking { journal.edit { it.copy(theme = previousTheme) } }
+            nightMode.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
         }
     }
 
@@ -1215,7 +1341,7 @@ class ProductStartupTest {
             val page = reopen()
             assertTrue("Expected completed XAPK review, got $page", page is ProductPage.Review)
             val review = page as ProductPage.Review
-            assertFalse(review.awaitingXapkInstall)
+            assertFalse(review.awaitingArchiveInstall)
             assertNull(review.requestedAction)
             assertEquals(fileName, review.packageReview.fileName)
             assertEquals("XAPK", review.packageReview.format)
@@ -1229,7 +1355,7 @@ class ProductStartupTest {
             assertEquals("The untouched download should retain its source revision",
                 revision, PackageInspector(application).sourceRevision(uri, null))
             val secondPage = reopen() as ProductPage.Review
-            assertTrue("Expected saved details on reopen, got $secondPage", secondPage.awaitingXapkInstall)
+            assertTrue("Expected saved details on reopen, got $secondPage", secondPage.awaitingArchiveInstall)
             assertNull(secondPage.requestedAction)
             assertEquals(review.packageReview.appLabel, secondPage.packageReview.appLabel)
             assertEquals(review.packageReview.version, secondPage.packageReview.version)
@@ -1326,7 +1452,7 @@ class ProductStartupTest {
             instrumentation.runOnMainSync {
                 model.action(ProductAction.ChooseFolderFile(fileId))
                 val preview = model.page.value as ProductPage.Review
-                assertTrue(preview.awaitingXapkInstall)
+                assertTrue(preview.awaitingArchiveInstall)
                 assertFalse(preview.inspecting)
                 assertFalse(preview.unpackingBundle)
                 assertEquals("XAPK", preview.packageReview.format)
@@ -1489,30 +1615,36 @@ class ProductStartupTest {
 
     @Suppress("DEPRECATION")
     @Test
-    fun uninstalledAppDetailsAcceptsOneInstallTapDuringInspection() {
+    fun uninstalledApkWaitsForInstallAndAcceptsOnlyOneTap() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = ApplicationProvider.getApplicationContext<Application>()
         assumeTrue("The Apps scan requires granted file access", DevicePackageFiles.hasAccess(application))
-        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val fixture = File.createTempFile("PureAppsPendingInstall-", ".apk", downloads).apply { writeText("Invalid package") }
+        val folder = File(DevicePackageFiles.primaryStorage, "PureAppsDeferredApk-${UUID.randomUUID()}")
+        check(folder.mkdir())
+        val fixture = File(folder, "Invalid fixture.apk").apply { writeText("Invalid package") }
         lateinit var model: ProductViewModel
         instrumentation.runOnMainSync { model = ProductViewModel(application, SavedStateHandle()) }
         try {
-            instrumentation.runOnMainSync { model.action(ProductAction.SelectTab(ProductTab.Apks)) }
-            val apps = runBlocking {
-                withTimeout(15_000) {
-                    model.page.first { it is ProductPage.Files && it.files.any { file -> file.name == fixture.name } }
-                } as ProductPage.Files
+            instrumentation.runOnMainSync { model.action(ProductAction.BrowseDirectory) }
+            val fileId = runBlocking {
+                withTimeout(10_000) {
+                    val root = model.pickerPage.first { it != null && !it.folder.loading }
+                    val folderId = checkNotNull(root?.folder?.directories?.firstOrNull { it.name == folder.name }).id
+                    instrumentation.runOnMainSync { model.action(ProductAction.EnterDirectory(folderId)) }
+                    val selected = model.pickerPage.first { it?.folder?.label == folder.name && !it.folder.loading }
+                    checkNotNull(selected?.folder?.files?.firstOrNull { it.name == fixture.name }).id
+                }
             }
-            val file = apps.files.single { it.name == fixture.name }
             instrumentation.runOnMainSync {
-                model.action(ProductAction.OpenFile(file.id))
+                model.action(ProductAction.ChooseFolderFile(fileId))
                 val details = model.page.value as ProductPage.Review
-                assertTrue(details.inspecting)
+                assertTrue(details.awaitingArchiveInstall)
+                assertFalse(details.inspecting)
                 assertFalse(details.packageReview.installedOnDevice)
                 assertEquals(fixture.length(), details.packageReview.sizeBytes)
                 model.action(ProductAction.Install)
                 val queued = model.page.value as ProductPage.Review
+                assertTrue(queued.inspecting)
                 assertEquals(ProductAction.Install, queued.requestedAction)
                 model.action(ProductAction.Install)
                 assertTrue(queued === model.page.value)
@@ -1522,7 +1654,7 @@ class ProductStartupTest {
             assertEquals(null, runBlocking { withTimeoutOrNull(250) { model.effects.first() } })
         } finally {
             instrumentation.runOnMainSync { model.viewModelScope.cancel() }
-            fixture.delete()
+            folder.deleteRecursively()
         }
     }
 
@@ -1664,7 +1796,7 @@ class ProductStartupTest {
                 assertTrue("An uninstalled XAPK should open App details immediately, was $opened", opened is ProductPage.Review)
                 val details = opened as ProductPage.Review
                 assertFalse(details.inspecting)
-                assertTrue(details.awaitingXapkInstall)
+                assertTrue(details.awaitingArchiveInstall)
                 assertEquals(newFile.name, details.packageReview.fileName)
                 assertEquals("XAPK", details.packageReview.format)
                 model.action(ProductAction.Back)
@@ -1767,6 +1899,28 @@ class ProductStartupTest {
                 assertTrue(model.page.value is ProductPage.Home)
                 model.action(ProductAction.ShowSettings)
                 model.action(ProductAction.ShowHistory)
+                model.action(ProductAction.Back)
+                assertTrue(model.page.value is ProductPage.Settings)
+            }
+        } finally {
+            instrumentation.runOnMainSync { model.viewModelScope.cancel() }
+        }
+    }
+
+    @Test
+    fun tvPrivacyPolicyOpensInsideTheAppAndReturnsToSettings() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        if (application.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK != Configuration.UI_MODE_TYPE_TELEVISION) return
+        if (application.getString(R.string.product_privacy_url).isBlank()) return
+        lateinit var model: ProductViewModel
+        instrumentation.runOnMainSync { model = ProductViewModel(application, SavedStateHandle()) }
+        try {
+            runBlocking { withTimeout(5_000) { model.initialized.first { it } } }
+            instrumentation.runOnMainSync {
+                model.action(ProductAction.ShowSettings)
+                model.action(ProductAction.OpenLink(ProductLink.Privacy))
+                assertEquals(ProductPage.Privacy(Uri.parse(application.getString(R.string.product_privacy_url))), model.page.value)
                 model.action(ProductAction.Back)
                 assertTrue(model.page.value is ProductPage.Settings)
             }

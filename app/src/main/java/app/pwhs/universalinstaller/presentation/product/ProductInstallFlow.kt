@@ -9,6 +9,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
@@ -71,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.ClipEntry
@@ -148,7 +150,7 @@ internal fun ProductReviewContent(
 }
 
 @Composable
-private fun ReviewActions(page: ProductPage.Review, onAction: (ProductAction) -> Unit, progress: ProductPage.Progress?) {
+internal fun ReviewActions(page: ProductPage.Review, onAction: (ProductAction) -> Unit, progress: ProductPage.Progress?) {
     val file = page.packageReview
     val idle = progress == null && page.requestedAction == null
     val uninstallLabel = if (page.requestedAction == ProductAction.UninstallReviewedApp) {
@@ -191,7 +193,7 @@ private fun ReviewActions(page: ProductPage.Review, onAction: (ProductAction) ->
                     Modifier.fillMaxWidth().productFocusRing().toggleable(
                         value = consent, role = Role.Checkbox, onValueChange = { consent = it },
                         enabled = actionsReady && !page.inspecting,
-                    ).heightIn(min = 48.dp).padding(vertical = 4.dp),
+                    ).heightIn(min = 48.dp).padding(horizontal = tvFocusContentInset(), vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -213,7 +215,8 @@ private fun ReviewActions(page: ProductPage.Review, onAction: (ProductAction) ->
             val progressLabel = when {
                 page.inspecting && page.unpackingBundle && (!installed || page.requestedAction == ProductAction.Install) ->
                     R.string.product_unpacking
-                page.inspecting && page.requestedAction == ProductAction.Install && file.format == "XAPK" ->
+                page.inspecting && page.requestedAction == ProductAction.Install &&
+                    (file.format == "APK" || file.format == "XAPK") ->
                     R.string.product_reading_details
                 (progress != null && !progress.confirmationDismissed) || page.requestedAction == ProductAction.Install ->
                     R.string.product_installing
@@ -413,21 +416,28 @@ private fun ReviewIdentity(file: ProductReview, installedAfterReview: Boolean) {
 
 @Composable
 private fun ReviewTitle(file: ProductReview, showFilename: Boolean) {
-    if (!showFilename) {
-        ProductHeading(file.appLabel)
-        return
-    }
-    var showFullName by rememberSaveable(file.fileName) { mutableStateOf(false) }
+    val title = if (showFilename) file.fileName else file.appLabel
+    var truncated by remember(title) { mutableStateOf(false) }
+    var showFullName by rememberSaveable(title, showFilename) { mutableStateOf(false) }
+    val titleAction = if (showFilename || truncated) {
+        val label = if (showFilename) R.string.library_show_filename else R.string.flow_review_show_full_app_name
+        Modifier.productFocusRing().clickable(role = Role.Button, onClickLabel = stringResource(label)) {
+            showFullName = true
+        }.padding(horizontal = tvFocusContentInset())
+    } else Modifier
+    val titleSize = if (showFilename) Modifier.heightIn(min = 48.dp).wrapContentHeight() else Modifier
     Text(
-        file.fileName,
-        modifier = Modifier.productFocusRing()
-            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.library_show_filename)) { showFullName = true }
-            .heightIn(min = 48.dp).wrapContentHeight().semantics { heading() },
+        title,
+        modifier = titleAction.then(titleSize).semantics { heading() },
         style = MaterialTheme.typography.headlineMedium.copy(textDirection = TextDirection.Content),
         maxLines = 1,
         overflow = TextOverflow.MiddleEllipsis,
+        onTextLayout = { if (!showFilename) truncated = it.isLineEllipsized(0) },
     )
-    if (showFullName) FullTextDialog(R.string.product_file_name, file.fileName) { showFullName = false }
+    if (showFullName) {
+        val label = if (showFilename) R.string.product_file_name else R.string.flow_review_app_name
+        FullTextDialog(label, title) { showFullName = false }
+    }
 }
 
 @Composable
@@ -512,7 +522,7 @@ private fun ReviewFacts(file: ProductReview, iconSize: Dp, contentInset: Dp) {
                     Modifier.productFocusRing().clickable(
                         role = Role.Button,
                         onClickLabel = stringResource(R.string.flow_review_show_full_version),
-                    ) { showFullVersion = true }
+                    ) { showFullVersion = true }.padding(horizontal = tvFocusContentInset())
                 } else Modifier
                 Column(
                     modifier = fieldModifier.then(versionAction).semantics(mergeDescendants = true) {},
@@ -539,7 +549,7 @@ private fun ReviewFacts(file: ProductReview, iconSize: Dp, contentInset: Dp) {
 }
 
 @Composable
-private fun PackageIcon(file: ProductReview, size: Dp) {
+internal fun PackageIcon(file: ProductReview, size: Dp) {
     if (file.icon == null) {
         val showBackground = when (file.format) {
             "APK", "XAPK", "APKM" -> false
@@ -573,12 +583,14 @@ private fun Disclosure(@StringRes label: Int, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun PackageDetails(
+internal fun PackageDetails(
     file: ProductReview, folderButton: (@Composable () -> Unit)?, showCertificate: Boolean, inspecting: Boolean,
+    tvReadingScroll: ScrollState? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val tv = LocalConfiguration.current.isTvMode()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val inline = maxWidth >= 300.dp * LocalDensity.current.fontScale
+        val inline = maxWidth >= (if (tv) 220.dp else 300.dp) * LocalDensity.current.fontScale
         val widthPx = constraints.maxWidth
         Column {
             Text(
@@ -588,12 +600,13 @@ private fun PackageDetails(
             )
             val appName = file.installedAppLabel ?: file.appLabel.takeIf { file.relation == ProductRelation.Update }
             if (appName != null) {
-                DetailField(R.string.flow_review_app_name, appName, inline)
+                if (tv && inline) DetailField(R.string.flow_review_app_name, appName, inline = true, naturalLabelWidth = true)
+                else AdaptiveTechnicalField(R.string.flow_review_app_name, appName, widthPx, allowInline = inline)
             } else if (file.format != "APK SET" && file.fileName.isNotEmpty()) {
                 AdaptiveTechnicalField(R.string.flow_review_file_name, file.fileName, widthPx, allowInline = inline)
             }
             file.installSource?.let { source ->
-                DetailField(R.string.flow_review_install_source, stringResource(source.label), inline)
+                DetailField(R.string.flow_review_install_source, stringResource(source.label), inline, naturalLabelWidth = tv)
             }
             if (file.format != "APK SET" && !file.installedOnly) {
                 DetailField(
@@ -601,13 +614,14 @@ private fun PackageDetails(
                     file.fileLocation ?: if (inspecting) "" else stringResource(R.string.flow_review_location_unavailable),
                     inline,
                     folderButton = folderButton,
+                    naturalLabelWidth = tv,
                 )
             }
             if (file.installedOnly || file.installedFromPlayStore) file.installedBaseApkPath?.let { path ->
                 val label = if (file.installedOnly && file.installedFromPlayStore) R.string.flow_review_file_location
                     else R.string.flow_review_installed_apk_location
                 val parentPreview = "/data/app".takeIf { path.startsWith("$it/") }
-                DetailField(label, path, inline, parentPreview = parentPreview)
+                DetailField(label, path, inline, parentPreview = parentPreview, naturalLabelWidth = tv)
             }
             val packageName = file.packageName
             if (packageName != null) AdaptiveTechnicalField(R.string.product_package_id, packageName, widthPx)
@@ -616,7 +630,7 @@ private fun PackageDetails(
             }
             if (packageName != null && file.installedPermissions != null) {
                 HorizontalDivider(color = colors.outlineVariant)
-                InstalledPermissions(packageName, file.installedPermissions)
+                InstalledPermissions(packageName, file.installedPermissions, tvReadingScroll)
             }
         }
     }
@@ -627,16 +641,19 @@ private fun AdaptiveTechnicalField(@StringRes label: Int, value: String, widthPx
     val labelText = stringResource(label)
     val style = MaterialTheme.typography.bodyMedium
     val measurer = rememberTextMeasurer()
-    val gap = with(LocalDensity.current) { detailColumnSpacing.roundToPx() }
+    val naturalLabelWidth = LocalConfiguration.current.isTvMode()
+    val gap = with(LocalDensity.current) { (if (naturalLabelWidth) 8.dp else detailColumnSpacing).roundToPx() }
     val rowWidth = (widthPx - gap).coerceAtLeast(0)
-    val valueWidth = (rowWidth * DETAIL_VALUE_WEIGHT).roundToInt()
+    val valueWidth = if (naturalLabelWidth) {
+        (rowWidth - measurer.measure(labelText, style, maxLines = 1, softWrap = false).size.width).coerceAtLeast(0)
+    } else (rowWidth * DETAIL_VALUE_WEIGHT).roundToInt()
 
     fun fitsOnOneLine(text: String, width: Int): Boolean = !measurer.measure(
         text, style, maxLines = 1, constraints = Constraints(maxWidth = width),
     ).hasVisualOverflow
 
     if (fitsOnOneLine(labelText, rowWidth - valueWidth) && fitsOnOneLine(value, valueWidth)) {
-        DetailField(label, value, inline = allowInline)
+        DetailField(label, value, inline = allowInline, naturalLabelWidth = naturalLabelWidth)
     } else {
         TechnicalIdentifier(label, listOf(value))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -647,14 +664,19 @@ private fun AdaptiveTechnicalField(@StringRes label: Int, value: String, widthPx
 private fun TechnicalIdentifier(@StringRes label: Int, values: List<String>) {
     val typography = MaterialTheme.typography
     val colors = MaterialTheme.colorScheme
+    val isAppName = label == R.string.flow_review_app_name
+    val valueStyle = if (isAppName) typography.bodyMedium.copy(textDirection = TextDirection.Content)
+        else typography.bodySmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr)
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(label), color = colors.onSurfaceVariant, style = typography.bodyMedium)
         for (value in values) {
-            SelectionContainer {
+            SelectionContainer(Modifier.skipTvStaticTextFocus()) {
                 Text(
                     value,
                     color = colors.onSurface,
-                    style = typography.bodySmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
+                    style = valueStyle,
+                    maxLines = if (isAppName) 1 else Int.MAX_VALUE,
+                    overflow = if (isAppName) TextOverflow.MiddleEllipsis else TextOverflow.Clip,
                 )
             }
         }
@@ -668,6 +690,7 @@ private fun DetailField(
     inline: Boolean,
     folderButton: (@Composable () -> Unit)? = null,
     parentPreview: String? = null,
+    naturalLabelWidth: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val labelContent: @Composable (Modifier) -> Unit = { modifier ->
@@ -676,11 +699,11 @@ private fun DetailField(
     if (inline) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(detailColumnSpacing),
+            horizontalArrangement = Arrangement.spacedBy(if (naturalLabelWidth) 8.dp else detailColumnSpacing),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            labelContent(Modifier.weight(1f - DETAIL_VALUE_WEIGHT))
-            DetailValue(label, value, TextAlign.End, Modifier.weight(DETAIL_VALUE_WEIGHT), folderButton, parentPreview)
+            labelContent(if (naturalLabelWidth) Modifier else Modifier.weight(1f - DETAIL_VALUE_WEIGHT))
+            DetailValue(label, value, TextAlign.End, Modifier.weight(if (naturalLabelWidth) 1f else DETAIL_VALUE_WEIGHT), folderButton, parentPreview)
         }
     } else {
         Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -703,9 +726,16 @@ private fun DetailValue(
     if (label == R.string.flow_review_file_location || label == R.string.flow_review_installed_apk_location) {
         FileLocationValue(label, value, alignment, modifier, folderButton, parentPreview)
     } else {
-        SelectableDetailValue(value, alignment, modifier, color = MaterialTheme.colorScheme.onSurface)
+        val compactTvValue = LocalConfiguration.current.isTvMode() && alignment == TextAlign.End &&
+            (label == R.string.flow_review_app_name || label == R.string.flow_review_install_source)
+        SelectableDetailValue(value, alignment, modifier.skipTvStaticTextFocus(), color = MaterialTheme.colorScheme.onSurface,
+            singleLine = compactTvValue)
     }
 }
+
+@Composable
+private fun Modifier.skipTvStaticTextFocus(): Modifier =
+    if (LocalConfiguration.current.isTvMode()) focusProperties { canFocus = false } else this
 
 @Composable
 private fun SelectableDetailValue(
@@ -713,9 +743,14 @@ private fun SelectableDetailValue(
     alignment: TextAlign,
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
+    singleLine: Boolean = false,
 ) {
+    val style = MaterialTheme.typography.bodyMedium
     SelectionContainer(modifier) {
-        Text(value, Modifier.fillMaxWidth(), color = color, style = MaterialTheme.typography.bodyMedium, textAlign = alignment)
+        Text(value, Modifier.fillMaxWidth(), color = color, style = style, textAlign = alignment,
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+            overflow = if (singleLine) TextOverflow.MiddleEllipsis else TextOverflow.Clip,
+            autoSize = if (singleLine) TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = style.fontSize) else null)
     }
 }
 
@@ -734,6 +769,7 @@ private fun FileLocationValue(
         stringResource(R.string.flow_review_internal_storage) + value.removePrefix(primaryStoragePath)
     } else value
     val folders = displayPath.split('/').filter(String::isNotEmpty)
+    val tv = LocalConfiguration.current.isTvMode()
     var showLocation by rememberSaveable(value) { mutableStateOf(false) }
     val hasLocation = folders.isNotEmpty()
     val showFullLocation = { showLocation = true }
@@ -744,32 +780,40 @@ private fun FileLocationValue(
                     onClickLabel = stringResource(R.string.flow_review_show_full_location),
                     role = Role.Button,
                     onClick = showFullLocation,
-                ),
+                ).padding(horizontal = tvFocusContentInset()),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 val folder = folders.last()
                 val folderStyle = MaterialTheme.typography.bodyMedium
-                val measurer = rememberTextMeasurer()
-                val showParents = folders.size > 1 && !measurer.measure(
-                    folder, folderStyle, maxLines = 1, constraints = Constraints(maxWidth = constraints.maxWidth),
-                ).hasVisualOverflow
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (showParents) {
+                if (tv) {
+                    val directPath = parentPreview?.let { "$it/$folder" }
+                    val compactPath = if (parentPreview != null && value != directPath) "$parentPreview/.../$folder" else displayPath
+                    Text(compactPath, Modifier.fillMaxWidth(), style = folderStyle, textAlign = alignment,
+                        maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = folderStyle.fontSize))
+                } else {
+                    val measurer = rememberTextMeasurer()
+                    val showParents = folders.size > 1 && !measurer.measure(
+                        folder, folderStyle, maxLines = 1, constraints = Constraints(maxWidth = constraints.maxWidth),
+                    ).hasVisualOverflow
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (showParents) {
+                            Text(
+                                parentPreview ?: folders.dropLast(1).joinToString(" › "), Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall, textAlign = alignment,
+                                maxLines = 1, overflow = TextOverflow.StartEllipsis,
+                            )
+                        }
                         Text(
-                            parentPreview ?: folders.dropLast(1).joinToString(" › "), Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall, textAlign = alignment,
-                            maxLines = 1, overflow = TextOverflow.StartEllipsis,
+                            folder, Modifier.fillMaxWidth(), style = folderStyle, textAlign = alignment,
+                            maxLines = if (showParents) 1 else 2, overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        folder, Modifier.fillMaxWidth(), style = folderStyle, textAlign = alignment,
-                        maxLines = if (showParents) 1 else 2, overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         } else {
-            SelectableDetailValue(value, alignment, Modifier.weight(1f))
+            SelectableDetailValue(value, alignment, Modifier.weight(1f).skipTvStaticTextFocus())
         }
         folderButton?.invoke()
     }
@@ -782,27 +826,36 @@ private fun FileLocationValue(
             title = { Text(locationLabel) },
             text = { SelectableDetailValue(value, TextAlign.Start, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = {
-                ProductTextButton(
+                LocationDialogButton(
+                    R.string.flow_review_copy_path,
                     onClick = {
                         scope.launch {
                             clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(locationLabel, value)))
                             showLocation = false
                         }
                     },
-                    modifier = Modifier.productFocusRing(),
-                ) { Text(stringResource(R.string.flow_review_copy_path)) }
+                )
             },
             dismissButton = {
-                ProductTextButton(onClick = { showLocation = false }, modifier = Modifier.productFocusRing()) {
-                    Text(stringResource(R.string.product_done))
-                }
+                LocationDialogButton(R.string.product_done) { showLocation = false }
             },
         )
     }
 }
 
 @Composable
-private fun InstalledPermissions(packageName: String, permissions: List<InstalledPermission>) {
+private fun LocationDialogButton(@StringRes label: Int, onClick: () -> Unit) {
+    if (LocalConfiguration.current.isTvMode()) {
+        TvDialogTextButton(label, onClick)
+    } else {
+        ProductTextButton(onClick = onClick, modifier = Modifier.productFocusRing()) {
+            Text(stringResource(label))
+        }
+    }
+}
+
+@Composable
+private fun InstalledPermissions(packageName: String, permissions: List<InstalledPermission>, tvReadingScroll: ScrollState?) {
     val colors = MaterialTheme.colorScheme
     val locale = LocalConfiguration.current.locales[0]
     val granted = permissions.filter { it.granted == true }
@@ -852,7 +905,9 @@ private fun InstalledPermissions(packageName: String, permissions: List<Installe
                 expanded = !expanded
                 revealOnOpen = expanded
             },
-            modifier = Modifier.semantics { heading() },
+            modifier = Modifier.semantics { heading() }.then(
+                if (expanded && tvReadingScroll != null) Modifier.tvReadingScrollKeys(tvReadingScroll) else Modifier,
+            ),
             labelStyle = MaterialTheme.typography.titleSmall,
             chevronAtStart = true,
             showPressHighlight = false,
@@ -965,7 +1020,7 @@ private fun permissionHeadingResource(packageName: String, permissionName: Strin
 }
 
 @Composable
-private fun androidRequirement(api: Int): String {
+internal fun androidRequirement(api: Int): String {
     val version = androidReleaseNames.getOrNull(api - 1) ?: return stringResource(R.string.flow_android_api, api)
     return stringResource(R.string.flow_review_android_version, version)
 }

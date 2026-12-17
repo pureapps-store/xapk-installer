@@ -4,4 +4,7 @@
     <string name="product_diagnostic_label">Installer diagnostic</string>
     <string name="product_selected_file">Selected app file</string>
     <string name="product_share_chooser">Share app file</string>
+    <string name="product_file_access_manual">Look for All files access in Permissions or Special app access in Android Settings.</string>
+    <string name="product_tv_file_access_manual">Scroll down to Permissions, open Files and media, then select Allow all the time.</string>
+    <string name="product_tv_picker_unavailable">No file picker is available. Open an APK or XAPK from your TV file manager.</string>
 </resources>

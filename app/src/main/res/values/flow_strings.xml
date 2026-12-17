@@ -1,10 +1,11 @@
 <resources>
-    <string name="flow_permission_explanation">Turn on “Allow from this source” for PureApps Installer in Android settings. Then return here to review the file and continue.</string>
+    <string name="flow_permission_explanation">Turn on “Allow from this source” for PureApps APK Installer in Android settings. Then return here to review the file and continue.</string>
     <string name="flow_reinstall_without_data">Reinstall without extra data</string>
     <string name="flow_reinstall_complete">Reinstall complete</string>
     <string name="flow_technical_details">Technical details</string>
     <string name="flow_review_file_name">File name</string>
     <string name="flow_review_app_name">App name</string>
+    <string name="flow_review_show_full_app_name">View full app name</string>
     <string name="flow_review_install_source">Installed from</string>
     <string name="product_install_source_play_store">Google Play</string>
     <string name="product_install_source_pureapps">PureApps</string>
@@ -72,12 +73,12 @@
     <string name="flow_still_pending">Android hasn’t reported a result yet. You can check again later.</string>
     <string name="flow_terminal_unknown">Android didn’t report a final result. Check for the app in Android settings.</string>
     <string name="flow_cancel_title">Cancel this installation?</string>
-    <string name="flow_cancel_detail">PureApps Installer is preparing the files. You can review this package again later.</string>
+    <string name="flow_cancel_detail">PureApps APK Installer is preparing the files. You can review this package again later.</string>
     <string name="flow_keep_installing">Keep installing</string>
     <string name="flow_review_again">Review again</string>
     <string name="flow_find_file">Find file</string>
     <string name="flow_shared_unavailable">Couldn’t access the shared file</string>
-    <string name="flow_shared_unavailable_detail">Choose the app file directly to give PureApps Installer access to it.</string>
+    <string name="flow_shared_unavailable_detail">Choose the app file directly to give PureApps APK Installer access to it.</string>
     <string name="flow_temporary_read">File temporarily unavailable</string>
     <string name="flow_temporary_read_detail">Check that the file is available in your files app, then try again.</string>
     <string name="flow_legacy_blocked_detail">Android is blocking installs from unknown sources. You can review this setting under Security in Android settings.</string>

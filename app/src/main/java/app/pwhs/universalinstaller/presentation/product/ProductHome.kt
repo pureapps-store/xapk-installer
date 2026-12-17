@@ -69,7 +69,7 @@ internal fun ProductHome(
             ) {
                 if (feedback != null) LibraryFeedback(feedback) { onAction(ProductAction.DismissFeedback) }
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HomeInstallIntro { onAction(ProductAction.BrowseDirectory) }
+                    HomeInstallIntro { onAction(ProductAction.SelectInstallerFromHome) }
                     HomeInstallSteps()
                 }
                 HomeStoragePanel(storage, sideBySide, onAction)

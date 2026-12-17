@@ -7,6 +7,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +30,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.pwhs.universalinstaller.R
 
 @Composable
-internal fun ProductTerms(uri: Uri, onExternalLink: (Uri) -> Unit) {
+internal fun ProductLegalDocument(uri: Uri, @StringRes loadFailedMessage: Int, onExternalLink: (Uri) -> Unit) {
     var loading by remember(uri) { mutableStateOf(true) }
     var failed by remember(uri) { mutableStateOf(false) }
     val openExternalLink by rememberUpdatedState(onExternalLink)
@@ -41,7 +42,7 @@ internal fun ProductTerms(uri: Uri, onExternalLink: (Uri) -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(stringResource(R.string.product_terms_load_failed), textAlign = TextAlign.Center)
+                Text(stringResource(loadFailedMessage), textAlign = TextAlign.Center)
                 ProductButton(R.string.product_retry) {
                     loading = true
                     failed = false

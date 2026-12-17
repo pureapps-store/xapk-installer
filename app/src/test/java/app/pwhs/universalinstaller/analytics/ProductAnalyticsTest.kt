@@ -56,6 +56,33 @@ class ProductAnalyticsTest {
 
     private fun JsonObject.prop(key: String) = getValue("props").jsonObject.getValue(key).jsonPrimitive.content
 
+    @Test fun decliningTheLaunchPromptKeepsAnalyticsOffAcrossRestarts() {
+        val prefs = Preferences()
+        val app = sender(prefs = prefs) { error("Declining must not send analytics") }
+        assertTrue(app.shouldPromptOnLaunch.value)
+        assertFalse(app.enabled.value)
+        app.setEnabled(false)
+        assertFalse(app.shouldPromptOnLaunch.value)
+        val restored = sender(prefs = prefs) { error("Declining must not send analytics") }
+        assertFalse(restored.shouldPromptOnLaunch.value)
+        assertFalse(restored.enabled.value)
+    }
+
+    @Test fun acceptingLaunchConsentStartsReportingAndRemembersTheChoice() {
+        val prefs = Preferences()
+        val received = LinkedBlockingQueue<JsonObject>()
+        val app = sender(prefs = prefs) { Capture(received) }
+        app.trackOpen(AnalyticsScreen.HOME, AnalyticsSource.LAUNCHER)
+        assertTrue(received.isEmpty())
+        app.setEnabled(true)
+        assertFalse(app.shouldPromptOnLaunch.value)
+        assertTrue(app.trackOpen(AnalyticsScreen.HOME, AnalyticsSource.OPT_IN))
+        assertEquals("opt_in", received.next().prop("source"))
+        val restored = sender(prefs = prefs) { Capture(received) }
+        assertFalse(restored.shouldPromptOnLaunch.value)
+        assertTrue(restored.enabled.value)
+    }
+
     @Test fun everyEventAndScreenViewCarriesTheSharedDashboardMarker() {
         val received = LinkedBlockingQueue<JsonObject>()
         val analytics = sender(prefs = Preferences(true)) { Capture(received) }

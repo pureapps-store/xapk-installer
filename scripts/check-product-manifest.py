@@ -57,8 +57,8 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off", device_a
         allowed |= device_permissions
         if not device_permissions <= permissions:
             problems.append("device scanning permissions are missing")
-        elif declarations["android.permission.READ_EXTERNAL_STORAGE"].get(android("maxSdkVersion")) != "29":
-            problems.append("legacy read permission must end at Android 10")
+        elif declarations["android.permission.READ_EXTERNAL_STORAGE"].get(android("maxSdkVersion")) != "30":
+            problems.append("storage permission must include Android 11 for TV settings and end there")
     if not {install_permission, uninstall_permission} <= permissions or not permissions <= allowed:
         problems.append(f"unexpected permissions: {sorted(permissions - allowed)}")
     if internet not in permissions:
@@ -84,8 +84,12 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off", device_a
         {"action": {android("name"): "android.intent.action.DELETE"},
          "data": {android("scheme"): "package"}},
     ]
+    tv_enabled = root.find("uses-feature[@%s='android.software.leanback']" % android("name")) is not None
+    if tv_enabled:
+        required_queries.append({"action": {android("name"): "android.intent.action.MAIN"},
+                                 "category": {android("name"): "android.intent.category.LEANBACK_LAUNCHER"}})
     if len(intents) != len(required_queries) or any(query not in signatures for query in required_queries):
-        problems.append("package visibility queries must be scoped to launcher apps and Android's uninstall intent")
+        problems.append("package visibility queries must be scoped to phone/TV launcher apps and Android's uninstall intent")
 
     app = root.find("application")
     if app is None:

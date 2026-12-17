@@ -9,6 +9,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,6 +26,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -66,20 +71,43 @@ private val sections = listOf(
 internal fun ProductHelp() {
     var expanded by rememberSaveable { mutableIntStateOf(0) }
     val scroll = rememberScrollState()
+    val tv = LocalConfiguration.current.isTvMode()
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val wide = maxWidth >= 840.dp && LocalDensity.current.fontScale < 1.5f
-        val body = Modifier.widthIn(max = if (wide) 1080.dp else 600.dp).fillMaxWidth()
+        val bodyWidth = if (wide || tv) tvReadingColumnMaxWidth else productColumnMaxWidth
+        val body = Modifier.widthIn(max = bodyWidth).fillMaxWidth()
+            .then(if (tv) Modifier.productScrollbar(scroll) else Modifier)
             .verticalScroll(scroll).padding(horizontal = 20.dp, vertical = if (wide) 32.dp else 20.dp)
         val toggle: (Int) -> Unit = { expanded = if (expanded == it) 0 else it }
         if (wide) {
-            Row(body, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-                QuickStart(Modifier.weight(0.85f))
-                Questions(expanded, toggle, Modifier.weight(1.15f))
+            Row(body, horizontalArrangement = Arrangement.spacedBy(if (tv) 32.dp else 48.dp)) {
+                Column(Modifier.weight(if (tv) 0.70f else 0.85f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    QuickStart(Modifier.fillMaxWidth())
+                    if (tv) TvHelpContact()
+                }
+                Questions(expanded, toggle, Modifier.weight(if (tv) 1.30f else 1.15f))
             }
         } else {
             Column(body, verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 QuickStart(Modifier.fillMaxWidth())
+                if (tv) TvHelpContact()
                 Questions(expanded, toggle, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvHelpContact() {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant)) {
+        Row(Modifier.padding(20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(26.dp), tint = colors.primary)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.product_support), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.product_feedback_email), style = MaterialTheme.typography.bodyLarge, color = colors.primary)
             }
         }
     }
@@ -147,6 +175,11 @@ private fun Questions(expanded: Int, onToggle: (Int) -> Unit, modifier: Modifier
 private fun HelpQuestion(@StringRes question: Int, @StringRes answer: Int, expanded: Boolean, onToggle: () -> Unit) {
     val requester = remember { BringIntoViewRequester() }
     var revealOnOpen by remember { mutableStateOf(false) }
+    val tv = LocalConfiguration.current.isTvMode()
+    val focusInset = if (tv) 6.dp else 0.dp
+    val firstQuestion = tv && question == R.string.product_help_formats_title
+    val initialFocus = remember { FocusRequester() }
+    LaunchedEffect(firstQuestion) { if (firstQuestion) initialFocus.requestFocus() }
     Column(Modifier.fillMaxWidth().bringIntoViewRequester(requester)) {
         DisclosureButton(
             question, expanded,
@@ -154,8 +187,10 @@ private fun HelpQuestion(@StringRes question: Int, @StringRes answer: Int, expan
                 revealOnOpen = !expanded
                 onToggle()
             },
+            modifier = Modifier.padding(horizontal = focusInset, vertical = focusInset / 2)
+                .then(if (firstQuestion) Modifier.focusRequester(initialFocus) else Modifier),
             showPressHighlight = false,
-            horizontalPadding = helpCardInset,
+            horizontalPadding = helpCardInset - focusInset,
         )
         if (expanded) {
             Text(stringResource(answer), Modifier.padding(start = helpCardInset, end = helpCardInset, bottom = 16.dp),

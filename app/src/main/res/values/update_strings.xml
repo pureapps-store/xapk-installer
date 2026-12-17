@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_required">Update required</string>
+    <string name="update_required_detail">We’ve fixed a few bugs to make PureApps APK Installer run more smoothly. Please update to keep using the app. Thanks for using PureApps APK Installer!</string>
+    <string name="update_available">Update available</string>
+    <string name="update_available_detail">A new version of PureApps APK Installer is available.</string>
+    <string name="update_unsupported">This Android version cannot install the available update. Contact support for help.</string>
+    <string name="update_release_size">Version %1$s · %2$s</string>
+    <string name="update_google_play">Update on Google Play</string>
+    <string name="update_contact_support">Contact support</string>
+    <string name="update_exit">Exit</string>
+    <string name="update_later">Later</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_current">PureApps APK Installer is up to date.</string>
+    <string name="update_check_unavailable">Couldn’t check for updates. Try again later.</string>
+    <string name="update_check_incompatible">The available update requires a newer version of Android.</string>
+</resources>

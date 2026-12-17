@@ -30,4 +30,5 @@
         <item quantity="many">%1$d ملفًا معروضًا</item>
         <item quantity="other">%1$d ملف معروض</item>
     </plurals>
+    <string name="picker_tv_files_access_detail">لتصفح ملفاتك، مرّر لأسفل إلى الأذونات في إعدادات التطبيق واسمح بالوصول إلى الملفات.</string>
 </resources>

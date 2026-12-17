@@ -169,7 +169,7 @@ class ProductHomeTest {
                     text(heading).performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                     val style = layouts.single().layoutInput.style
                     assertEquals(FontWeight.SemiBold, style.fontWeight)
-                    assertEquals(20.sp, style.fontSize)
+                    assertEquals(16.sp, style.fontSize)
                 }
                 text(R.string.product_choose_file).assertDoesNotExist()
                 text(R.string.home_browse_directory).performScrollTo().assertIsDisplayed().assertHasClickAction()
@@ -205,8 +205,9 @@ class ProductHomeTest {
     }
 
     @Test
-    fun installationFirstHomeShowsGuideAndOpensInternalDirectory() {
+    fun installationFirstHomeShowsGuideAndOpensApks() {
         assumeTrue(DevicePackageFiles.enabled)
+        val needsFileAccess = !DevicePackageFiles.hasAccess(compose.activity)
         compose.waitUntil(timeoutMillis = 5_000) { homeTitle().isDisplayed() }
         compose.onNodeWithText("Install XAPK files").assertIsDisplayed()
         val select = compose.onNodeWithText("Select XAPK file").assertIsDisplayed().assertHasClickAction()
@@ -214,11 +215,10 @@ class ProductHomeTest {
             compose.onNodeWithText(step).performScrollTo().assertIsDisplayed()
         }
         select.performScrollTo().performClick()
-        val directory = text(R.string.picker_directory_title)
-        compose.waitUntil(timeoutMillis = 5_000) { directory.isDisplayed() }
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.product_back)).performClick()
-        homeTitle().assertIsDisplayed()
-        directory.assertDoesNotExist()
+        val apks = compose.onNode(hasText("APKs") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+        compose.waitUntil(timeoutMillis = 5_000) { apks.isDisplayed() }
+        if (needsFileAccess) text(R.string.device_access_title).assertIsDisplayed()
+        text(R.string.product_choose_file).assertDoesNotExist()
     }
 
     @Test
@@ -555,7 +555,7 @@ class ProductHomeTest {
         intents.addIntentCallback(callback)
         try {
             val dialog = hasAnyAncestor(isDialog())
-            val title = compose.onNode(hasText("Rate PureApps Installer") and dialog)
+            val title = compose.onNode(hasText("Rate PureApps APK Installer") and dialog)
             val submit = compose.onNode(hasText("Submit feedback") and dialog)
             fun assertRating(score: Int, openRating: () -> Unit) {
                 openRating()
@@ -595,52 +595,35 @@ class ProductHomeTest {
     }
 
     @Test
-    fun startupNameIsCenteredBelowTheLogoAndHandoffWaitsForAnimation() {
-        var animationFinished = false
+    fun startupLogoIsStaticAndTheNameIsCenteredBelowIt() {
         compose.mainClock.autoAdvance = false
         try {
             compose.runOnUiThread {
                 compose.activity.setContent {
-                    PureAppsTheme(darkTheme = false) {
-                        ProductStartup(onAnimationFinished = { animationFinished = true })
-                    }
+                    PureAppsTheme(darkTheme = false) { ProductStartup() }
                 }
             }
-            compose.mainClock.advanceTimeBy(230)
+            compose.mainClock.advanceTimeBy(64)
             val logoNode = compose.onNodeWithTag("startup-logo").assertIsDisplayed()
             val logo = logoNode.fetchSemanticsNode().boundsInRoot
-            val name = compose.onNodeWithText("PureApps Installer").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val name = compose.onNodeWithText("PureApps APK Installer").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue(name.top > logo.bottom)
             assertEquals(logo.center.x, name.center.x, 1f)
-            compose.runOnIdle { assertFalse(animationFinished) }
 
-            fun greenCenterX(): Float? {
-                val pixels = logoNode.captureToImage().toPixelMap()
-                var greenPixels = 0
-                var xTotal = 0L
-                for (y in 0 until pixels.height) {
-                    for (x in 0 until pixels.width) {
-                        val pixel = pixels[x, y]
-                        if (pixel.green > pixel.red + .12f && pixel.green > pixel.blue + .08f) {
-                            greenPixels++
-                            xTotal += x
-                        }
-                    }
+            val displayed = logoNode.captureToImage().toPixelMap()
+            assertTrue("The green corner should be visible immediately", (0 until displayed.height).any { y ->
+                (0 until displayed.width).any { x ->
+                    val pixel = displayed[x, y]
+                    pixel.green > pixel.red + .12f && pixel.green > pixel.blue + .08f
                 }
-                return if (greenPixels > 20) xTotal.toFloat() / greenPixels else null
-            }
-            assertEquals(null, greenCenterX())
-            compose.mainClock.advanceTimeBy(260)
-            val incomingTileX = checkNotNull(greenCenterX())
+            })
+            assertEquals(Color.White, displayed[displayed.width / 2, displayed.height / 12])
 
-            compose.mainClock.advanceTimeBy(630)
-            val settledTileX = checkNotNull(greenCenterX())
-            assertTrue("The green corner should visibly travel inward", incomingTileX - settledTileX > logo.width * 0.12f)
-            val settled = logoNode.captureToImage().toPixelMap()
-            assertEquals(Color.White, settled[settled.width / 2, settled.height / 12])
-
-            compose.mainClock.advanceTimeBy(300)
-            compose.runOnIdle { assertTrue(animationFinished) }
+            compose.mainClock.advanceTimeBy(700)
+            val later = logoNode.captureToImage().toPixelMap()
+            assertTrue("The startup logo should stay still", (0 until displayed.height).all { y ->
+                (0 until displayed.width).all { x -> displayed[x, y] == later[x, y] }
+            })
         } finally {
             compose.mainClock.autoAdvance = true
         }
@@ -745,7 +728,7 @@ class ProductHomeTest {
                 review?.inspecting == false && review.packageReview.canShare
             }
             val review = model.page.value as ProductPage.Review
-            assertEquals(format == "XAPK", review.awaitingXapkInstall)
+            assertTrue(review.awaitingArchiveInstall)
             val appLabel = review.packageReview.appLabel.takeUnless { it == fileName }
             compose.onNodeWithContentDescription("Share original").performClick()
             compose.waitUntil { chooser.get() != null }
@@ -791,6 +774,30 @@ class ProductHomeTest {
             assertEquals("mailto", email.data?.scheme)
             assertEquals("installer@pureapps.com", email.data?.schemeSpecificPart)
             text(R.string.product_settings_appearance).performScrollTo().assertIsDisplayed()
+        } finally {
+            intents.removeIntentCallback(callback)
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test
+    fun privacyPolicyOpensTheConfiguredUrlFromSettings() {
+        val url = compose.activity.getString(R.string.product_privacy_url)
+        assumeTrue(url.isNotBlank())
+        compose.onNodeWithContentDescription("Settings").performClick()
+
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val intents = IntentMonitorRegistry.getInstance()
+        val openedUrl = AtomicReference<Uri>()
+        val callback = IntentCallback { intent ->
+            if (intent?.action == Intent.ACTION_VIEW) openedUrl.compareAndSet(null, intent.data)
+        }
+        val monitor = instrumentation.addMonitor(IntentFilter(Intent.ACTION_VIEW).apply { addDataScheme("https") }, null, true)
+        intents.addIntentCallback(callback)
+        try {
+            text(R.string.product_privacy).performScrollTo().performClick()
+            compose.waitUntil { openedUrl.get() != null }
+            assertEquals(Uri.parse(url), openedUrl.get())
         } finally {
             intents.removeIntentCallback(callback)
             instrumentation.removeMonitor(monitor)

@@ -16,7 +16,7 @@ val brand = Properties().apply {
 }
 fun Properties.value(key: String): String = getProperty(key).orEmpty().trim()
 
-val productName = brand.value("appName").ifBlank { "PureApps Installer" }
+val productName = brand.value("appName").ifBlank { "PureApps APK Installer" }
 val productId = brand.value("applicationId").ifBlank { "com.pureapps.installer" }
 val sharedAnalyticsSite = "pureapps.com"
 val releaseAnalyticsSite = brand.getProperty("plausibleSite", sharedAnalyticsSite).trim()
@@ -135,8 +135,8 @@ android {
         applicationId = productId
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = brand.value("versionCode").toIntOrNull()?.takeIf { it > 0 } ?: 11
-        versionName = brand.value("versionName").ifBlank { "1.6.1" }
+        versionCode = brand.value("versionCode").toIntOrNull()?.takeIf { it > 0 } ?: 135
+        versionName = brand.value("versionName").ifBlank { "1.3.5" }
         resValue("string", "app_name", productName)
         resValue("string", "product_name", productName)
         resValue("string", "product_privacy_url", brand.getProperty("privacyUrl", ""))
@@ -202,6 +202,14 @@ android {
         compose = true
         buildConfig = true
         resValues = true
+    }
+}
+
+androidComponents {
+    beforeVariants { variant ->
+        if (variant.buildType in setOf("release", "direct")) {
+            variant.minSdk = libs.versions.releaseMinSdk.get().toInt()
+        }
     }
 }
 

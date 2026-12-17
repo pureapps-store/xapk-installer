@@ -1,10 +1,11 @@
 <resources>
-    <string name="flow_permission_explanation">في إعدادات Android، فعّل «السماح من هذا المصدر» لتطبيق PureApps Installer. ثم عُد إلى هنا لمراجعة الملف والمتابعة.</string>
+    <string name="flow_permission_explanation">في إعدادات Android، فعّل «السماح من هذا المصدر» لتطبيق PureApps APK Installer. ثم عُد إلى هنا لمراجعة الملف والمتابعة.</string>
     <string name="flow_reinstall_without_data">إعادة التثبيت بدون البيانات الإضافية</string>
     <string name="flow_reinstall_complete">اكتملت إعادة التثبيت</string>
     <string name="flow_technical_details">التفاصيل التقنية</string>
     <string name="flow_review_file_name">اسم الملف</string>
     <string name="flow_review_app_name">اسم التطبيق</string>
+    <string name="flow_review_show_full_app_name">عرض اسم التطبيق كاملًا</string>
     <string name="flow_review_install_source">مصدر التثبيت</string>
     <string name="product_install_source_play_store">Google Play</string>
     <string name="product_install_source_pureapps">PureApps</string>
@@ -72,12 +73,12 @@
     <string name="flow_still_pending">لم يبلّغ Android عن النتيجة بعد. يمكنك التحقق مجددًا لاحقًا.</string>
     <string name="flow_terminal_unknown">لم يبلّغ Android عن النتيجة النهائية. ابحث عن التطبيق في إعدادات Android.</string>
     <string name="flow_cancel_title">هل تريد إلغاء التثبيت؟</string>
-    <string name="flow_cancel_detail">يُحضّر PureApps Installer الملفات. يمكنك مراجعة هذه الحزمة مجددًا لاحقًا.</string>
+    <string name="flow_cancel_detail">يُحضّر PureApps APK Installer الملفات. يمكنك مراجعة هذه الحزمة مجددًا لاحقًا.</string>
     <string name="flow_keep_installing">متابعة التثبيت</string>
     <string name="flow_review_again">المراجعة مجددًا</string>
     <string name="flow_find_file">البحث عن الملف</string>
     <string name="flow_shared_unavailable">تعذّر الوصول إلى الملف المُشارَك</string>
-    <string name="flow_shared_unavailable_detail">اختر ملف التطبيق مباشرةً للسماح لـ PureApps Installer بالوصول إليه.</string>
+    <string name="flow_shared_unavailable_detail">اختر ملف التطبيق مباشرةً للسماح لـ PureApps APK Installer بالوصول إليه.</string>
     <string name="flow_temporary_read">الملف غير متاح مؤقتًا</string>
     <string name="flow_temporary_read_detail">تحقّق من توفّر الملف في تطبيق الملفات ثم أعد المحاولة.</string>
     <string name="flow_legacy_blocked_detail">يحظر Android تثبيت التطبيقات من مصادر غير معروفة. يمكنك مراجعة هذا الخيار في قسم الأمان ضمن إعدادات Android.</string>

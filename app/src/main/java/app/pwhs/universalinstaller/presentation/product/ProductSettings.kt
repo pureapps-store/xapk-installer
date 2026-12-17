@@ -5,6 +5,10 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -16,8 +20,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -27,6 +34,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +42,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -42,7 +52,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -52,18 +70,25 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pwhs.universalinstaller.R
 import app.pwhs.universalinstaller.analytics.ProductAnalytics
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun ProductSettings(page: ProductPage.Settings, onAction: (ProductAction) -> Unit, onRate: () -> Unit) {
+internal fun ProductSettings(
+    page: ProductPage.Settings,
+    onAction: (ProductAction) -> Unit,
+    onRate: () -> Unit,
+    onCheckForUpdates: (() -> Unit)?,
+) {
     var showLocalPrivacy by rememberSaveable { mutableStateOf(false) }
     if (showLocalPrivacy) {
-        FullTextDialog(R.string.local_privacy_heading, stringResource(R.string.local_privacy_detail)) { showLocalPrivacy = false }
+        LocalAppDataDialog { showLocalPrivacy = false }
     }
     ProductColumn(scrollState = remember { ScrollState(0) }) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -123,13 +148,13 @@ internal fun ProductSettings(page: ProductPage.Settings, onAction: (ProductActio
                     ProductSupportingText(stringResource(R.string.product_version, page.version))
                 }
             }
+            if (onCheckForUpdates != null) {
+                LibraryActionRow(R.string.update_check, onClick = onCheckForUpdates)
+            }
             LibraryActionRow(R.string.product_open_source) { onAction(ProductAction.ShowLicenses) }
             LibraryActionRow(R.string.local_privacy_heading) { showLocalPrivacy = true }
             if (ProductLink.Privacy in page.links) {
-                val label = if (stringResource(R.string.product_privacy_url) == "https://pureapps.com/privacy/") {
-                    R.string.website_privacy
-                } else R.string.product_privacy
-                LibraryActionRow(label, external = true) { onAction(ProductAction.OpenLink(ProductLink.Privacy)) }
+                LibraryActionRow(R.string.product_privacy, external = true) { onAction(ProductAction.OpenLink(ProductLink.Privacy)) }
             }
             LibraryActionRow(R.string.product_terms) { onAction(ProductAction.ShowTerms) }
             if (ProductLink.Source in page.links) {
@@ -140,11 +165,57 @@ internal fun ProductSettings(page: ProductPage.Settings, onAction: (ProductActio
 }
 
 @Composable
-private fun SettingsToggleRow(@StringRes label: Int, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+internal fun LocalAppDataDialog(onDismiss: () -> Unit) {
+    val tv = LocalConfiguration.current.isTvMode()
+    val scroll = rememberScrollState()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = if (tv) Modifier.widthIn(max = 740.dp).fillMaxWidth(.95f) else Modifier,
+        properties = DialogProperties(usePlatformDefaultWidth = !tv),
+        icon = {
+            Icon(Icons.Outlined.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        },
+        title = { Text(stringResource(R.string.local_privacy_heading)) },
+        text = {
+            Column(
+                Modifier.then(if (tv) Modifier.productScrollbar(scroll) else Modifier).verticalScroll(scroll).tvLicenseScroll(scroll),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                LocalAppDataSection(R.string.local_privacy_saved_heading, R.string.local_privacy_saved_detail)
+                LocalAppDataSection(R.string.local_privacy_access_heading, R.string.local_privacy_access_detail)
+                LocalAppDataSection(R.string.local_privacy_clear_heading, R.string.local_privacy_clear_detail)
+            }
+        },
+        confirmButton = {
+            if (tv) {
+                TvDialogTextButton(R.string.product_done, onClick = onDismiss)
+            } else {
+                ProductTextButton(onClick = onDismiss, modifier = Modifier.productFocusRing()) {
+                    Text(stringResource(R.string.product_done))
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun LocalAppDataSection(@StringRes title: Int, @StringRes detail: Int) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            stringResource(title), Modifier.semantics { heading() },
+            color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall,
+        )
+        Text(stringResource(detail), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+internal fun SettingsToggleRow(@StringRes label: Int, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val rowSpacing = if (LocalConfiguration.current.isTvMode()) 0.dp else 4.dp
     Row(
         Modifier.fillMaxWidth().productFocusRing()
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(vertical = 4.dp).heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(vertical = rowSpacing).heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -169,7 +240,7 @@ internal fun AnalyticsChoice(enabled: Boolean, onConsent: (Boolean) -> Unit) {
             .toggleable(value = enabled, role = Role.Switch) { requested ->
                 if (requested) disclose = true else onConsent(false)
             }
-            .heightIn(min = 56.dp).padding(vertical = 8.dp),
+            .heightIn(min = 56.dp).padding(horizontal = tvFocusContentInset(), vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -180,15 +251,23 @@ internal fun AnalyticsChoice(enabled: Boolean, onConsent: (Boolean) -> Unit) {
         Switch(checked = enabled, onCheckedChange = null)
     }
     if (disclose && !enabled) {
-        ProductConfirmDialog(
-            title = R.string.analytics_dialog_title,
-            message = R.string.analytics_disclosure,
-            confirm = R.string.analytics_allow,
-            dismiss = R.string.analytics_decline,
-            onDismiss = { disclose = false },
-            onConfirm = { disclose = false; onConsent(true) },
+        AnalyticsConsentDialog(
+            onKeepOff = { disclose = false },
+            onAllow = { disclose = false; onConsent(true) },
         )
     }
+}
+
+@Composable
+internal fun AnalyticsConsentDialog(onKeepOff: () -> Unit, onAllow: () -> Unit) {
+    ProductConfirmDialog(
+        title = R.string.analytics_dialog_title,
+        message = R.string.analytics_disclosure,
+        confirm = R.string.analytics_allow,
+        dismiss = R.string.analytics_decline,
+        onDismiss = onKeepOff,
+        onConfirm = onAllow,
+    )
 }
 
 @Composable
@@ -204,7 +283,7 @@ private fun SettingsGroup(
 }
 
 @Composable
-private fun ThemeChoices(current: ProductTheme, onSelect: (ProductTheme) -> Unit) {
+internal fun ThemeChoices(current: ProductTheme, onSelect: (ProductTheme) -> Unit) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stacked = LocalDensity.current.fontScale >= 1.4f || maxWidth < 280.dp
@@ -261,11 +340,12 @@ internal fun LibraryActionRow(
     showsArrow: Boolean = true,
     contentInsets: PaddingValues = PaddingValues(0.dp),
     leadingIcon: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().productFocusRing().clickable(role = Role.Button, onClick = onClick)
-            .padding(contentInsets).heightIn(min = 56.dp).padding(vertical = 10.dp),
+        modifier.fillMaxWidth().productFocusRing().clickable(role = Role.Button, onClick = onClick)
+            .padding(contentInsets.withTvFocusContentInsets()).heightIn(min = 56.dp).padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -302,18 +382,29 @@ private enum class LicenseText(val title: Int, val raw: Int) {
 @Composable
 internal fun ProductLicenses(modifier: Modifier, onBack: () -> Unit) {
     var document by rememberSaveable { mutableStateOf<LicenseText?>(null) }
+    var lastLicense by rememberSaveable { mutableStateOf(LicenseText.Gpl) }
     val selected = document
+    val overviewScroll = rememberScrollState()
+    val tv = LocalConfiguration.current.isTvMode()
+    val readingWidth = if (tv) tvReadingColumnMaxWidth else productColumnMaxWidth
     BackHandler(enabled = selected != null) { document = null }
     ProductFrame(selected?.title ?: R.string.product_open_source, modifier, { if (selected == null) onBack() else document = null }) {
         if (selected == null) {
-            ProductColumn {
+            ProductColumn(scrollState = overviewScroll, maxWidth = readingWidth, showScrollbar = tv) {
+                val gplFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { if (tv) gplFocus.requestFocus() }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     LibraryHeading(R.string.library_license_texts)
                     SettingsGroup {
-                        LicenseText.entries.forEach { license -> LibraryActionRow(license.title) { document = license } }
+                        LicenseText.entries.forEach { license ->
+                            LibraryActionRow(license.title,
+                                modifier = if (tv && license == lastLicense) Modifier.focusRequester(gplFocus) else Modifier,
+                            ) { lastLicense = license; document = license }
+                        }
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.fillMaxWidth().tvLicenseScroll(overviewScroll),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     LibraryHeading(R.string.library_license_components)
                     LicenseCredit(R.string.library_license_product_names, R.string.library_license_product)
                     LicenseCredit(R.string.library_license_ackpine, R.string.library_license_ackpine_detail)
@@ -336,8 +427,14 @@ internal fun ProductLicenses(modifier: Modifier, onBack: () -> Unit) {
                     }
                 }
             }
+            val documentScroll = rememberLazyListState()
+            val documentFocus = remember { FocusRequester() }
+            LaunchedEffect(selected) { if (tv) documentFocus.requestFocus() }
             LazyColumn(
-                modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
+                state = documentScroll,
+                modifier = Modifier.widthIn(max = readingWidth).fillMaxWidth()
+                    .then(if (tv) Modifier.focusRequester(documentFocus).productScrollbar(documentScroll) else Modifier)
+                    .tvLicenseScroll(documentScroll),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -350,6 +447,30 @@ internal fun ProductLicenses(modifier: Modifier, onBack: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.tvLicenseScroll(scroll: ScrollableState): Modifier {
+    if (!LocalConfiguration.current.isTvMode()) return this
+    return tvReadingScrollKeys(scroll).focusable()
+}
+
+@Composable
+internal fun Modifier.tvReadingScrollKeys(scroll: ScrollableState): Modifier {
+    val scope = rememberCoroutineScope()
+    val step = with(LocalDensity.current) { 144.dp.toPx() }
+    return onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        val distance = when (event.key) {
+            Key.DirectionDown -> if (scroll.canScrollForward) step else 0f
+            Key.DirectionUp -> if (scroll.canScrollBackward) -step else 0f
+            else -> 0f
+        }
+        if (distance == 0f) false else {
+            scope.launch { scroll.animateScrollBy(distance, tween(150)) }
+            true
         }
     }
 }

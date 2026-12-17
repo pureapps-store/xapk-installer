@@ -24,11 +24,10 @@
     <string name="product_settings">الإعدادات</string>
     <string name="product_rate_us">قيّمنا</string>
     <string name="product_view_play_store">عرض على متجر Play</string>
-    <string name="product_rate_title">قيّم PureApps Installer</string>
-    <string name="product_rate_message">شارك تجربتك على Google Play. يساعدنا تقييمك على تحسين PureApps Installer.</string>
+    <string name="product_rate_title">قيّم PureApps APK Installer</string>
+    <string name="product_rate_message">شارك تجربتك على Google Play. يساعدنا تقييمك على تحسين PureApps APK Installer.</string>
     <string name="product_rating_close">إغلاق التقييم</string>
     <string name="product_rating_question">كيف كانت تجربتك؟</string>
-    <string name="product_rating_help">تابع إلى Google Play لتقييم التطبيق.</string>
     <string name="product_rating_submit">إرسال الملاحظات</string>
     <plurals name="product_rating_star_count">
         <item quantity="zero">%1$d نجوم</item>
@@ -69,7 +68,7 @@
     <string name="product_assets_included">تحتوي هذه الحزمة على بيانات تطبيق إضافية.</string>
     <string name="product_assets_unsupported_title">لن تُضاف البيانات الإضافية</string>
     <string name="product_assets_consent">أوافق على تثبيت التطبيق دون البيانات الإضافية</string>
-    <string name="product_install_permission_title">السماح بالتثبيت من PureApps Installer</string>
+    <string name="product_install_permission_title">السماح بالتثبيت من PureApps APK Installer</string>
     <string name="product_file_name">الملف المصدر</string>
     <string name="product_package_id">معرّف الحزمة</string>
     <string name="product_certificate_fingerprint">بصمة الشهادة SHA-256</string>
@@ -87,7 +86,7 @@
     <string name="product_problem_unreadable">تعذّر فتح الملف</string>
     <string name="product_problem_unreadable_detail">اختر الملف مجددًا من مدير الملفات.</string>
     <string name="product_problem_invalid">تعذّر التحقّق من الحزمة</string>
-    <string name="product_problem_invalid_detail">تعذّر على PureApps Installer التحقّق من ملفات التطبيق داخل الحزمة. اختر نسخة كاملة من المصدر الأصلي للتطبيق.</string>
+    <string name="product_problem_invalid_detail">تعذّر على PureApps APK Installer التحقّق من ملفات التطبيق داخل الحزمة. اختر نسخة كاملة من المصدر الأصلي للتطبيق.</string>
     <string name="product_problem_splits">تنقص الحزمة بعض ملفات التطبيق</string>
     <string name="product_problem_splits_detail">اختر حزمة كاملة أو حدّد ملف APK الأساسي والأجزاء المطابقة له معًا.</string>
     <string name="product_problem_abi">تتطلب هذه النسخة معالجًا مختلفًا</string>
@@ -103,7 +102,7 @@
     <string name="product_problem_signer">لا يطابق توقيع التحديث توقيع التطبيق المثبّت</string>
     <string name="product_problem_signer_detail">احصل على التحديث من المصدر الأصلي.</string>
     <string name="product_problem_play_self_update">التحديث عبر Google Play</string>
-    <string name="product_problem_play_self_update_detail">يمكنك إدارة تحديثات PureApps Installer في Google Play.</string>
+    <string name="product_problem_play_self_update_detail">يمكنك إدارة تحديثات PureApps APK Installer في Google Play.</string>
     <string name="product_problem_blocked">منع Android التثبيت</string>
     <string name="product_problem_blocked_detail">تحقّق من إعدادات جهازك أو تواصل مع مشرف الجهاز.</string>
     <string name="product_problem_assets">لم تُضف البيانات الإضافية</string>
@@ -129,7 +128,7 @@
     <string name="product_sort_size">الأكبر أولًا</string>
     <string name="product_clear_history">مسح السجلّ</string>
     <string name="product_clear_history_title">هل تريد مسح السجلّ؟</string>
-    <string name="product_clear_history_detail">سيتم مسح سجلات التثبيت والإزالة من PureApps Installer. ستبقى الملفات الأصلية والتطبيقات المثبّتة على جهازك.</string>
+    <string name="product_clear_history_detail">سيتم مسح سجلات التثبيت والإزالة من PureApps APK Installer. ستبقى الملفات الأصلية والتطبيقات المثبّتة على جهازك.</string>
     <string name="product_settings_appearance">المظهر</string>
     <string name="product_theme_light">فاتح</string>
     <string name="product_theme_dark">داكن</string>
@@ -141,6 +140,7 @@
     <string name="product_terms">شروط الخدمة</string>
     <string name="product_terms_back">رجوع، يفتح pureapps.com في متصفحك</string>
     <string name="product_terms_load_failed">تعذّر تحميل شروط الخدمة.</string>
+    <string name="product_privacy_load_failed">تعذّر تحميل سياسة الخصوصية.</string>
     <string name="product_source">الشيفرة المصدرية لهذا الإصدار</string>
     <string name="product_support">التواصل مع الدعم</string>
     <string name="product_help_formats_title">ما الملفات التي يمكنني تثبيتها؟</string>

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -56,7 +57,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
@@ -75,10 +75,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
@@ -86,6 +91,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -117,6 +124,7 @@ fun ProductScreen(
     onAction: (ProductAction) -> Unit,
     modifier: Modifier = Modifier,
     finishingUninstall: Boolean = false,
+    onCheckForUpdates: (() -> Unit)? = null,
 ) {
     val posture = LocalAdaptiveLayoutInfo.current.posture
     val density = LocalDensity.current
@@ -125,6 +133,13 @@ fun ProductScreen(
     val inputLock = if (page is ProductPage.Files && page.showsLoadingIndicator && !page.initialScanInProgress) {
         Modifier.blockAppsLoadingInput()
     } else Modifier
+    if (androidx.compose.ui.platform.LocalConfiguration.current.isTvMode()) {
+        ProductTvScreen(page, onAction, screen.then(inputLock), onCheckForUpdates) { tvAction ->
+            ProductPageContent(page, back, tvAction, Modifier, true, onCheckForUpdates)
+        }
+        if (finishingUninstall) UninstallProgressDialog()
+        return
+    }
     BoxWithConstraints(screen.then(inputLock)) {
         var alignment = Alignment.TopStart
         val frame = when (posture) {
@@ -142,7 +157,7 @@ fun ProductScreen(
         }
         val wideNavigation = maxWidth >= 840.dp && density.fontScale < 1.5f && posture == FoldablePosture.Normal
         Box(Modifier.fillMaxSize(), contentAlignment = alignment) {
-            ProductPageContent(page, back, onAction, frame, wideNavigation)
+            ProductPageContent(page, back, onAction, frame, wideNavigation, onCheckForUpdates)
         }
     }
     if (finishingUninstall) UninstallProgressDialog()
@@ -194,6 +209,7 @@ private fun ProductPageContent(
     onAction: (ProductAction) -> Unit,
     modifier: Modifier,
     wideNavigation: Boolean,
+    onCheckForUpdates: (() -> Unit)?,
 ) {
     val tab = when (page) {
         is ProductPage.Home -> ProductTab.Home
@@ -269,10 +285,9 @@ private fun ProductPageContent(
                 actions = {
                     if (headerReview != null) {
                         if (!headerReview.packageName.isNullOrBlank()) {
-                            IconButton(
+                            ProductHeaderIconButton(
                                 onClick = { onAction(ProductAction.ViewOnPlayStore) },
                                 enabled = reviewing,
-                                modifier = Modifier.productFocusRing(CircleShape),
                             ) {
                                 Icon(
                                     painterResource(R.drawable.product_play_store),
@@ -313,7 +328,9 @@ private fun ProductPageContent(
             ProductHistory(page.entries, onAction)
         }
         is ProductPage.Settings -> ProductFrame(R.string.product_settings, modifier, back) {
-            pageState.SaveableStateProvider("settings") { ProductSettings(page, onAction, onRate = { showRating = true }) }
+            pageState.SaveableStateProvider("settings") {
+                ProductSettings(page, onAction, onRate = { showRating = true }, onCheckForUpdates = onCheckForUpdates)
+            }
         }
         ProductPage.Help -> ProductFrame(R.string.product_help, modifier, back) { ProductHelp() }
         ProductPage.Licenses -> ProductLicenses(modifier, back)
@@ -323,7 +340,10 @@ private fun ProductPageContent(
             onBack = { onAction(ProductAction.LeaveTermsForWebsite) },
             backDescription = R.string.product_terms_back,
         ) {
-            ProductTerms(page.uri) { onAction(ProductAction.OpenTermsLink(it)) }
+            ProductLegalDocument(page.uri, R.string.product_terms_load_failed) { onAction(ProductAction.OpenLegalLink(it)) }
+        }
+        is ProductPage.Privacy -> ProductFrame(R.string.product_privacy, modifier, back) {
+            ProductLegalDocument(page.uri, R.string.product_privacy_load_failed) { onAction(ProductAction.OpenLegalLink(it)) }
         }
     }
     if (showRating) {
@@ -353,6 +373,7 @@ internal fun ProductFrame(
     @StringRes backDescription: Int = R.string.product_back,
     showHeaderDivider: Boolean = true,
     headerContent: (@Composable RowScope.() -> Unit)? = null,
+    backModifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -383,7 +404,7 @@ internal fun ProductFrame(
                             headerContent()
                         } else {
                             if (onBack != null) {
-                                IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.productFocusRing(CircleShape)) {
+                                ProductHeaderIconButton(onClick = onBack, modifier = backModifier, enabled = backEnabled) {
                                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(backDescription))
                                 }
                             }
@@ -413,7 +434,7 @@ internal fun ProductFrame(
 
 @Composable
 private fun PackageShareButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    IconButton(onClick, enabled = enabled, modifier = Modifier.productFocusRing(CircleShape)) {
+    ProductHeaderIconButton(onClick, enabled = enabled) {
         Icon(Icons.Outlined.Share, label)
     }
 }
@@ -423,10 +444,12 @@ internal fun ProductColumn(
     scrollState: ScrollState = rememberScrollState(),
     maxWidth: Dp = productColumnMaxWidth,
     horizontalPadding: Dp = productColumnHorizontalPadding,
+    showScrollbar: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = Modifier.widthIn(max = maxWidth).fillMaxWidth()
+            .then(if (showScrollbar) Modifier.productScrollbar(scrollState) else Modifier)
             .verticalScroll(scrollState).padding(horizontal = horizontalPadding, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
         content = content,
@@ -434,6 +457,7 @@ internal fun ProductColumn(
 }
 
 internal val productColumnMaxWidth = 600.dp
+internal val tvReadingColumnMaxWidth = 1080.dp
 internal val productColumnHorizontalPadding = 20.dp
 
 @Composable
@@ -493,10 +517,13 @@ internal fun ProductButton(
         else -> buttonColors
     }
     val focusColor = if (destructive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+    val focusModifier = if (LocalConfiguration.current.isTvMode()) {
+        Modifier.tvFilledButtonFocusRing(shape, buttonColors.containerColor)
+    } else Modifier.productFocusRing(shape, focusColor)
     CompositionLocalProvider(LocalRippleConfiguration provides ProductFeedbackRipple) {
         Button(
             onClick, modifier = modifier.fillMaxWidth().heightIn(min = productButtonMinHeight)
-                .productFocusRing(shape, focusColor)
+                .then(focusModifier)
                 .productPressFeedback(interactions, MaterialTheme.shapes.medium, Color.Black),
             shape = shape, enabled = canClick, colors = colors, interactionSource = interactions,
         ) {
@@ -589,6 +616,24 @@ internal fun PackageMark(size: Dp, @DrawableRes icon: Int = R.drawable.product_p
 internal fun fileSize(bytes: Long?): String = bytes?.let { Formatter.formatFileSize(LocalContext.current, it) }
     ?: stringResource(R.string.product_unknown_value)
 
+private val tvFocusContentSpacing = 10.dp
+
+@Composable
+internal fun tvFocusContentInset(existing: Dp = 0.dp): Dp =
+    if (LocalConfiguration.current.isTvMode()) existing.coerceAtLeast(tvFocusContentSpacing) else existing
+
+@Composable
+internal fun PaddingValues.withTvFocusContentInsets(): PaddingValues {
+    if (!LocalConfiguration.current.isTvMode()) return this
+    val direction = LocalLayoutDirection.current
+    return PaddingValues.Absolute(
+        left = calculateLeftPadding(direction).coerceAtLeast(tvFocusContentSpacing),
+        top = calculateTopPadding(),
+        right = calculateRightPadding(direction).coerceAtLeast(tvFocusContentSpacing),
+        bottom = calculateBottomPadding(),
+    )
+}
+
 @Composable
 internal fun Modifier.productFocusRing(
     shape: Shape = MaterialTheme.shapes.small,
@@ -597,6 +642,22 @@ internal fun Modifier.productFocusRing(
     var focused by remember { mutableStateOf(false) }
     return onFocusChanged { focused = it.isFocused }
         .then(if (focused) Modifier.border(2.dp, color, shape) else Modifier)
+}
+
+@Composable
+internal fun Modifier.tvFilledButtonFocusRing(shape: Shape, color: Color): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return onFocusChanged { focused = it.isFocused }.drawWithContent {
+        drawContent()
+        if (focused) {
+            val stroke = 2.dp.toPx()
+            val outset = 2.dp.toPx() + stroke / 2f
+            val outline = shape.createOutline(Size(size.width + outset * 2, size.height + outset * 2), layoutDirection, this)
+            translate(-outset, -outset) {
+                drawOutline(outline, color, style = Stroke(stroke))
+            }
+        }
+    }
 }
 
 @Composable

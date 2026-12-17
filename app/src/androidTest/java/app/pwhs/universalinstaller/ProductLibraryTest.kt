@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Environment
 import android.text.format.Formatter
@@ -20,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -41,6 +43,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -382,6 +385,35 @@ class ProductLibraryTest {
     }
 
     @Test
+    fun deleteFilePressHighlightsTheWholeMenuCard() {
+        assumeTrue(Build.VERSION.SDK_INT >= 26)
+        val file = ProductFile(app.id, app.name, app.format, app.sizeBytes, 1L)
+        display(ProductPage.Files(listOf(file), deviceAccess = DeviceAccess.Ready, tab = ProductTab.Apks))
+        compose.onNodeWithText(file.name).performTouchInput { longClick() }
+        val card = compose.onNode(isPopup()).assertIsDisplayed()
+        val edgeInset = with(compose.density) { 4.dp.roundToPx() }
+        fun edgeColors(): Pair<Color, Color> {
+            val pixels = card.captureToImage().toPixelMap()
+            val centerX = pixels.width / 2
+            return pixels[centerX, edgeInset] to pixels[centerX, pixels.height - 1 - edgeInset]
+        }
+
+        val (top, bottom) = edgeColors()
+        card.performTouchInput { down(center) }
+        try {
+            compose.waitUntil(timeoutMillis = 2_000) {
+                val (pressedTop, pressedBottom) = edgeColors()
+                pressedTop != top && pressedBottom != bottom
+            }
+        } finally {
+            card.performTouchInput { up() }
+        }
+        compose.onNodeWithText("Delete file?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { assertTrue(actions.isEmpty()) }
+    }
+
+    @Test
     fun appsDisplayInstalledNamesAndSearchByNameOrFilename() {
         display(ProductPage.Files(listOf(
             ProductFile(app.id, "download-987.apk", app.format, app.sizeBytes, 1L,
@@ -679,6 +711,73 @@ class ProductLibraryTest {
         compose.onNodeWithText(same.name).assertIsDisplayed()
         compose.onNodeWithText("Uninstall").assertDoesNotExist()
         compose.onAllNodesWithText("Install").assertCountEquals(3)
+    }
+
+    @Test
+    fun installedBadgeMarksMatchingArchivesAtTheRightEdge() {
+        val page = ProductPage.Files(emptyList(), deviceAccess = DeviceAccess.Ready, tab = ProductTab.Apks)
+        val badge = compose.onNodeWithText("Installed", useUnmergedTree = true)
+        for (format in listOf("APK", "XAPK", "APKM")) {
+            val name = "Pocket Notes International Edition for Android Devices.${format.lowercase()}"
+            val archive = ProductFile(
+                "match", name, format, 100L, 1L,
+                installed = format == "APK", versionCode = 2, installedVersionCode = 2,
+            )
+            display(page.copy(files = listOf(archive)), Modifier.width(320.dp))
+            val title = compose.onNodeWithText(name, useUnmergedTree = true)
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val row = compose.onNode(hasText(name) and hasText("Installed")).fetchSemanticsNode().boundsInRoot
+            val label = badge.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(title.right < label.left)
+            assertEquals(row.center.y, label.center.y, 1f)
+            assertTrue(row.right - label.right in 0f..with(compose.density) { 8.dp.toPx() })
+        }
+
+        val archive = ProductFile("file", "Notes.xapk", "XAPK", 100L, 1L, versionCode = 2)
+        display(page.copy(files = listOf(archive)))
+        badge.assertDoesNotExist()
+        display(page.copy(files = listOf(archive.copy(installedVersionCode = 3))))
+        badge.assertDoesNotExist()
+        compose.onNodeWithText("Old version").assertIsDisplayed()
+        display(page.copy(files = listOf(archive.copy(installedVersionCode = 1))))
+        badge.assertDoesNotExist()
+        compose.onNodeWithText("Newer").assertIsDisplayed()
+        display(page.copy(files = listOf(archive.copy(installed = true, installedVersionCode = 2)), tab = ProductTab.Files))
+        badge.assertDoesNotExist()
+    }
+
+    @Test
+    fun xapkRowShowsTheInstalledAppIconWhenVersionsMatch() {
+        assumeTrue(Build.VERSION.SDK_INT >= 26)
+        val appIconColor = Color.Magenta.toArgb()
+        val appIcon = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+            .apply { eraseColor(appIconColor) }.asImageBitmap()
+        var archive by mutableStateOf(ProductFile(
+            "bundle", "Pocket Notes.xapk", "XAPK", 100L, 1L,
+            versionCode = 2, installedVersionCode = 1, installedIcon = appIcon,
+        ))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                PureAppsTheme {
+                    ProductScreen(
+                        ProductPage.Files(listOf(archive), deviceAccess = DeviceAccess.Ready, tab = ProductTab.Apks),
+                        onAction = {}, modifier = Modifier.width(320.dp),
+                    )
+                }
+            }
+        }
+        val row = compose.onNodeWithText(archive.name)
+        fun iconCenterColor(): Int {
+            val pixels = row.assertIsDisplayed().captureToImage().toPixelMap()
+            val centerX = with(compose.density) { 21.dp.roundToPx() }
+            return pixels[centerX, pixels.height / 2].toArgb()
+        }
+
+        assertFalse(iconCenterColor() == appIconColor)
+        compose.runOnIdle { archive = archive.copy(installed = true, installedVersionCode = 2) }
+        assertEquals(appIconColor, iconCenterColor())
+        compose.runOnIdle { archive = archive.copy(installed = false, installedVersionCode = null, installedIcon = null) }
+        assertFalse(iconCenterColor() == appIconColor)
     }
 
     @Test

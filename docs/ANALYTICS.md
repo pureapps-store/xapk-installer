@@ -2,6 +2,8 @@
 
 PureApps Installer reports opt-in analytics to the existing `pureapps.com` Plausible site. Release builds use the same collector as the website at `https://analytics.softsynk.com/api/event`. The Android app sends native Events API requests. Installation works offline and analytics starts off. Debug and QA builds need a separate test destination to offer analytics. All builds use Internet permission for the in-app Terms of Service. [Mobile Events API](https://plausible.io/docs/events-api#tracking-mobile-apps)
 
+On the first Home screen with analytics available, users without a recorded choice see the disclosure with **Allow analytics** and **Keep off**. An explicit opt-in starts reporting during that visit. Keeping analytics off or dismissing the prompt stores the choice locally and closes the prompt. Users can change their choice in Settings.
+
 ## Event catalog
 
 Each row names the value sent to Plausible. The same event can have different outcomes. Every request includes a fixed screen path, the PureApps Installer version, and the custom property `xapk-installer-app` with the string value `true`. Optional fields are omitted when the app lacks a reliable value.

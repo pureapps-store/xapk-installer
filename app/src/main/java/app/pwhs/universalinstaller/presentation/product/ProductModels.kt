@@ -25,7 +25,7 @@ sealed interface ProductPage {
         val canQueueInstall: Boolean = false,
         val unpackingBundle: Boolean = false,
         val queuedInstallPackageName: String? = null,
-        val awaitingXapkInstall: Boolean = false,
+        val awaitingArchiveInstall: Boolean = false,
     ) : ProductPage
     data class Progress(
         val appLabel: String?,
@@ -70,7 +70,11 @@ sealed interface ProductPage {
     data object Help : ProductPage
     data object Licenses : ProductPage
     data class Terms(val uri: Uri) : ProductPage
+    data class Privacy(val uri: Uri) : ProductPage
 }
+
+internal val ProductPage.isTopLevel: Boolean
+    get() = this is ProductPage.Home || this is ProductPage.Files || this is ProductPage.History || this is ProductPage.Settings
 
 enum class DeviceAccess { Unavailable, NeedsPermission, Loading, Ready }
 
@@ -97,6 +101,7 @@ internal val newestPackageFirst = compareByDescending(ProductFile::newSinceRefre
 
 sealed interface ProductAction {
     data class SelectTab(val tab: ProductTab) : ProductAction
+    data object SelectInstallerFromHome : ProductAction
     data object ChooseFile : ProductAction
     data object RequestDeviceAccess : ProductAction
     data object RequestInstallAccess : ProductAction
@@ -121,7 +126,7 @@ sealed interface ProductAction {
     data object ShowLicenses : ProductAction
     data object ShowTerms : ProductAction
     data object LeaveTermsForWebsite : ProductAction
-    data class OpenTermsLink(val uri: Uri) : ProductAction
+    data class OpenLegalLink(val uri: Uri) : ProductAction
     data class OpenFile(val id: String) : ProductAction
     data class InstallFile(val id: String) : ProductAction
     data class ShareFile(val id: String) : ProductAction
@@ -139,6 +144,7 @@ sealed interface ProductAction {
     data class OpenHistorySecuritySettings(val historyId: String) : ProductAction
     data object OpenSecuritySettings : ProductAction
     data object LeaveInstaller : ProductAction
+    data object ExitApp : ProductAction
     data object ResumeConfirmation : ProductAction
     data object Cancel : ProductAction
     data object OpenInstalledApp : ProductAction

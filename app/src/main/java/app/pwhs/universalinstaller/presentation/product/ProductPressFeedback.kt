@@ -110,7 +110,7 @@ internal fun ProductTextButton(
     CompositionLocalProvider(LocalRippleConfiguration provides ProductFeedbackRipple) {
         TextButton(
             onClick, modifier.productPressFeedback(interactions, shape, colors.contentColor),
-            enabled = enabled, colors = colors, contentPadding = contentPadding,
+            enabled = enabled, colors = colors, contentPadding = contentPadding.withTvFocusContentInsets(),
             interactionSource = interactions, content = content,
         )
     }
@@ -131,7 +131,7 @@ internal fun ProductOutlinedButton(
     CompositionLocalProvider(LocalRippleConfiguration provides ProductFeedbackRipple) {
         OutlinedButton(
             onClick, modifier.productPressFeedback(interactions, shape, colors.contentColor),
-            enabled = enabled, shape = shape, colors = colors, border = border, contentPadding = contentPadding,
+            enabled = enabled, shape = shape, colors = colors, border = border, contentPadding = contentPadding.withTvFocusContentInsets(),
             interactionSource = interactions, content = content,
         )
     }

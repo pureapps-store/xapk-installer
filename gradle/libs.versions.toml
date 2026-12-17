@@ -1,6 +1,7 @@
 [versions]
 compileSdk = "37"
 minSdk = "24"
+releaseMinSdk = "26"
 targetSdk = "36"
 agp = "9.1.1"
 kotlin = "2.4.21"

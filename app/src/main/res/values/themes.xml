@@ -7,6 +7,7 @@
         <item name="android:colorAccent">#216443</item>
     </style>
     <style name="Theme.PureAppsInstaller.Starting" parent="Theme.PureAppsInstaller">
+        <item name="android:windowDisablePreview">true</item>
         <item name="android:windowBackground">@drawable/product_starting_window</item>
     </style>
     <style name="Theme.PureAppsInstaller.Confirmation" parent="Theme.Ackpine.SessionCommitActivity">

@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertHasClickAction
@@ -421,6 +422,37 @@ class ProductFlowTest {
         compose.onNodeWithText("File name").assertDoesNotExist()
         compose.onNodeWithText("pocket-notes-beta.xapk").assertDoesNotExist()
         compose.onNodeWithText("File location").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun reviewKeepsLongAppNamesOnOneLine() {
+        val appName = "International Pocket Notes Simulator"
+        display(ProductPage.Review(review.copy(
+            appLabel = appName, installedAppLabel = appName, relation = ProductRelation.Update,
+        )), Modifier.width(360.dp))
+
+        fun lineLayout(node: SemanticsNodeInteraction): TextLayoutResult {
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.single()
+        }
+
+        val title = reviewHeading(appName)
+        val titleLayout = lineLayout(title)
+        assertEquals(1, titleLayout.lineCount)
+        assertTrue(titleLayout.isLineEllipsized(0))
+        title.performClick()
+        compose.onNode(hasText(appName) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        compose.onNodeWithText("Done").performClick()
+
+        val name = filenameDetail(appName).performScrollTo()
+        val nameLayout = lineLayout(name)
+        assertEquals(1, nameLayout.lineCount)
+        assertTrue(!nameLayout.isLineEllipsized(0))
+        val nameBounds = name.fetchSemanticsNode().boundsInRoot
+        val label = compose.onNodeWithText("App name").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(label.left, nameBounds.left)
+        assertTrue(label.bottom <= nameBounds.top)
     }
 
     @Test
@@ -828,7 +860,7 @@ class ProductFlowTest {
 
     @Test
     fun xapkOffersInstallThenShowsUnpackingReadingAndInstalling() {
-        val ready = ProductPage.Review(review.copy(format = "XAPK"), awaitingXapkInstall = true)
+        val ready = ProductPage.Review(review.copy(format = "XAPK"), awaitingArchiveInstall = true)
         display(ready)
         val install = compose.onNodeWithText("Install").assertIsDisplayed().assertIsEnabled()
         val bounds = install.fetchSemanticsNode().boundsInRoot
@@ -837,7 +869,7 @@ class ProductFlowTest {
         compose.runOnIdle { assertEquals(listOf(ProductAction.Install), actions) }
 
         val preparing = ready.copy(
-            awaitingXapkInstall = false, inspecting = true, requestedAction = ProductAction.Install,
+            awaitingArchiveInstall = false, inspecting = true, requestedAction = ProductAction.Install,
         )
         for ((page, label) in listOf(
             preparing.copy(unpackingBundle = true) to "Unpacking…",
@@ -1091,7 +1123,7 @@ class ProductFlowTest {
             val pending = ProductPage.Review(file, inspecting = true, canQueueInstall = true)
             val states = if (format == "XAPK") {
                 listOf(pending.copy(unpackingBundle = true) to "Unpacking…", pending to "Reading…")
-            } else listOf(pending to "Reading…")
+            } else listOf(pending to "Reading…", pending.copy(requestedAction = ProductAction.Install) to "Reading…")
 
             display(ProductPage.Review(file))
             val readyBounds = install.assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot

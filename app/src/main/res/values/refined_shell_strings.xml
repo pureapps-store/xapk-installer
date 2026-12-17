@@ -17,6 +17,10 @@
     <string name="device_access_refresh">Refresh device files</string>
     <string name="device_access_empty">No app package files found</string>
     <string name="local_privacy_heading">App data on this device</string>
-    <string name="local_privacy_detail">When you allow file access, the app can refresh its list on launch. It stores file names, locations, sizes, dates and app details privately on your device. The app does not upload this list. The last scan is kept between launches and refreshed as files change. After you revoke file access, reopening the app clears the scan index. To erase all local app data, including installation history, clear storage in Android settings.</string>
-    <string name="website_privacy">Website privacy policy</string>
+    <string name="local_privacy_saved_heading">What stays on this device</string>
+    <string name="local_privacy_saved_detail">PureApps APK Installer saves package file names, locations, sizes and dates, along with app details and installation history. Your file list and history stay on this device.</string>
+    <string name="local_privacy_access_heading">How file access works</string>
+    <string name="local_privacy_access_detail">With file access, PureApps APK Installer refreshes the list of APKs and bundles when you open the app. To remove the saved scan list, turn off file access in Android settings and reopen the app.</string>
+    <string name="local_privacy_clear_heading">How to clear app data</string>
+    <string name="local_privacy_clear_detail">Open PureApps APK Installer in Android’s app settings and choose Clear storage. This resets settings and clears installation history. Your downloaded packages and installed apps stay on the device.</string>
 </resources>
