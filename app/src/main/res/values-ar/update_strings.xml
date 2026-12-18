@@ -3,9 +3,9 @@
     <string name="update_required">التحديث مطلوب</string>
     <string name="update_required_detail">أصلحنا بعض الأخطاء ليعمل PureApps APK Installer بسلاسة أكبر. يُرجى تحديث التطبيق لمواصلة استخدامه. شكرًا لاستخدامك PureApps APK Installer!</string>
     <string name="update_available">يتوفر تحديث</string>
-    <string name="update_available_detail">يتوفر إصدار جديد من PureApps APK Installer.</string>
+    <string name="update_available_detail">حدّث التطبيق عبر Google Play للحصول على أحدث التحسينات.</string>
     <string name="update_unsupported">لا يمكن تثبيت التحديث المتاح على هذا الإصدار من Android. تواصل مع الدعم للحصول على المساعدة.</string>
-    <string name="update_release_size">الإصدار %1$s · %2$s</string>
+    <string name="update_release_size">حجم التنزيل: %1$s</string>
     <string name="update_google_play">التحديث عبر Google Play</string>
     <string name="update_contact_support">التواصل مع الدعم</string>
     <string name="update_exit">خروج</string>
@@ -13,5 +13,6 @@
     <string name="update_check">التحقق من وجود تحديثات</string>
     <string name="update_current">لديك أحدث إصدار من PureApps APK Installer.</string>
     <string name="update_check_unavailable">تعذّر التحقق من وجود تحديثات. حاول مجددًا لاحقًا.</string>
+    <string name="update_check_invalid_release">معلومات التحديث غير صالحة. يرجى المحاولة مرة أخرى لاحقًا.</string>
     <string name="update_check_incompatible">يتطلب التحديث المتاح إصدارًا أحدث من Android.</string>
 </resources>

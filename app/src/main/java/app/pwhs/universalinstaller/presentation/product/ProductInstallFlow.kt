@@ -3,12 +3,15 @@ package app.pwhs.universalinstaller.presentation.product
 import android.Manifest
 import android.content.ClipData
 import android.os.Environment
+import android.os.Build
+import app.pwhs.core.install.SdkCompatibilityIssue
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.FlingBehavior
@@ -62,6 +65,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +76,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -150,15 +156,62 @@ internal fun ProductReviewContent(
 }
 
 @Composable
-internal fun ReviewActions(page: ProductPage.Review, onAction: (ProductAction) -> Unit, progress: ProductPage.Progress?) {
+internal fun ReviewActions(
+    page: ProductPage.Review,
+    onAction: (ProductAction) -> Unit,
+    progress: ProductPage.Progress?,
+    initialBackFocus: FocusRequester? = null,
+) {
     val file = page.packageReview
+    val chooseAnotherFile = if (LocalConfiguration.current.isTvMode()) ProductAction.BrowseDirectory else ProductAction.ChooseFile
     val idle = progress == null && page.requestedAction == null
     val uninstallLabel = if (page.requestedAction == ProductAction.UninstallReviewedApp) {
         R.string.product_uninstalling
     } else R.string.library_uninstall
     val checkingPlayStoreArchive = page.inspecting && file.installedOnDevice && file.installedFromPlayStore &&
         page.requestedAction != ProductAction.Install
-    if (file.installedOnly || checkingPlayStoreArchive) {
+    val openOnly = file.installedOnly || checkingPlayStoreArchive
+    val appOnly = file.assets == ProductAssets.Unsupported
+    val installed = file.hasMatchingInstall || (page.inspecting && file.installedOnDevice)
+    val preparingTvApk = LocalConfiguration.current.isTvMode() && file.format == "APK" &&
+        page.inspecting && page.canQueueInstall && !page.unpackingBundle && !installed && idle
+    val actionsReady = idle && (!page.inspecting || installed || preparingTvApk)
+    var consent by rememberSaveable(file.packageName, file.fileName, file.version, file.sizeBytes) { mutableStateOf(false) }
+    val problem = file.problem
+    val progressLabel = when {
+        page.inspecting && page.unpackingBundle && (!installed || page.requestedAction == ProductAction.Install) ->
+            R.string.product_unpacking
+        page.inspecting && page.requestedAction == ProductAction.Install &&
+            (file.format == "APK" || file.format == "XAPK") -> R.string.product_reading_details
+        (progress != null && !progress.confirmationDismissed) || page.requestedAction == ProductAction.Install ->
+            R.string.product_installing
+        page.inspecting && !installed && !preparingTvApk -> R.string.product_reading_details
+        else -> null
+    }
+    val focusOpen = file.installedOnly || (LocalConfiguration.current.isTvMode() && installed && file.canOpenApp)
+    val preferredReady = if (openOnly) focusOpen && file.canOpenApp && idle else problem == null && actionsReady &&
+        (if (focusOpen) file.canOpenApp else (!appOnly || consent) && progressLabel == null)
+    val primaryFocus = remember { FocusRequester() }
+    val openFocus = remember { FocusRequester() }
+    val preferredFocus = if (focusOpen) openFocus else primaryFocus
+    val tvInstallInProgress = LocalConfiguration.current.isTvMode() && progressLabel != null &&
+        (page.requestedAction == ProductAction.Install || progress != null)
+    // The temporary Play Store inspection layout replaces its Open button when details are ready.
+    var initialFocusApplied by remember(openOnly, focusOpen) { mutableStateOf(false) }
+    var fallbackApplied by remember(openOnly, focusOpen) { mutableStateOf(false) }
+    LaunchedEffect(initialBackFocus, preferredReady, openOnly, focusOpen, tvInstallInProgress) {
+        if (tvInstallInProgress) {
+            primaryFocus.requestFocus()
+        } else if (initialBackFocus != null && !initialFocusApplied) {
+            if (preferredReady) initialFocusApplied = preferredFocus.requestFocus()
+            else if (!fallbackApplied) fallbackApplied = initialBackFocus.requestFocus()
+        }
+    }
+    val primaryModifier = if (tvInstallInProgress || (initialBackFocus != null && !focusOpen)) {
+        Modifier.focusRequester(primaryFocus)
+    } else Modifier
+    val openModifier = if (initialBackFocus != null && focusOpen) Modifier.focusRequester(openFocus) else Modifier
+    if (openOnly) {
         if (file.systemApp && !file.canOpenApp) return
         Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Min),
@@ -170,18 +223,13 @@ internal fun ReviewActions(page: ProductPage.Review, onAction: (ProductAction) -
                 }
             }
             if (file.canOpenApp) {
-                ProductButton(R.string.flow_review_open_app, Modifier.weight(1f).fillMaxHeight(), enabled = idle) {
+                ProductButton(R.string.flow_review_open_app, Modifier.weight(1f).fillMaxHeight().then(openModifier), enabled = idle) {
                     onAction(ProductAction.OpenReviewedApp)
                 }
             }
         }
         return
     }
-    val appOnly = file.assets == ProductAssets.Unsupported
-    val installed = file.hasMatchingInstall || (page.inspecting && file.installedOnDevice)
-    val actionsReady = idle && (!page.inspecting || installed)
-    var consent by rememberSaveable(file.packageName, file.fileName, file.version, file.sizeBytes) { mutableStateOf(false) }
-    val problem = file.problem
     val uninstall = { onAction(ProductAction.UninstallReviewedApp) }
     val open = { onAction(ProductAction.OpenReviewedApp) }.takeIf { file.canOpenApp }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -212,17 +260,6 @@ internal fun ReviewActions(page: ProductPage.Review, onAction: (ProductAction) -
                 else -> R.string.library_install
             }
             val primaryAction = if (appOnly) ProductAction.InstallWithoutData else ProductAction.Install
-            val progressLabel = when {
-                page.inspecting && page.unpackingBundle && (!installed || page.requestedAction == ProductAction.Install) ->
-                    R.string.product_unpacking
-                page.inspecting && page.requestedAction == ProductAction.Install &&
-                    (file.format == "APK" || file.format == "XAPK") ->
-                    R.string.product_reading_details
-                (progress != null && !progress.confirmationDismissed) || page.requestedAction == ProductAction.Install ->
-                    R.string.product_installing
-                page.inspecting && !installed -> R.string.product_reading_details
-                else -> null
-            }
             ReviewActionButtons(
                 actionLabel,
                 reinstall = installed,
@@ -230,13 +267,15 @@ internal fun ReviewActions(page: ProductPage.Review, onAction: (ProductAction) -
                 secondaryEnabled = actionsReady,
                 progressLabel = progressLabel,
                 uninstallLabel = uninstallLabel,
+                primaryModifier = primaryModifier,
+                openModifier = openModifier,
                 onPrimary = { onAction(primaryAction) },
                 onUninstall = uninstall.takeIf { installed && !file.systemApp },
                 onOpen = open.takeIf { installed },
             )
-            if (appOnly) SecondaryAction(R.string.product_choose_again) { onAction(ProductAction.ChooseFile) }
+            if (appOnly) SecondaryAction(R.string.product_choose_again) { onAction(chooseAnotherFile) }
         } else if (problem != ProductProblem.PlaySelfUpdate) {
-            ProductButton(R.string.product_choose_again) { onAction(ProductAction.ChooseFile) }
+            ProductButton(R.string.product_choose_again) { onAction(chooseAnotherFile) }
         }
     }
 }
@@ -249,12 +288,14 @@ private fun ReviewActionButtons(
     secondaryEnabled: Boolean,
     @StringRes progressLabel: Int?,
     @StringRes uninstallLabel: Int,
+    primaryModifier: Modifier,
+    openModifier: Modifier,
     onPrimary: () -> Unit,
     onUninstall: (() -> Unit)?,
     onOpen: (() -> Unit)?,
 ) {
     if (!reinstall) {
-        ProductButton(label, enabled = enabled, progressLabel = progressLabel, onClick = onPrimary)
+        ProductButton(label, modifier = primaryModifier, enabled = enabled, progressLabel = progressLabel, onClick = onPrimary)
         return
     }
     val installing = progressLabel != null
@@ -275,7 +316,7 @@ private fun ReviewActionButtons(
         ) {
             if (openAbove != null) {
                 ProductButton(
-                    R.string.flow_review_open_app, Modifier.weight(1f), enabled = secondaryEnabled,
+                    R.string.flow_review_open_app, Modifier.weight(1f).then(openModifier), enabled = secondaryEnabled,
                     keepEnabledColors = installing, onClick = openAbove,
                 )
             }
@@ -291,7 +332,7 @@ private fun ReviewActionButtons(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ReviewOutlinedAction(
-                        label, Modifier.weight(reinstallWeight).fillMaxHeight(), enabled = enabled,
+                        label, Modifier.weight(reinstallWeight).fillMaxHeight().then(primaryModifier), enabled = enabled,
                         progressLabel = progressLabel, onClick = onPrimary,
                     )
                     if (onUninstall != null) {
@@ -302,13 +343,13 @@ private fun ReviewActionButtons(
                     }
                     if (openInRow != null) {
                         ProductButton(
-                            R.string.flow_review_open_app, Modifier.weight(1f).fillMaxHeight(), enabled = secondaryEnabled,
+                            R.string.flow_review_open_app, Modifier.weight(1f).fillMaxHeight().then(openModifier), enabled = secondaryEnabled,
                             keepEnabledColors = installing, onClick = openInRow,
                         )
                     }
                 }
             } else {
-                ReviewOutlinedAction(label, enabled = enabled, progressLabel = progressLabel, onClick = onPrimary)
+                ReviewOutlinedAction(label, modifier = primaryModifier, enabled = enabled, progressLabel = progressLabel, onClick = onPrimary)
                 if (onUninstall != null) {
                     ReviewOutlinedAction(uninstallLabel, enabled = secondaryEnabled, keepEnabledColors = installing, onClick = onUninstall)
                 }
@@ -338,7 +379,8 @@ private fun ReviewOutlinedAction(
     }
     ProductOutlinedButton(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth().heightIn(min = productButtonMinHeight).productFocusRing(shape),
+        modifier = modifier.fillMaxWidth().heightIn(min = productButtonMinHeight).productFocusRing(shape)
+            .then(if (progressLabel != null && LocalConfiguration.current.isTvMode()) Modifier.focusable() else Modifier),
         enabled = canClick,
         shape = shape,
         border = BorderStroke(1.dp, if (canClick || keepEnabledColors) colors.outline else colors.outlineVariant),
@@ -821,36 +863,39 @@ private fun FileLocationValue(
         val clipboard = LocalClipboard.current
         val scope = rememberCoroutineScope()
         val locationLabel = stringResource(label)
+        val doneFocus = remember { FocusRequester() }
         AlertDialog(
             onDismissRequest = { showLocation = false },
             title = { Text(locationLabel) },
             text = { SelectableDetailValue(value, TextAlign.Start, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = {
-                LocationDialogButton(
-                    R.string.flow_review_copy_path,
-                    onClick = {
-                        scope.launch {
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(locationLabel, value)))
-                            showLocation = false
-                        }
-                    },
-                )
+                if (tv) {
+                    LaunchedEffect(Unit) { doneFocus.requestFocus() }
+                    TvDialogTextButton(R.string.product_done, onClick = { showLocation = false },
+                        modifier = Modifier.focusRequester(doneFocus))
+                } else {
+                    LocationDialogButton(
+                        R.string.flow_review_copy_path,
+                        onClick = {
+                            scope.launch {
+                                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(locationLabel, value)))
+                                showLocation = false
+                            }
+                        },
+                    )
+                }
             },
-            dismissButton = {
+            dismissButton = if (tv) null else {{
                 LocationDialogButton(R.string.product_done) { showLocation = false }
-            },
+            }},
         )
     }
 }
 
 @Composable
 private fun LocationDialogButton(@StringRes label: Int, onClick: () -> Unit) {
-    if (LocalConfiguration.current.isTvMode()) {
-        TvDialogTextButton(label, onClick)
-    } else {
-        ProductTextButton(onClick = onClick, modifier = Modifier.productFocusRing()) {
-            Text(stringResource(label))
-        }
+    ProductTextButton(onClick = onClick, modifier = Modifier.productFocusRing()) {
+        Text(stringResource(label))
     }
 }
 
@@ -863,7 +908,8 @@ private fun InstalledPermissions(packageName: String, permissions: List<Installe
     val permissionCount: @Composable () -> Unit = {
         Text(count, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
-    if (granted.isEmpty()) {
+    val tv = LocalConfiguration.current.isTvMode()
+    if (granted.isEmpty() && !tv) {
         Row(
             Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -906,7 +952,7 @@ private fun InstalledPermissions(packageName: String, permissions: List<Installe
                 revealOnOpen = expanded
             },
             modifier = Modifier.semantics { heading() }.then(
-                if (expanded && tvReadingScroll != null) Modifier.tvReadingScrollKeys(tvReadingScroll) else Modifier,
+                if (expanded && tvReadingScroll != null) Modifier.tvReadingScrollKeys(tvReadingScroll, keepDownFocusAtEnd = true) else Modifier,
             ),
             labelStyle = MaterialTheme.typography.titleSmall,
             chevronAtStart = true,
@@ -914,6 +960,12 @@ private fun InstalledPermissions(packageName: String, permissions: List<Installe
             trailing = permissionCount,
         )
         if (!expanded) return@Column
+        if (granted.isEmpty()) {
+            Text(stringResource(R.string.flow_review_no_granted_permissions),
+                Modifier.fillMaxWidth().bringIntoViewRequester(firstPermissions).padding(vertical = 10.dp),
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            return@Column
+        }
         Column(Modifier.bringIntoViewRequester(firstPermissions)) {
             for ((index, permission) in granted.take(2).withIndex()) {
                 if (index > 0) HorizontalDivider(color = colors.outlineVariant)
@@ -1170,9 +1222,58 @@ internal fun ProductProgress(page: ProductPage.Progress, onAction: (ProductActio
 }
 
 @Composable
+private fun androidVersionName(api: Int): String = androidReleaseNames.getOrNull(api - 1)?.let {
+    stringResource(R.string.product_android_version_name, it)
+} ?: stringResource(R.string.product_android_api_name, api)
+
+@Composable
+private fun abiDisplayName(abi: String): String = when (abi) {
+    "arm64-v8a" -> stringResource(R.string.product_abi_arm64)
+    "armeabi-v7a" -> stringResource(R.string.product_abi_arm32)
+    "armeabi" -> stringResource(R.string.product_abi_arm_legacy)
+    "x86" -> stringResource(R.string.product_abi_x86)
+    "x86_64" -> stringResource(R.string.product_abi_x86_64)
+    else -> abi
+}
+
+@Composable
+internal fun CompatibilityMessage(result: ProductResult, inline: Boolean = false) {
+    val message = if (result.problem == ProductProblem.Incompatible) {
+        val required = result.abiIssue?.requiredAbis.orEmpty()
+        val supported = result.abiIssue?.deviceAbis ?: Build.SUPPORTED_ABIS.toList()
+        val requiredText = required.map { abiDisplayName(it) }.joinToString(", ")
+        val supportedText = supported.map { abiDisplayName(it) }.joinToString(", ")
+        when {
+            required.any { it in supported } -> stringResource(R.string.product_abi_native_rejected, requiredText, supportedText)
+            required.isNotEmpty() && supported.isNotEmpty() -> stringResource(
+                R.string.product_abi_required, requiredText, supportedText)
+            required.isNotEmpty() -> stringResource(R.string.product_abi_required_unknown_device, requiredText)
+            supported.isNotEmpty() -> stringResource(R.string.product_abi_device_support, supportedText)
+            else -> stringResource(R.string.product_problem_abi)
+        }
+    } else when (val issue = result.sdkIssue) {
+        is SdkCompatibilityIssue.MinimumVersion -> stringResource(R.string.product_android_version_required,
+            androidVersionName(issue.requiredSdk), androidVersionName(issue.deviceSdk))
+        is SdkCompatibilityIssue.OutdatedTarget -> stringResource(R.string.product_android_target_outdated,
+            androidVersionName(issue.targetSdk), androidVersionName(issue.deviceSdk), androidVersionName(issue.minimumTargetSdk))
+        null -> stringResource(R.string.product_android_version_incompatible, androidVersionName(Build.VERSION.SDK_INT))
+    }
+    if (inline) {
+        Text(message, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+    } else StatusHeading(message)
+}
+
+@Composable
 internal fun ProductResultContent(result: ProductResult, onAction: (ProductAction) -> Unit, inline: Boolean = false) {
     val outcome = result.outcome
     val problem = result.problem ?: ProductProblem.Unknown
+    val tv = LocalConfiguration.current.isTvMode()
+    if (tv && outcome == ProductOutcome.Failed && problem in setOf(ProductProblem.AndroidVersion, ProductProblem.Incompatible)) {
+        StatusColumn(inline = inline) { CompatibilityMessage(result) }
+        return
+    }
+    val chooseAnotherFile = if (tv) ProductAction.BrowseDirectory else ProductAction.ChooseFile
     StatusColumn(spacing = if (inline) 12.dp else if (outcome == ProductOutcome.Failed) 16.dp else 24.dp, inline = inline) {
         if (outcome == ProductOutcome.Failed) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1205,7 +1306,7 @@ internal fun ProductResultContent(result: ProductResult, onAction: (ProductActio
                 } else ProductButton(R.string.product_done) { onAction(ProductAction.Done) }
                 ProductOutcome.Partial -> {
                     ProductButton(R.string.product_done) { onAction(ProductAction.Done) }
-                    SecondaryAction(R.string.product_choose_again) { onAction(ProductAction.ChooseFile) }
+                    SecondaryAction(R.string.product_choose_again) { onAction(chooseAnotherFile) }
                 }
                 ProductOutcome.Canceled -> {
                     ProductButton(R.string.product_done) { onAction(ProductAction.Done) }
@@ -1219,6 +1320,7 @@ internal fun ProductResultContent(result: ProductResult, onAction: (ProductActio
                         ProductProblem.SharedFileUnavailable -> R.string.product_choose_file
                         else -> R.string.product_choose_again
                     }
+                    val chooseAction = if (chooseLabel == R.string.product_choose_again) chooseAnotherFile else ProductAction.ChooseFile
                     when (problem) {
                         ProductProblem.LegacyBlocked -> {
                             ProductButton(R.string.flow_security_settings) { onAction(ProductAction.OpenSecuritySettings) }
@@ -1227,13 +1329,13 @@ internal fun ProductResultContent(result: ProductResult, onAction: (ProductActio
                         }
                         ProductProblem.PlatformBlocked -> {
                             ProductButton(R.string.product_done) { onAction(ProductAction.Done) }
-                            SecondaryAction(chooseLabel) { onAction(ProductAction.ChooseFile) }
+                            SecondaryAction(chooseLabel) { onAction(chooseAction) }
                         }
                         else -> {
                             if (result.canRetry) {
                                 ProductButton(R.string.product_retry) { onAction(ProductAction.Retry()) }
-                                SecondaryAction(chooseLabel) { onAction(ProductAction.ChooseFile) }
-                            } else ProductButton(chooseLabel) { onAction(ProductAction.ChooseFile) }
+                                SecondaryAction(chooseLabel) { onAction(chooseAction) }
+                            } else ProductButton(chooseLabel) { onAction(chooseAction) }
                             SecondaryAction(R.string.product_done) { onAction(ProductAction.Done) }
                         }
                     }
@@ -1307,7 +1409,9 @@ internal fun ProductProblem.title(): Int = when (this) {
     ProductProblem.TemporaryRead -> R.string.flow_temporary_read
     ProductProblem.Invalid -> R.string.product_problem_invalid
     ProductProblem.Unsupported -> R.string.flow_unsupported
-    ProductProblem.AndroidRejected, ProductProblem.Downgrade -> R.string.flow_android_rejected
+    ProductProblem.AndroidRejected -> R.string.flow_android_rejected
+    ProductProblem.Downgrade -> R.string.product_problem_downgrade
+    ProductProblem.InstallTimeout -> R.string.product_problem_install_timeout
     ProductProblem.TestOnly -> R.string.flow_test_only
     ProductProblem.MismatchedSplits -> R.string.flow_mismatched_parts
     ProductProblem.MissingSplits -> R.string.product_problem_splits
@@ -1334,7 +1438,9 @@ private fun ProductProblem.detail(): Int = when (this) {
     ProductProblem.TemporaryRead -> R.string.flow_temporary_read_detail
     ProductProblem.Invalid -> R.string.product_problem_invalid_detail
     ProductProblem.Unsupported -> R.string.flow_unsupported_detail
-    ProductProblem.AndroidRejected, ProductProblem.Downgrade -> R.string.flow_android_rejected_detail
+    ProductProblem.AndroidRejected -> R.string.flow_android_rejected_detail
+    ProductProblem.Downgrade -> R.string.product_problem_downgrade_detail
+    ProductProblem.InstallTimeout -> R.string.product_problem_install_timeout_detail
     ProductProblem.TestOnly -> R.string.flow_test_only_detail
     ProductProblem.MismatchedSplits -> R.string.flow_mismatched_parts_detail
     ProductProblem.MissingSplits -> R.string.product_problem_splits_detail

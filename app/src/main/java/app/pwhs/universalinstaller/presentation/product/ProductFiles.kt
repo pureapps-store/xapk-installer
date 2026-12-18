@@ -884,7 +884,7 @@ private fun FileGlyph(format: String, selected: Boolean = false, installedIcon: 
     }
 }
 
-private val ProductFile.matchesInstalledArchive: Boolean
+internal val ProductFile.matchesInstalledArchive: Boolean
     get() = available && !installedOnly &&
         (isInstalledVersion || (versionCode != null && versionCode == installedVersionCode))
 
@@ -927,7 +927,7 @@ internal fun ProductFileRow(
             includeFormat = !inFilesPage,
             metadataColor = if (inFilesPage) colors.packageMetadataColor else colors.onSurfaceVariant,
             newSinceRefresh = inFilesPage && file.newSinceRefresh,
-            systemApp = inFilesPage && file.systemApp,
+            systemApp = inFilesPage && !archivesTab && file.systemApp,
             versionBadge = when {
                 !inFilesPage -> null
                 file.isOlderVersion -> R.string.library_older_version

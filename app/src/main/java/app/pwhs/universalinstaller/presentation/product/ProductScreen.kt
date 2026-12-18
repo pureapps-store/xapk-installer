@@ -7,6 +7,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -214,6 +215,7 @@ private fun ProductPageContent(
     val tab = when (page) {
         is ProductPage.Home -> ProductTab.Home
         is ProductPage.Files -> page.tab
+        is ProductPage.Transfer -> ProductTab.Transfer
         is ProductPage.History -> ProductTab.History
         else -> null
     }
@@ -320,6 +322,19 @@ private fun ProductPageContent(
                 }
             }
         }
+        is ProductPage.Transfer -> {
+            var transferHelp by rememberSaveable { mutableStateOf(false) }
+            ProductFrame(
+                R.string.product_send_to_tv, modifier, navigation = navigation, bottomBar = bottomBar,
+                headingTab = ProductTab.Transfer, avoidKeyboard = true,
+                actions = {
+                    ProductHeaderIconButton(onClick = { transferHelp = true }) {
+                        Icon(painterResource(R.drawable.product_transfer_help), stringResource(R.string.product_transfer_how))
+                    }
+                },
+            ) { ProductSendToTv(page, onAction) }
+            if (transferHelp) ProductTransferHelpDialog { transferHelp = false }
+        }
         is ProductPage.History -> ProductFrame(
             R.string.family_tab_history, modifier, navigation = navigation, bottomBar = bottomBar,
             headingTab = ProductTab.History,
@@ -334,17 +349,14 @@ private fun ProductPageContent(
         }
         ProductPage.Help -> ProductFrame(R.string.product_help, modifier, back) { ProductHelp() }
         ProductPage.Licenses -> ProductLicenses(modifier, back)
-        is ProductPage.Terms -> ProductFrame(
-            R.string.product_terms,
-            modifier,
+        is ProductPage.Terms -> ProductLegalPage(
+            page.uri, R.string.product_terms, R.string.product_terms_load_failed, modifier,
             onBack = { onAction(ProductAction.LeaveTermsForWebsite) },
             backDescription = R.string.product_terms_back,
-        ) {
-            ProductLegalDocument(page.uri, R.string.product_terms_load_failed) { onAction(ProductAction.OpenLegalLink(it)) }
-        }
-        is ProductPage.Privacy -> ProductFrame(R.string.product_privacy, modifier, back) {
-            ProductLegalDocument(page.uri, R.string.product_privacy_load_failed) { onAction(ProductAction.OpenLegalLink(it)) }
-        }
+        ) { onAction(ProductAction.OpenLegalLink(it)) }
+        is ProductPage.Privacy -> ProductLegalPage(
+            page.uri, R.string.product_privacy, R.string.product_privacy_load_failed, modifier, onBack = back,
+        ) { onAction(ProductAction.OpenLegalLink(it)) }
     }
     if (showRating) {
         ProductRatingDialog(
@@ -524,6 +536,7 @@ internal fun ProductButton(
         Button(
             onClick, modifier = modifier.fillMaxWidth().heightIn(min = productButtonMinHeight)
                 .then(focusModifier)
+                .then(if (progressLabel != null && LocalConfiguration.current.isTvMode()) Modifier.focusable() else Modifier)
                 .productPressFeedback(interactions, MaterialTheme.shapes.medium, Color.Black),
             shape = shape, enabled = canClick, colors = colors, interactionSource = interactions,
         ) {
@@ -671,7 +684,7 @@ private fun ProductTabBar(selected: ProductTab, wide: Boolean, onSelect: (Produc
         )
         Row(Modifier.fillMaxWidth().then(systemPadding).selectableGroup()
             .padding(horizontal = 8.dp, vertical = if (wide) 0.dp else 4.dp)) {
-            listOf(ProductTab.Home, ProductTab.Files, ProductTab.History).forEach { tab ->
+            listOf(ProductTab.Home, ProductTab.Files, ProductTab.Transfer, ProductTab.History).forEach { tab ->
                 val isLibrary = tab == ProductTab.Files
                 val active = if (isLibrary) selected == ProductTab.Files || selected == ProductTab.Apks else tab == selected
                 val label = stringResource(if (isLibrary) R.string.product_library else tab.title)
@@ -725,13 +738,14 @@ private fun ProductTabIcon(tab: ProductTab, tint: Color = LocalContentColor.curr
     val headingScale = when (tab) {
         ProductTab.Home -> 1.14f
         ProductTab.Apks -> 0.90f
-        ProductTab.Files, ProductTab.History -> 1f
+        ProductTab.Files, ProductTab.History, ProductTab.Transfer -> 1f
     }
     val size = Modifier.size(20.dp).scale(if (inHeading) headingScale else 1f)
     when (tab) {
         ProductTab.Home -> Icon(Icons.Outlined.Home, null, size, tint = tint)
         ProductTab.Apks -> Icon(painterResource(packageFileGlyph("APK")), null, size, tint = tint)
         ProductTab.Files -> Icon(painterResource(R.drawable.library_books), null, size, tint = tint)
+        ProductTab.Transfer -> Icon(painterResource(R.drawable.product_send_tv), null, size, tint = tint)
         ProductTab.History -> Icon(painterResource(R.drawable.library_history), null, size, tint = tint)
     }
 }

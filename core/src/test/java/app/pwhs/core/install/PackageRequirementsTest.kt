@@ -44,6 +44,14 @@ class PackageRequirementsTest {
         assertFalse(isApplicableLanguage("ja", "", languages, setOf("maps")))
     }
 
+    @Test fun includesAvailableTvLanguagesForBaseAndPresentFeatures() {
+        val languages = setOf("en")
+        assertTrue(isApplicableLanguage("ar", "", languages, emptySet(), includeAllLanguages = true))
+        assertTrue(isApplicableLanguage("ar", "maps", languages, setOf("maps"), includeAllLanguages = true))
+        assertFalse(isApplicableLanguage("ar", "missing", languages, setOf("maps"), includeAllLanguages = true))
+        assertFalse(isApplicableLanguage("ar", "", languages, emptySet()))
+    }
+
     @Test fun matchesNativePayloadAcrossTheWholeSelectedPackage() {
         val arm = base.copy(nativeAbis = setOf("arm64-v8a"))
         val x86 = base.copy(nativeAbis = setOf("x86"))
@@ -53,6 +61,25 @@ class PackageRequirementsTest {
         assertTrue(supportsNativePayloads(listOf(arm, x86), device))
         assertFalse(supportsNativePayloads(listOf(base, x86), device))
         assertTrue(supportsNativePayloads(listOf(x86), emptySet()))
+    }
+
+    @Test fun reportsRequiredAndSupportedAbisForIncompatibleNativePayload() {
+        val device = listOf("armeabi-v7a", "armeabi")
+        val arm64 = base.copy(nativeAbis = setOf("arm64-v8a"))
+        val failure = assertThrows(PackageInspectionException::class.java) {
+            validateNativeCompatibility(listOf(arm64), emptyList(), device)
+        }
+        assertEquals(PackageProblem.INCOMPATIBLE_ABI, failure.problem)
+        assertEquals(AbiCompatibilityIssue(listOf("arm64-v8a"), device), failure.abiIssue)
+    }
+
+    @Test fun reportsAnIncompatibleConfigurationSplitEvenWhenItWasNotSelected() {
+        val device = listOf("armeabi-v7a")
+        val failure = assertThrows(PackageInspectionException::class.java) {
+            validateNativeCompatibility(listOf(base), listOf("arm64-v8a"), device)
+        }
+        assertEquals(AbiCompatibilityIssue(listOf("arm64-v8a"), device), failure.abiIssue)
+        validateNativeCompatibility(listOf(base.copy(nativeAbis = device.toSet())), emptyList(), device)
     }
 
     @Test fun invalidDetailsIdentifyTheFailedStageAndPreserveOtherProblems() {

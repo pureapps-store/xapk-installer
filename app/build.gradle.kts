@@ -135,8 +135,8 @@ android {
         applicationId = productId
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = brand.value("versionCode").toIntOrNull()?.takeIf { it > 0 } ?: 135
-        versionName = brand.value("versionName").ifBlank { "1.3.5" }
+        versionCode = brand.value("versionCode").toIntOrNull()?.takeIf { it > 0 } ?: 136
+        versionName = brand.value("versionName").ifBlank { "1.3.6" }
         resValue("string", "app_name", productName)
         resValue("string", "product_name", productName)
         resValue("string", "product_privacy_url", brand.getProperty("privacyUrl", ""))

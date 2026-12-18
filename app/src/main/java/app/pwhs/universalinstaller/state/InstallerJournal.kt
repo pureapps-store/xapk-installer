@@ -102,6 +102,7 @@ internal data class JournalState(
     val showSystemApps: Boolean = false,
     val appsFormatFilter: String? = null,
     val appsPermissionSetupComplete: Boolean = false,
+    val resumeTvInstallPermissionSetup: Boolean = false,
     val knownAppInstalls: List<KnownAppInstall> = emptyList(),
 ) {
     /** Collapse only records which identify the same provider document. Preserve historical retries. */

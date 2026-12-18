@@ -2489,3 +2489,316 @@ Persistence has been designed for this local filesystem. A Codex account switch 
 
 - All TV Allow Files access actions on Android 11 and later now show the existing Files and media instructions before opening Android settings, including the direct settings route. The fallback emits the instruction only once per press. Mobile fallback behavior is preserved.
 - Both the new one-message ordering regression and the existing settings fallback regression passed. Offline debug/direct assembly and debug unit tests passed, signed preview verification passed, and the updated preview was installed and launched on emulator-5586. Physical-TV toast rendering remains to be checked.
+
+## 18 December 2026 — TV Library inline file location
+
+- Library preview no longer forces the File location value below its heading. It fits the full path beside the heading, using the existing readable 13–15 sp range if needed. Longer paths use the full-width row with wrapping, preserving the exact location; certificate layout and scrolling remain intact.
+- Added a short Download path alignment assertion to the existing Library preview regression, which reproduced the stacked row before the change and passed afterward. The App details inline row regression also passed (2 TV tests). Offline debug/direct assembly, debug unit tests and signed preview verification passed; installed and launched the updated preview on emulator-5586 and updated the preview launcher.
+
+## 18 December 2026 — TV rating submit focus
+
+- The rating dialog still initially focuses the fifth star. Selecting any star with the TV remote enables and immediately focuses Submit feedback, including when selecting the same rating again. The focus handoff happens after the button has been enabled. Mobile behavior is preserved.
+- The amended TV rating test reproduced the missing focus handoff and passed afterward for five stars, four stars, and repeated selection. Offline debug/direct assembly, debug unit tests, signed preview verification and installation/launch on emulator-5586 passed. Updated the TV preview launcher.
+
+## 18 December 2026 — TV Settings horizontal focus
+
+- Help, Rate and Show system apps now route D-pad Right directly to Check for updates when that action is available. D-pad Left from every About control routes to the System appearance option. Left-side navigation to Settings and the existing appearance option navigation are retained.
+- Added a TV regression covering all three rightward transitions and six About rows. It reproduced the previous focus failure and passed after the change. Existing Settings layout and sidebar navigation regressions passed (3 tests total). Offline debug/direct assembly and debug unit tests passed, signed preview checks passed, and the updated preview was installed and launched on emulator-5586. Updated the TV preview launcher.
+
+## 18 December 2026 — TV privacy policy remote scrolling
+
+- TV privacy policy uses a WebView that handles Up/Down before internal web link navigation. Each press moves 45% of the visible document height; Up at the top transfers focus to the app's Back button. The original legal URL and WebView security settings remain unchanged, as does mobile scrolling.
+- The synthetic long privacy document with a focusable site logo reproduced slow/default key navigation and passed after the WebView dispatch change, including Down from Back, substantial scroll distance, return to the top, and Back focus. Offline debug/direct assembly, debug unit tests and signed preview checks passed. Installed and launched the updated preview on emulator-5586 and updated the TV preview launcher. Physical-TV behavior remains to be checked.
+
+## 18 December 2026 — TV Terms of Service remote scrolling
+
+- Both legal pages now share the same TV document frame and remote scroll handling. Terms of Service advances by 45% of the viewport per Up/Down press and transfers focus to its Back button at the top, preserving its existing website-opening action. Mobile presentation is preserved.
+- The new Terms regression reproduced slow scrolling before the shared-frame change. Both legal document regressions passed afterward, including Back focus and each page's distinct Back action. Offline debug/direct assembly, debug unit tests and signed preview verification passed. Installed and launched the updated preview on emulator-5586 and updated the preview launcher.
+
+## 18 December 2026 — TV App details initial action focus
+
+- Opening a package from APKs, Directory or History now focuses Install (Reinstall for matching installed archives) as soon as its action is enabled. Opening an installed app from Apps focuses Open, including archive-backed entries. A temporary inspection layout can safely focus Back while the action is unavailable, and focus transfers to the preferred action after the button is ready. Installed apps without Open retain the Back fallback; return focus from nested pages is preserved.
+- New TV regressions reproduced the missing Install focus, then passed for delayed package readiness and both APKs/Apps routes through temporary Play Store inspection. The installed-app sidebar and two App details regressions also passed (5 TV tests). Offline debug/direct assembly, debug unit tests and signed-preview verification passed; installed and launched the updated preview on emulator-5586 and updated the launcher.
+
+## 18 December 2026 — TV expanded permissions bottom focus
+
+- D-pad Down at the end of an expanded Permissions section is consumed by that section, preserving its focus and scroll position. Up scrolls back within the technical details. Other reading areas keep their normal focus behavior.
+- Extended the TV permissions test to reproduce focus leaving the section after reaching its bottom, verify three additional Down presses preserve the scroll/focus, and verify Up scrolls back. It and the existing location and Library reading regressions passed (3 tests). Offline debug/direct assembly, debug unit tests and signed-preview verification passed; installed and launched the updated preview on emulator-5586.
+
+## 18 December 2026 — TV choose another file opens Directory
+
+- TV Choose another file actions from package failures, review warnings, and partial receipts route to BrowseDirectory, using the existing native storage permission and internal browser flow in direct builds. The Play edition falls back to its permitted user-selected file access if no granted folder is available. Mobile and the specific Find file/relink action retain the existing picker.
+- The new TV regression reproduced the previous ChooseFile action and passed for inline and standalone failures, review warnings, and partial receipts. The existing Directory permission regression passed (2 TV tests). Offline debug/direct assembly, debug unit tests and signed-preview verification passed; installed/launched on emulator-5586 and updated the TV preview launcher.
+
+## 18 December 2026 — TV App details long title wrapping
+
+- The left App details title now allows two lines for longer installed app names and package filenames. It retains the existing autosize range, centered icon alignment and technical-details full value. Shorter names continue to fit on one line.
+- New TV regression reproduced the single-line truncation and passed for both a long XAPK filename and installed app name, with no ellipsis in the tested names. The existing one-line title and statistics layout regression also passed. Offline debug/direct assembly, debug unit tests, signed-preview verification, and emulator-5586 installation/launch passed.
+
+## 18 December 2026 — TV file location dialog Done focus
+
+- File location and Installed APK location dialogs now offer one Done button on TV, with initial remote focus on it. Its complete focus fill is preserved and pressing OK dismisses the dialog. Mobile retains Copy path and Done.
+- The amended TV dialog regression reproduced the extra Copy path button and passed with Done automatically focused, complete focus fill and remote dismissal. The technical details row regression also passed (2 tests). Offline debug/direct assembly, debug unit tests, signed preview verification and emulator-5586 installation/launch passed.
+
+## 18 December 2026 — TV XAPK split selection and compatibility errors
+
+- Reproduced the missing-files error with a complete, benign XAPK whose base declares required splits and whose only configuration split contains Arabic resources. The English TV previously discarded that resource split. TV now retains available localization splits for the base and present feature modules, while mobile continues to select the device's languages. Native ABI/SDK compatibility is evaluated before required split completeness, so an incompatible device receives the specific compatibility error. Required splits, feature dependencies, package identity, signing certificates, storage and Android confirmation checks remain enforced.
+- Added `tv-ar-only.xapk` to the fixture generator. Generate using `scripts/generate-install-fixtures.py` with the installed SDK/build-tools; copy the generated XAPK into the debug application's cache as `tv-ar-only.xapk` on an English TV emulator, then run `ProductStartupTest#tvXapkKeepsAvailableLanguageSplitAndStillRejectsMissingSplits`. That test failed with MISSING_SPLITS before the fix and passed after it, including rejection of the base-only incomplete copy. Regenerated the fixture with the updated script and reran the test successfully. App and core unit tests, offline debug/direct assembly and signed preview checks passed.
+- Installed a separately named generated QA XAPK on emulator-5586 through PureApps and the actual Android installer confirmation. Android reported the PureApps installer and both `base.apk` and `split_config.ar.apk`; removed the temporary installed QA app afterward and retained its sample XAPK for retesting. Updated the TV preview launcher. The owner's physical TV and original downloaded XAPKs remain unverified; apps requiring a newer Android version or different native processor still require a compatible distribution.
+
+## 18 December 2026 — Downloads remain visible across restarts
+
+- Reproduced the disappeared-file behavior using real APK/XAPK files in Downloads and a saved index containing previous missing-split flags. APKs and Home's recent downloads now retain readable files even when a previous package inspection failed; incomplete archives are still excluded from representing installed apps in the Apps tab, and installation validation remains in place. Foreground scans publish new and changed package rows from the beginning of the scan even when restoring an existing index. Cached rows remain visible until the live scan completes, at which point missing files are removed and the refreshed index is saved.
+- The new restart regression reproduced both hidden cached entries before the change and passed afterward across two model launches, including discovery and persistence of an additional file. Home recent downloads, installed-archive ownership, foreground scanning and early publication regressions passed (5 tests). Offline debug/direct assembly, debug unit tests and signed preview checks passed. Installed the updated signed build on emulator-5586 and verified the synthetic XAPK in APKs before and after a cold app restart; updated the TV preview launcher. The original physical-TV downloads remain unverified.
+
+## 18 December 2026 — TV Recent downloads card widths
+
+- Three equally sized Home Recent downloads cards now divide the available row width with 12 dp gaps. One or two downloads retain the same card width and left alignment. The Install XAPK and Storage overview widths are preserved.
+- The new TV regression measured the previous excessive gap and passed with the new card widths and spacing, including two-item behavior. Existing Home permission and navigation tests also passed (3 tests). Offline debug/direct assembly, debug unit tests, signed preview verification and installation/launch on emulator-5586 passed.
+
+## 18 December 2026 — TV unknown-sources permission return recovery
+
+- On the API 36 TV emulator, the existing Android-owned Allow installations screen returned normally, but the owner's Android 11 TV reportedly discarded PureApps and returned to Home. PureApps now saves a private Library permission-return marker before opening Settings. A cold launcher start without saved instance state restores the APKs permission flow, and the marker clears on foreground recovery. A new TV launcher intent also refreshes the actual permission status; a failed settings launch permits another attempt. No installation permission is granted by PureApps itself.
+- The regression reproduced the lost Library page after discarding the model and all saved instance state and passed after the change, including clearing the persisted marker after foreground return. On the TV emulator, launched Settings from the app, deliberately stopped the test app, granted its unknown-sources access through Android Settings, and reopened it from a launcher intent. Verified the APKs page displayed both permissions Allowed and the enabled Show APKs button. Home/permission navigation regressions passed on rerun; offline debug/direct assembly, debug unit tests and signed preview verification passed. Installed/launched the signed preview on emulator-5586. The physical Android 11 TV launcher failure has not been reproduced and still needs physical verification.
+
+## 18 December 2026 — TV Android compatibility message
+
+- Package inspection now carries the specific device and required SDK levels when rejecting an incompatible minimum SDK, and distinguishes an outdated target SDK. Android compatibility failures on TV show only an explanation and the App details back navigation. The retry, file chooser, receipt and diagnostic disclosure are removed from this error screen. Other package errors retain their existing actions.
+- The supplied Wikipedia XAPK base requires API 32 (Android 12L), so on an Android 11 device the message reads “This app requires Android 12L or later. Your device runs Android 11.” The TV regression asserted that exact message and the absence of extra controls. The existing missing-split retry navigation regression also passed (2 tests). Offline debug/direct assembly and unit tests passed, signed preview manifest/signature/alignment verification passed, and the signed preview was installed and launched on emulator-5586. The owner's physical Android 11 TV has not been retested.
+
+## 18 December 2026 — Default directory focus on TV
+
+- When opening Browse directory, TV focus now waits for the folder list and selects its first sorted folder, or the first APK row if there are no folders. Existing return focus and explicitly located files take precedence. Subsequent list updates do not reapply the default focus. Permission setup retains its existing focus behavior.
+- The new TV regression failed before the change and passed afterward, including async loading, sorted order, navigation to the second folder and subsequent list updates. Directory permission and header-focus regressions also passed (3 tests). Offline debug/direct assembly and app unit tests passed. Verified signed preview and installed/launched it on emulator-5586.
+
+## 18 December 2026 — Directory search Back sequence
+
+- Directory search now handles Back locally while it is open. Back first dismisses the visible Android keyboard, then clears and closes search, then follows normal directory Back navigation. On TV closing search restores focus to its header icon. The explicit Close search control uses the same logic.
+- The TV regression reproduced the premature exit and passed after the fix using a visible keyboard and typed query. Directory initial focus, permission focus and existing search-header/button tests also passed (4 tests). Offline debug/direct assembly and app unit tests passed. The signed preview was verified and installed/launched on emulator-5586.
+
+## 18 December 2026 — Immediate TV installed-APK actions
+
+- The first App details frame now recognizes same-version APKs using indexed archive identity and a current Android installed-package signing/version comparison, even if the file is not the recorded installation source. An identified match shows the existing installed-app controls while full inspection continues. APKs with a different version, missing/mismatched signer hints, or an alternate archive selection retain their separate behavior. Installation and removal still use full package verification and Android confirmation.
+- The new regression using the installed TV planner QA fixture failed before the change and passed afterward. The unverified archive regression and own-app APK/library/directory review regressions passed (3 tests). The latter now explicitly refreshes after creating its fixture and waits for the previously verified cached plan on directory reopen. Offline debug/direct assembly and app unit tests passed. Signed preview manifest, signature and alignment verified; installed and launched on emulator-5586. Physical TV timing has not been measured.
+
+## 18 December 2026 — TV Library header search
+
+- APKs and Apps now reuse the directory's rounded header search field. It replaces the tab labels and header icons while open, uses a name-or-format hint for APKs and a name hint for Apps, and restores the header and search-icon focus when closed. Search opens at the top of the results and remains gated by the APK permission setup. Existing empty-search keyboard dismissal behavior is preserved.
+- The new header placement regression failed before implementation and passed on both tabs afterward, including text filtering and clearing results on close. Empty-search Back, permission gating, directory Back sequence and header-icon focus tests passed in the final reruns (5 tests). Offline debug/direct assembly and app unit tests passed. Verified the signed preview and installed/launched it on emulator-5586.
+
+## 18 December 2026 — Stable TV Library details card during search
+
+- The APKs/Apps details preview keeps its pre-search layout height when the keyboard reduces available height. The visible viewport clips the hidden part of the card, preventing its bottom edge from moving up above the keyboard. Normal layout is restored after search, and the preserved height survives filtering to no results and back.
+- The regression reproduced the card shrinking from 690 to 240 pixels before the fix using a reduced viewport with the TV emulator keyboard open (the emulator keyboard can float). After the fix it retains its measured height and clips its lower portion, including after result filtering. Header-search and empty-search Back regressions passed (3 tests). Offline debug/direct assembly and app unit tests passed. Signed preview verification and installation/launch on emulator-5586 passed. Docked keyboard appearance on the physical TV remains to be checked.
+
+## 18 December 2026 — TV Library reset after uninstall
+
+- Once Android reports successful removal and the package is no longer installed, TV returns to the originating Library tab after its uninstall progress animation. The screen clears its previous row focus and search, scrolls to the top, and selects the first remaining row under the existing sort/filter. APK files remain in the APKs library. Cancelled or unsuccessful removals do not trigger the reset, and directory-origin reviews keep their own return navigation.
+- The TV UI regression verified that both tabs return to the first visible row and its matching details after opening a lower row and simulating removal (including an APK whose file remains). The model regression verified the reset event on the originating tab only, successful-removal detection, and cancellation. Existing sort/reset and uninstall progress checks passed (4 tests across final reruns). Offline debug/direct assembly and app unit tests passed. Signed preview verification and installation/launch on emulator-5586 passed. Actual physical-TV removal was not retested.
+
+## 18 December 2026 — System and Installed Library badges
+
+- Both Library layouts now show System only in Apps, where the existing Show system apps setting controls visibility. APKs use the shared installed-version display predicate so matching APK/XAPK/APKM and other archive formats show Installed even when the file is not the recorded installation source. Older and newer version badges remain independent of system status and installation ownership.
+- The TV regression failed before the change and passed afterward, covering matching system/regular archives, an older system archive, an uninstalled archive and the Apps-only System badge. The shared row regression and TV uninstall focus regression passed (3 tests). Offline debug/direct assembly and app unit tests passed. The signed preview was verified and installed/launched on emulator-5586. The phone emulator had a differently signed debug installation; the shared phone row was tested directly on the TV emulator without removing that installation.
+
+## 18 December 2026 — TV About spacing and update-feed error diagnosis
+
+- Added 8 dp above Check for updates within the TV About card. Settings still fits without scrolling in the TV layout regression, and D-pad navigation between About and the left settings controls passed.
+- Live HTTPS GET of the published update JSON returned HTTP 200 with build 135/version 1.3.5, but the APK digest is still the known sample `0123456789abcdef` repeated four times. A HEAD request to the published artifact URL returned HTTP 404. The existing manifest validator intentionally rejects the sample digest. Invalid or rolled-back releases now return a distinct InvalidRelease outcome and message instead of the generic unavailable message; the validator, required-update policy, and cache protection are retained. Actual website publishing must replace the sample artifact metadata with the real downloadable release.
+- The new placeholder regression passed, as did existing offline/rollback and update policy tests. Offline debug/direct assembly, app unit tests and two TV Settings tests passed. Verified the signed preview, installed it on emulator-5586, and manually opened Settings → Check for updates. Observed the new “Update information is invalid. Please try again later.” toast against the live endpoint. No website changes were made.
+
+## 18 December 2026 — Library sidebar Right focus
+
+- D-pad Right from the TV Library sidebar now targets the first visible list row explicitly. Returning from Home starts the list at index zero, so the first APK receives focus instead of the geometrically nearest second row. The same entry routing applies to Apps, uses the search control when the list is empty, and preserves the pending-permission button route.
+- The Home → Library → Home → Library remote-navigation regression reproduced the second-row focus issue and passed after the change. Existing sidebar, permission-entry and Library search regressions passed (4 tests). Offline debug/direct assembly and app unit tests passed. The signed preview was verified and installed/launched on emulator-5586.
+
+## 18 December 2026 — TV installation focus and preparation latency
+
+- The TV Install/Reinstall progress control is focusable while its click action is disabled, so focus stays on Reading/Unpacking/Installing across page transitions. App details retains the Back and Play Store controls in their original positions during installation, disabled when appropriate, and retains the file-location control. Passive package reading keeps the previous default focus behavior.
+- Explicit installation now pauses competing device discovery before inspection begins. The private snapshot verification and stale/unresolved Android session checks overlap before creating the new session. APK signature, snapshot, permission, update-policy and native-confirmation checks remain required, including durable operation/session journal writes.
+- The TV focus regression failed before the fix and passed afterward, including locked button focus and duplicate-click prevention. The existing ready-install and Apps/APKs focus tests passed, along with the changed staged-payload rejection, unresolved-session handling and matching installed-APK regressions (6 instrumentation tests). Offline debug/direct assembly and app/core unit tests passed. The signed preview was verified and installed/launched on emulator-5586. The synthetic 107 kB Quick Calculator APK reached Android's native installer at approximately 0.2 seconds both before and after the change; the confirmation dialog was observed and canceled both times. The reported five-second delay on the physical TV was not reproduced or measured there.
+
+## 18 December 2026 — Manual Google Play version check
+
+- Settings → Check for updates now requests the published feed and compares its version string directly with BuildConfig.VERSION_NAME. It validates the response's format and app identity, while the manual Google Play action does not depend on an APK URL, size, digest or build number. Matching versions show the existing up-to-date message. Any version difference shows a dismissible Update available dialog with the API version and the existing Google Play button. The automatic required-update flow continues to enforce the validated release policy and cached required notice.
+- Unit regressions cover matching versions with a placeholder digest, a different version without artifact metadata, an incorrect app ID, dismissal and preservation of a verified required update. The dialog regression verifies the Google Play action with version-only metadata; all four dialog tests and app unit tests passed. Offline debug/direct assembly and final signed-preview validation passed. The signed build was installed on emulator-5586; the live API's 1.3.5 version produced the “PureApps APK Installer is up to date.” toast. The mismatch case used a synthetic response and tested the Play Store action without changing the live website feed.
+
+## 18 December 2026 — Home Browse directory Right focus
+
+- When installer-file access is pending, D-pad Right from Browse directory explicitly focuses Grant access in the Installer files storage card. The target is enabled only when that button is present; regular spatial navigation continues when access is already granted.
+- The Home navigation regression reproduced the incorrect focus before the change and passed afterward. Home permission actions and sidebar navigation regressions also passed (3 tests). Offline debug/direct assembly and app unit tests passed. Verified the signed preview and installed/launched it on emulator-5586.
+
+## 18 December 2026 — TV Home header
+
+- Home now uses the same fixed heading and divider as the other TV pages. Content spacing was adjusted to retain the three Recent downloads cards on the reference viewport. Right from the Home sidebar explicitly focuses Select XAPK file so the header's new height cannot change that navigation. The owner declined the Wi-Fi status feature, so no Wi-Fi or location access was added.
+- The Home heading regression failed before the change and passed afterward. Recent download card geometry, Home permission focus, sidebar navigation and Library entry regressions passed (5 tests). Offline debug/direct assembly and app unit tests passed. Signed preview verification and installation/launch on emulator-5586 passed; visually inspected the Home view with the heading and all three download cards visible.
+
+## 18 December 2026 — TV permission return focus
+
+- When either setup permission changes to granted, the TV Library now explicitly requests focus on the first remaining permission action, or Show APKs when both permissions are granted. Previous permission state is retained for saved UI-state restoration so disabling the just-granted button no longer leaves focus on the APKs header.
+- The new permission-return regression reproduced the incorrect focus and passed after the change for file access granted first or last, and installation access granted afterward. Existing Home entry, permission-gated search and Library Right focus regressions passed (4 tests). Offline debug/direct assembly and app unit tests passed. Verified the signed preview and installed/launched it on emulator-5586. The callback state changes were simulated in the UI test; physical-TV permission return remains to be checked.
+
+## 18 December 2026 — TV unknown-source Settings return
+
+- TV now opens Android's installation-permission Settings activity directly and observes the actual permission on Activity resume. Mobile continues using its existing activity-result launch. The saved TV setup route survives foreground callbacks and repeated process loss until Show APKs completes setup or the user explicitly leaves the page.
+- The repeated cold-launch regression failed before the change and passed after it. The TV permission-focus regression and app unit tests passed, as did offline debug/direct assembly and signed-preview verification. On emulator-5586, toggled the debug app's permission off in Android Settings, opened Allow installations in PureApps, granted the permission in the native Settings panel and pressed Back. PureApps returned to the permission page with both permissions granted and Show APKs available. The process ID remained the same throughout. The signed preview was installed and launched. Android 11 manufacturer's firmware behavior remains unverified on the physical TV.
+
+## 18 December 2026 — TV Library version badges
+
+- APK version badges now use rounded borders, single-line labels and the mobile primary/secondary color palettes (green Installed and amber Old version/Newer version). System labels retain their previous style.
+- The TV archive/system badge regression passed, as did offline debug/direct assembly and app unit tests. Verified and installed the signed emulator preview on emulator-5586 and visually checked the bordered Old version badge in the APK list.
+
+## 18 December 2026 — TV APK preparation during review
+
+- For a selected, indexed standalone APK on TV, start creating its verified private snapshot while App details is visible. Install remains enabled and focused while this work runs. One explicit Install press queues the existing installation action and locks the button with Reading/Installing as appropriate. No system session is created by viewing details. XAPK extraction remains deferred until Install; non-indexed APKs retain deferred inspection. Leaving the TV review can cancel an unrequested APK read.
+- Prioritize the selected archive over discovery when preparation begins. Source checks, signatures, staged file integrity, durable journal writes, Android session checks and native user confirmation remain in place.
+- The enabled Install focus regression failed before the change and passed afterward. The TV readiness, single-tap invalid APK, deferred XAPK and unresolved-session regressions passed (5 tests total), along with app/core unit tests and offline debug/direct assembly. Signed preview verified and installed on emulator-5586. With a disposable signed 101 MB QA APK, the observed click-to-native-dialog time was 0.87 s before and 0.60 s after opening details and allowing preparation to run; each measurement was a single emulator trial and the Android confirmation was canceled. The reported long delay on physical Android 11 TV has not been reproduced or measured here. Removed the temporary test APK from shared storage.
+
+## 18 December 2026 — TV reinstall preparation
+
+- Selecting a known matching installed APK for review now also pauses competing discovery while the selected archive is prepared. The explicit Install/Reinstall path can reuse the existing verified private snapshot of an APK or bundle, subject to the saved file identity, current source revision/read grant, device split configuration and staged integrity checks. A changed or unavailable source must be inspected again. The first bundle extraction still waits for Install, and expansion-data consent is enforced on reused plans.
+- TV app-details installation retains its animated spinner without publishing every intermediate byte-copy percentage to the full details layout. The underlying Android session progress, journal and system confirmation remain intact.
+- The repeated bundle-inspection regression failed before and passed after the change, including rejection of a changed source and removal of its stale snapshot. The existing installed-archive review, external XAPK source-change, unresolved-session and TV install-focus regressions passed (5 tests), followed by the extended source-change test. Offline debug/direct assembly, app/core unit tests, and signed-preview validation passed. Installed the preview on emulator-5586. With a synthetic 102 MB APK matching an installed test app, the observed Reinstall-to-native-dialog times were 0.49 s before and 0.50 s after (one trial each); canceled both confirmations and removed the temporary APK. The physical Android 11 TV's 5–7 s wait was not reproduced. Ackpine's normal session backend copies the complete staged APK into Android's native installer session and syncs it before Android can display its confirmation.
+
+## 18 December 2026 — TV installed app default Open focus
+
+- App details now chooses Open for every launchable installed app regardless of whether it was opened from APKs, Apps, Home, directory or History. The initial Install focus for uninstalled packages and the locked progress focus are retained. Removed the obsolete distinction between the two Library entry tabs.
+- The APK/Apps focus regression reproduced the previous behavior and passed after the change. Existing installed-app sidebar, uninstalled Install focus, locked install progress, and Library return-focus regressions passed (5 tests). Offline debug/direct assembly, app unit tests and signed-preview validation passed. The updated preview was installed and launched on emulator-5586.
+
+## 18 December 2026 — Inline TV Android compatibility notice
+
+- When an APK or bundle fails the Android-version compatibility check with a review available, App details retains its identity, version/size/requirements, technical card and disabled Install or Reinstall button. The specific required Android version and device version appear in compact error text directly beneath that button. Back is available, and the standalone failure explanation remains available for failures without review details.
+- The old full-screen message regression failed before the change and passed afterward, including the disabled Install button, message position and retained technical details. The other-error directory action, file-date metrics and installed Open-focus regressions also passed (4 tests). The first combined test run was affected by the emulator being in touch mode; the D-pad-focused tests now explicitly set non-touch mode. Offline debug/direct assembly, app unit tests, signed-preview verification and installation/launch on emulator-5586 passed.
+
+## 18 December 2026 — Preserve TV Library viewport from App details
+
+- Opening a Library row records the first visible item index and pixel offset for that tab. Returning from App details restores both the original viewport and selected row, and uses minimal focus scrolling until the user moves to another row. If the selected row moved outside the restored viewport, it is brought into view. Sorting, starting a search, completing an uninstall, and normal top-level Library entry retain their existing scroll-to-top behavior.
+- The regression simulated a scrolled 20-row list with the selected app away from the default TV focus position. Before the fix the selected row moved by 93 px on return; afterward both that row and its preceding row remained at their original positions. The uninstall reset, sorting, sidebar reentry, and Library search tests passed too (5 tests). Offline debug/direct assembly, app unit tests, signed-preview verification and installation/launch on emulator-5586 passed.
+
+## 18 December 2026 — TV Library sidebar remains expanded
+
+- A previously completed uninstall was treated as a new uninstall whenever Library was entered from the sidebar, which requested first-row focus and closed the rail. New Library instances now acknowledge the current uninstall count while returned views still restore their saved count and reset to the first row after a real new uninstall. Sidebar focus is set before navigation, and Library permission/refresh and search focus requests respect an actively focused rail.
+- The sidebar reentry regression with a prior uninstall reproduced the unwanted collapse and passed after the fix, including the expanded width and first-row focus only after D-pad Right. Sidebar navigation, actual uninstall resets, permission return, permission entry and details-return scroll/focus regressions passed (6 tests). Offline debug/direct assembly, app unit tests, signed-preview validation and installation/launch on emulator-5586 passed.
+
+## 18 December 2026 — TV History sidebar Right focus
+
+- D-pad Right from the History sidebar explicitly enters the first visible history entry, ignoring non-focusable date headings and the geometrically nearest second row. On a newly opened History this is the first entry. The focus target remains attached to a visible row when the list has been scrolled, and Right retains sidebar focus for empty History.
+- The multi-entry History regression reproduced the incorrect second-row focus before the change. The corrected History and empty-list cases, general sidebar navigation, Library entry, details-return scroll and sidebar animation regressions passed (5 tests). Updated the animation test's sidebar-label selector to account for the separate Home heading. Offline debug/direct assembly, app unit tests, signed-preview verification and installation/launch on emulator-5586 passed.
+
+## 18 December 2026 — TV sidebar Enter behavior
+
+- Enter/remote OK on an already selected sidebar item moves focus right into the existing page using its normal D-pad focus routing. Focus leaving the rail collapses it through the existing animation. If navigation is still pending, the Enter action waits for that page before attempting to move focus. Existing page selection is preserved, including the active Library tab. An empty History retains its sidebar focus as it does with Right.
+- The four-menu regression previously reproduced the expanded, focused Home rail after Enter. It now passes for Home, Library, History and Settings using both remote OK and keyboard Enter. General sidebar navigation, History/Library right entry, permissions and sidebar animation regressions passed (6 tests). Offline debug/direct assembly, app unit tests, signed-preview verification and installation/launch on emulator-5586 passed.
+
+## 18 December 2026 — TV installed app permissions disclosure
+
+- The TV Permissions section is now focusable and expandable even for apps with zero granted permissions, where the expanded body explains that no permissions have been granted. Granted permissions retain their existing list and count. The installed-only details refresh also reads Android's current permission grants within its existing asynchronous package-info request, so cached empty or stale grants are corrected without blocking the initial page.
+- Verified the emulator's synthetic Media Player app has no requested permissions; PureApps itself had three granted permissions and its previous disclosure expanded successfully. The zero-permission TV remote regression and stale-cache refresh regression both failed before the change and passed afterward. Existing long-list scrolling, location-to-permissions navigation and cached detail regressions passed (5 tests). Offline debug/direct assembly, app unit tests and signed-preview validation passed. Installed/launched the preview on emulator-5586 and confirmed the actual Media Player disclosure displays No permissions granted when expanded. Enabled Show installed apps in the test TV's settings for this verification. Optional phone-emulator instrumentation could not be run because its existing debug package uses a different signing certificate; its installation/data were left intact.
+
+## 18 December 2026 — Restore APK/XAPK directory location action
+
+- Use an owned archive URI's actual directory and the exact resolved shared-file parent rather than a cached display-only folder label. Directory navigation keeps using the existing granted-source resolver and canonical shared-storage root checks, and highlights the exact file when resolved. App details exposes the folder action during passive inspection and after an inspection failure, including incompatible Android versions; it remains disabled during an explicitly requested or active installation. Installed-only private APK locations remain displayable through their path popup subject to Android storage access limits.
+- The stale-folder-label regression and passive-reading folder-enabled assertion both failed before and passed after the change. The local APK regression verified the exact file is located before and after an inspection failure. TV installation focus, incompatibility notice, installed-archive review and single-tap install tests passed (5 tests), followed by the enhanced compatibility-folder action test. Offline debug/direct assembly, app unit tests, signed-preview verification and installation/launch on emulator-5586 passed. Confirmed the signed preview opens the containing TV sample folder from Media-Player-3.1.0.apk's Folder action.
+
+## 18 December 2026 — TV processor compatibility and installation failures
+
+- Preserve the APK or bundle's incompatible ABI configuration and the TV's Android-reported supported ABIs through package inspection and results. Report friendly processor names with the canonical ABI identifiers beneath the disabled Install or Reinstall button, including the existing Android-version notice. Native Android ABI failure reports use the inspected plan when available; unknown architecture requirements are reported conservatively.
+- TV now retains explicit Android rejection results, including downgrade and signature conflicts, and has specific text for timed-out installation. Canceled installations still return to their original review. Package validation and Android confirmation are retained.
+- Offline debug/direct and debug instrumentation assembly, app/core unit tests, direct lint and signed preview validation passed. The processor and downgrade UI assertions failed before the final message changes and passed afterward. TV Android-version, processor, missing-package and known installation-failure UI tests passed (4 tests) on emulator-5586. Signed preview installed and launched using the existing application ID/version/certificate. Commands and results: `.android-dev/tv-abi-message-green.log`, `.android-dev/tv-abi-message-ui.log`, `.android-dev/tv-abi-message-sign.log` from the parent workspace. Physical TV architecture and real-device round trip remain unverified.
+
+## 18 December 2026 — TV sidebar navigation after an installation failure
+
+- Completed failure results with App details now enable the sidebar. Left reaches the Library selection, with normal remote navigation to Home, History and Settings. Navigating away cleans up the completed review through its existing Back path; active installation and inspection navigation guards remain in place.
+- The TV regression failed before the change because Library was disabled, then passed after the change. Processor/version messages, install-progress focus and direct ViewModel navigation after a synthetic inspection failure also passed (5 instrumentation tests on emulator-5586). Offline debug/direct and Android test assembly, app/core unit tests, direct lint, signed preview verification and installation/launch passed. Logs: `.android-dev/tv-failure-sidebar-green.log`, `.android-dev/tv-failure-sidebar-ui.log`, and `.android-dev/tv-failure-sidebar-sign.log` in the parent workspace. Physical TV verification remains pending.
+
+## 18 December 2026 — TV Home APK wording
+
+- TV Home now uses Install APK files and Select APK file with localized English and Arabic resources. The existing installer-selection action and supported package formats are retained.
+- Offline debug/direct and instrumentation assembly, app/core unit tests and direct lint passed. Updated the Home UI assertions, including an ambiguous Home text selector to the sidebar's content description; all four Home, permission and navigation tests passed on emulator-5586. Signed preview verified and installed/launched with the existing application ID/version/certificate. Logs: `.android-dev/tv-apk-home-copy-green.log`, `.android-dev/tv-apk-home-copy-ui-rerun.log` and `.android-dev/tv-apk-home-copy-sign.log` from the parent workspace.
+
+## 18 December 2026 — User-authorized Send to TV / Receive entry points
+
+- Added a mobile Send to TV tab and a TV Receive sidebar tab. Mobile selects a package using Android's document picker, checks the read grant and supported package filename, displays the selected file and delegates sharing to Android's chooser only after the user presses Send file. The TV Receive page links to the existing directory browser for user-selected received packages; existing Android VIEW/SEND handoff and installation confirmation remain in use. Direct LAN discovery, transport, progress and acceptance within PureApps have not been implemented; a compatible installed Wi-Fi sharing provider is required. No new permissions or network listener were added.
+- Offline `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:assembleDirect` and direct vital lint passed. Five UI tests passed, covering mobile send selection, receive navigation, and the five-item TV sidebar. Verified on the actual phone emulator that selecting the synthetic Trail-Notes.apk shows its name/size and pressing Send file opens the Android chooser. No actual Wi-Fi transfer occurred; no compatible Wi-Fi sharing provider was observed on the test phone.
+- Installed and launched the updated TV preview on emulator-5586. The existing phone emulator installation was signed by its existing local debug certificate; verified that fingerprint and installed a temporary emulator-only build on emulator-5554 preserving its data. Both devices were navigated to the new screens. No distributable release artifact was created. Logs: `.android-dev/tv-share-feature-green.log`, `.android-dev/tv-share-feature-ui.log` and `.android-dev/tv-share-feature-sign.log` in parent workspace.
+
+## 18 December 2026 — 1.3.6 emulator preview
+
+- Local brand configuration, example configuration and fallback version now use 1.3.6 / build 136. Existing app identifiers and emulator signing identities are retained. Offline debug/direct assembly, app/core unit tests and direct vital lint passed; the signed TV preview was verified and both emulator installs succeeded.
+- Checked Nearby Connections platform requirements and existing emulator support. The TV emulator has Google Play services, while the current mobile emulator uses a default AOSP system image without Play services. Built-in direct transport is still pending. The current Send/Receive pages delegate to Android's user-authorized sharing flow. No published update feed or Play release was changed. Logs: `.android-dev/transfer-136-preview-build.log`, `.android-dev/transfer-136-preview-sign.log` from the parent workspace.
+
+## 18 December 2026 · Local transfer for phone and TV (1.3.6, build 136)
+
+Supersedes the sharing-provider prototype. Send to TV uses Android's local document picker, DNS-SD for PureApps TVs, and a TLS connection to the selected receiver. Discovery and the listener are scoped to the transfer screen. The TV advertises a fresh certificate fingerprint. Compare the displayed code on both screens before sending. Manual IPv4 entry uses the 12 hexadecimal characters shown on the TV. No Google Play services or external sharing provider is required. The sender waits for acceptance before opening the file stream. TV acceptance only saves a file. The user can then review it, press Install and respond to Android.
+
+Limits and storage
+- One supported APK, XAPK, APKM, APK+ or APKS document with known size up to 8 GiB. A pending offer expires after 60 seconds. Keep both screens open. The receiver compares the streamed SHA-256 and exact length before publishing.
+- Android 10+ saves into Download/PureApps with a pending MediaStore row. Earlier Android versions use a private received folder with only the latest completed transfer retained. The non-exported received file provider grants URI access only for that folder. No new Android permissions. No upload to a server, no automatic install, and no change to the published feed.
+- Check the privacy policy and Play declarations for local network and user-initiated sharing before publishing.
+
+Verification
+- Ran offline Gradle tasks :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:assembleDirect -x :app:validateReleaseConfiguration with the existing isolated preview build root. 49 app and 27 core unit tests passed. Direct vital lint and the signed preview manifest allowlist, alignment and signature checks passed. No release was submitted.
+- Ran am instrument on emulator-5586 for TransferTlsTest and ProductTvTest mobile send, TV receive, five-page Enter and arrow navigation. Six tests passed including Android Keystore TLS and registration/discovery/resolution on one Android system. A device regression test caught the Android TLS prehashed-signature requirement and passed after it was corrected.
+- Updated only the local emulator previews (emulator-5554 and emulator-5586) with existing corresponding signers. These networks are isolated. Used adb -s emulator-5586 forward tcp:42836 tcp:42836 and the phone emulator host alias 10.0.2.2 to test the encrypted manual route. Trail-Notes.apk arrived after TV approval. sha256sum matched on both devices (8ca53724dda0418b747218191bb74affb0dfde2abdd457eac7f7feb53d9449e1). Review opened App details and Install opened Android's package installer. Canceled installation. Declining Focus-Timer.xapk saved no file. Evidence is in the parent workspace .android-dev/wifi-proof.
+- Outstanding testing includes real Wi-Fi discovery between two physical devices, older Android TV versions, large files, poor connections, and Android 7–9 private storage. Emulator manual connection is separate from the real LAN discovery test.
+
+### 1.3.6 phone and TV test handoff
+- Local output `../output/PureApps-1.3.6-WiFi-Phone-TV.apk` is the universal signed Wi-Fi preview, build 136. SHA-256 `e72ccd8e6108fe716b0daaed4f87314b56733f4c1761973bd2bf74bfb46e7532`.
+- Offline Gradle assembleDirect, app and core testDebugUnitTest succeeded with the preview build root and release configuration task excluded. Compared the signed payload with the current unsigned build. Verified ZIP integrity, app signing with apksigner, zipalign and the manifest allowlist. Physical same-network discovery and transfers remain for device testing.
+
+### 18 December 2026 · Send and Receive visual refresh (1.3.6)
+- Applied the approved two-column TV Receive layout and mobile circular device cards with clearer same-network instructions, refresh controls and selected-device styling. Included English and Arabic strings and retained the existing device verification codes and explicit receiver approval.
+- Offline Gradle debug/direct assembly, app and core unit tests, direct vital lint and the two focused ProductTvTest transfer-screen instrumentation tests passed. Signed using the existing app-signing key. Manifest identity, signature, ZIP integrity, 16 KB alignment and all four native ABIs verified.
+- Test APKs in the parent output directory: PureApps-APK-Installer-1.3.6-Mobile-Transfer-Design.apk and PureApps-APK-Installer-1.3.6-TV-Transfer-Design.apk. Both are copies of the same universal app with application ID com.pureapps.xapkinstaller, version 1.3.6 and build 136. SHA-256 f89031e09dfd509c3cebc6144cccb6b65e356ed0204d489b27a89e76a66630e4.
+- Physical phone-to-TV Wi-Fi transfer still requires real-device testing. Logs: ../.android-dev/transfer-design-136-build.log and ../.android-dev/transfer-design-136-ui-test.log.
+
+### 18 December 2026 · Transfer redesign visual correction
+- Replaced the mobile device rows with paired circular TV choices, selected ring/check, compact file card, Wi-Fi instructions and refresh icon. Discovery-empty state uses the matching TV icon. Existing verification, acceptance, and send actions are reused.
+- Offline debug/direct assembly, 49 app and 27 core tests, direct vital lint, and both focused transfer UI tests passed. Regression assertions verify two device choices sit side by side, selected semantics, and the TV ready instructions/status. The owner-signed universal APK retains the same application ID, build, version, and certificate as the previous Wi-Fi preview. SHA-256: c7261be4206a5cdcb5c3aa8a7ec8edd5d92b4a5559aa80745182396e88cfa499.
+- Installed the signed APK on emulator-5586 and confirmed its installed SHA-256 and actual Receive screen. Phone emulator-5554 rejected both existing build variants because its package certificates differ; preserved its app data. Emulator-5590 is API 22, below the supported minimum API 26. The mobile layout passed the focused Compose test with phone configuration. Physical-device testing remains outstanding.
+- Artifact: ../output/PureApps-APK-Installer-1.3.6-Transfer-Redesign.apk. Logs: ../.android-dev/transfer-design-136-corrected-build.log and ../.android-dev/transfer-design-136-regression-test.log.
+
+### 18 December 2026 · Compact Send to TV controls
+- Replaced the Wi-Fi glyph with two numbered green instructions styled like the Home walkthrough. Added question-mark header help, reduced default vertical spacing, centered refresh animation, and automatic scroll to the manual Send control.
+- The manual form displays the existing fixed port as a read-only value. The TV shows the same port beside its address. The verification code continues to be required for receiver identity and user-confirmed transfer.
+- Offline debug assembly, app/core unit tests, and both focused transfer interface tests passed. Expanded assertions cover the help dialog and manual port/code visibility and automatic scroll to the disabled Send button before valid connection data is provided. Logs: ../.android-dev/transfer-compact-136-build.log and ../.android-dev/transfer-compact-136-ui-test.log. No new signed distribution APK was produced.
+
+### 18 December 2026 · Internal directory selection for Send to TV
+- Choose a file / Change on the phone's Send to TV screen reuses the existing internal package directory and its scope/access checks. Directory entries remain navigable and unrelated files are excluded by the existing package-format filter. A selected file is validated through the existing transfer metadata/read-grant path and returns to Send to TV without opening the installation review or starting a transfer. Back preserves the previously selected file. In the Play configuration, Android's folder grant is used when a folder has not yet been authorized; the existing single-document fallback selects a transfer file.
+- Offline Gradle debug assembly and app/core unit tests passed. Three focused device tests passed on emulator-5586, including the new phone-configuration directory selection test covering APK/XAPK filtering, selection and Back, existing directory navigation, and the existing Send UI. Logs: ../.android-dev/transfer-picker-136-test-build.log and ../.android-dev/transfer-picker-136-ui-test.log. No new signed distribution APK was produced.
+
+### 18 December 2026 · Updated universal 1.3.6 test APK
+- Built and signed `../output/PureApps-APK-Installer-1.3.6-Transfer-Directory.apk` with the existing app-signing certificate, application ID com.pureapps.xapkinstaller and build 136. Includes the compact Send controls and internal directory selection.
+- Offline direct assembly, app/core unit tests, direct vital lint, manifest allowlist, ZIP integrity, signature, 16 KB alignment and four ABIs passed. Three focused transfer/directory device tests had passed on the current code. SHA-256: 3f7e90f60e5a3c0b10a686204937c4757014cdc97450dcccaa2a617cb8bfb35a. Build log: ../.android-dev/transfer-picker-136-signed-build.log.
+
+- Send to TV spacing: added 8 dp above the Available TVs section beneath the file selection card. Debug Kotlin compilation and diff check passed (`../.android-dev/transfer-section-spacing-136.log`). Saved for the next APK.
+
+### 18 December 2026 · Compact manual connection form
+- The manual form now shows the TV address, existing fixed port and Connect. Connect opens receiver verification. A discovered TV can be confirmed by comparing the displayed code without typing it; when discovery has no matching receiver, the existing verification code is entered in the dialog. Selecting the receiver does not send or install a package. The existing authenticated transport is unchanged.
+- Offline debug assembly, app/core unit tests and two focused transfer UI tests passed, including confirming a discovered TV and keeping confirmation disabled for an undiscovered TV without verification. Logs: ../.android-dev/transfer-manual-form-136-build.log and ../.android-dev/transfer-manual-form-136-ui-test.log. Saved for the next APK.
+
+- Send to TV reload overlay now displays only the centered animated spinner. Debug Kotlin compilation and diff check passed (`../.android-dev/transfer-refresh-spinner-only.log`). Saved for the next APK.
+
+- Aligned the numbered Send to TV instructions and Help popup badges to the first text baseline, including wrapped instructions. Debug Kotlin compilation and diff check passed (`../.android-dev/transfer-instruction-alignment.log`). Saved for the next APK.
+
+- Updated the shared mobile Send to TV and Help instruction to name the Receive page in PureApps APK Installer on the TV, with Arabic localization. Resource processing and diff check passed (`../.android-dev/transfer-receive-copy.log`). Saved for the next APK.
+
+- Simplified the third Help instruction to select a TV, send the file, and follow the on-screen confirmation. Resource processing and diff check passed (`../.android-dev/transfer-help-copy.log`). Saved for the next APK.
+
+- Update available popup now uses the generic Google Play improvement message for manual and manifest-driven optional notices. Direct-build download size remains available without the release number; required and unsupported update behavior retains its existing text and controls. Offline debug assembly, app/core unit tests, and all four ProductUpdateDialogTest device tests passed (`../.android-dev/update-popup-copy-136-build.log`, `../.android-dev/update-popup-copy-136-test.log`). Saved for the next APK.
+
+- Send to TV file card displays selected long package filenames on one line with middle ellipsis. Debug Kotlin compilation and diff check passed (`../.android-dev/transfer-filename-ellipsis.log`). Saved for the next APK.
+
+### 18 December 2026 · Updated universal transfer UI APK
+- Built and signed `../output/PureApps-APK-Installer-1.3.6-Transfer-Updated.apk` with the existing owner certificate, package com.pureapps.xapkinstaller, version 1.3.6, build 136. Includes spacing, manual receiver verification popup, spinner-only reload, aligned instructions, updated help/update copy and filename middle ellipsis.
+- Offline direct assembly, app/core unit tests, direct vital lint, signature, manifest allowlist, ZIP integrity, 16 KB alignment and four ABIs passed. The preceding manual transfer and update popup UI tests passed. SHA-256: 6f4c3d19c561eef539bcfd76b51caeab330e16b06cc6ccb546a83784d3ce64b3. Build log: ../.android-dev/transfer-final-ui-136-build.log.
+
+- Aligned numbered Send to TV instructions with the Available TVs heading by removing their extra horizontal inset. Debug Kotlin compilation and diff check passed (`../.android-dev/transfer-heading-alignment.log`). Saved for the next APK.
+
+- Send to TV file selection card now has a 16 dp top inset to match the 16 dp section gap below it. Debug Kotlin compilation and diff check passed (`../.android-dev/transfer-file-card-spacing.log`). Saved for the next APK.
+
+- Increased the gap below instruction 2 and above the TV illustration/choices by 8 dp. Debug Kotlin compilation and diff check passed (`../.android-dev/transfer-tv-icon-gap.log`). Saved for the next APK.
+
+### 18 December 2026 · Latest universal spacing test APK
+- Built and signed `../output/PureApps-APK-Installer-1.3.6-Transfer-Spacing.apk` with the existing certificate and application ID com.pureapps.xapkinstaller, version 1.3.6, build 136. Includes all previous changes and the three latest spacing/alignment adjustments.
+- Offline direct assembly, app/core unit tests, direct vital lint, signature, manifest allowlist, ZIP integrity, 16 KB alignment and all four ABIs passed. SHA-256: 052580226d2bc8b725768d1266b7fa401b70de34c01333161eb1add6d363c093. Build log: ../.android-dev/transfer-spacing-136-build.log.

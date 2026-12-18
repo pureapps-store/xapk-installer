@@ -57,7 +57,9 @@ class ProductUpdateDialogTest {
     @Test fun suggestedCanBeDismissedAndUnsupportedHasNoInstallAction() {
         val actions = show(UpdateDecision.Suggested)
         compose.onNodeWithText("Update available").assertIsDisplayed()
-        compose.onNodeWithText("1.3.5", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("1.3.5", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Update on Google Play to get the latest improvements.").assertIsDisplayed()
+        compose.onNodeWithText("Download size:", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Later").performClick()
         compose.onNodeWithText("Update available").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf("later"), actions) }
@@ -69,10 +71,28 @@ class ProductUpdateDialogTest {
         compose.onNodeWithText("Exit").assertIsDisplayed()
     }
 
+    @Test fun manualVersionPromptUsesGooglePlayWithoutAnArtifact() {
+        val actions = mutableListOf<String>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                PureAppsTheme(darkTheme = false) {
+                    ProductUpdateDialog(UpdateNotice("1.3.6", UpdateDecision.Suggested),
+                        onPlayStore = { actions += "play" }, onHelp = {}, onLater = {}, onExit = {})
+                }
+            }
+        }
+        compose.onNodeWithText("Update available").assertIsDisplayed()
+        compose.onNodeWithText("Update on Google Play to get the latest improvements.").assertIsDisplayed()
+        compose.onNodeWithText("1.3.6", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Update on Google Play").performClick()
+        compose.runOnIdle { assertEquals(listOf("play"), actions) }
+    }
+
     @Test fun playUpdatePromptUsesGooglePlayAndOmitsWebsiteApkSize() {
         val actions = show(UpdateDecision.Suggested, showArtifactSize = false)
         compose.onNodeWithText("Update available").assertIsDisplayed()
         compose.onNodeWithText("1.3.5", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Download size:", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Update on Google Play").performClick()
         compose.runOnIdle { assertEquals(listOf("play"), actions) }
     }

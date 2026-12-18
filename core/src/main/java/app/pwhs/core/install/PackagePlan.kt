@@ -38,6 +38,7 @@ class PackagePlan internal constructor(
     internal val stagedApkStamps: Map<String, StagedApkStamp>,
     internal val sourceStamp: PackageSourceStamp? = null,
     val launchActivity: String? = null,
+    val nativeAbis: List<String> = emptyList(),
 ) {
     val source: Uri get() = sources.first()
 

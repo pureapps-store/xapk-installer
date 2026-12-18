@@ -1,5 +1,6 @@
 package app.pwhs.universalinstaller.presentation.product
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -65,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -88,6 +92,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import java.text.Collator
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProductPackagePicker(
     folder: PickerFolderState,
@@ -114,6 +119,28 @@ internal fun ProductPackagePicker(
     var requestSearchFocus by remember { mutableStateOf(false) }
     val showSearch = searchOpen && !folder.needsDeviceAccess && !folder.failed
     val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val imeVisible = WindowInsets.isImeVisible
+    val tv = LocalConfiguration.current.isTvMode()
+    val searchIconFocus = remember { FocusRequester() }
+    var restoreSearchFocus by remember { mutableStateOf(false) }
+    fun closeSearch() {
+        keyboard?.hide()
+        focus.clearFocus()
+        search.clearText()
+        requestSearchFocus = false
+        restoreSearchFocus = tv
+        searchOpen = false
+    }
+    BackHandler(enabled = showSearch) {
+        if (imeVisible) keyboard?.hide() else closeSearch()
+    }
+    LaunchedEffect(showSearch, restoreSearchFocus) {
+        if (!showSearch && restoreSearchFocus) {
+            if (!folder.needsDeviceAccess && !folder.failed) searchIconFocus.requestFocus()
+            restoreSearchFocus = false
+        }
+    }
     var focused by remember { mutableStateOf(false) }
     val compactSearch = focused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val term = if (showSearch) search.text.toString().trim() else ""
@@ -145,6 +172,19 @@ internal fun ProductPackagePicker(
     }
     val returnFocus = LocalTvReturnFocus.current
     val returningId = returnFocus?.pending
+    var initialFocusHandled by remember(returnFocus) {
+        mutableStateOf(returningId != null || locatedFileId != null)
+    }
+    val firstRowFocusId = directories.firstOrNull()?.let { "directory/${it.id}" }
+        ?: matches.firstOrNull()?.let { "picker-file/${it.id}" }
+    LaunchedEffect(returnFocus, folder.loading, folder.needsDeviceAccess, folder.failed, firstRowFocusId, searchOpen) {
+        if (returnFocus != null && !initialFocusHandled && !folder.loading && !folder.needsDeviceAccess && !folder.failed) {
+            initialFocusHandled = true
+            if (!searchOpen && returnFocus.pending == null && firstRowFocusId != null) {
+                returnFocus.pending = firstRowFocusId
+            }
+        }
+    }
     LaunchedEffect(returningId, directories, matches, folder.loading) {
         if (returningId != null && !folder.loading) {
             val directoryIndex = directories.indexOfFirst { returningId == "directory/${it.id}" }
@@ -179,7 +219,6 @@ internal fun ProductPackagePicker(
     }
     val metadata = rememberFileRowMetadata()
     val smallInsets = if (compactSearch) 4.dp else 16.dp
-    val tv = LocalConfiguration.current.isTvMode()
     val tvPermission = tv && folder.needsDeviceAccess
     val permissionFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
@@ -190,12 +229,7 @@ internal fun ProductPackagePicker(
             PackageSearchHeader(
                 search, AnalyticsScreen.FOLDER,
                 requestFocus = requestSearchFocus,
-                onClose = {
-                    focus.clearFocus()
-                    search.clearText()
-                    requestSearchFocus = false
-                    searchOpen = false
-                },
+                onClose = ::closeSearch,
             ) {
                 if (it) requestSearchFocus = false
                 focused = it
@@ -218,6 +252,7 @@ internal fun ProductPackagePicker(
                         list.requestScrollToItem(0)
                         searchOpen = true
                     },
+                    modifier = Modifier.focusRequester(searchIconFocus),
                 ) {
                     Icon(Icons.Outlined.Search, stringResource(R.string.picker_toggle_search), Modifier.size(productHeaderActionIconSize))
                 }
@@ -450,6 +485,7 @@ internal fun RowScope.PackageSearchHeader(
     screen: AnalyticsScreen,
     requestFocus: Boolean,
     @StringRes labelResource: Int = R.string.picker_search,
+    focusModifier: Modifier = Modifier,
     onClose: () -> Unit,
     onSearchFocus: (Boolean) -> Unit,
 ) {
@@ -476,7 +512,7 @@ internal fun RowScope.PackageSearchHeader(
     val fieldHeight = maxOf(50.dp, with(LocalDensity.current) { textStyle.lineHeight.toDp() } + 20.dp)
     OutlinedTextField(
         state = state,
-        modifier = Modifier.weight(1f).heightIn(max = fieldHeight).focusRequester(focusRequester)
+        modifier = Modifier.weight(1f).heightIn(max = fieldHeight).then(focusModifier).focusRequester(focusRequester)
             .onFocusChanged { currentFocus(it.isFocused) }
             .semantics { contentDescription = label },
         placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },

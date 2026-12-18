@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -61,8 +62,16 @@ internal fun ProductRatingDialog(onDismiss: () -> Unit, onRateOnPlayStore: () ->
     val colors = MaterialTheme.colorScheme
     val tv = LocalConfiguration.current.isTvMode()
     val fifthStarFocus = remember { FocusRequester() }
+    val submitFocus = remember { FocusRequester() }
+    var submitFocusRequested by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         LaunchedEffect(Unit) { if (tv) fifthStarFocus.requestFocus() }
+        LaunchedEffect(submitFocusRequested) {
+            if (submitFocusRequested) {
+                submitFocus.requestFocus()
+                submitFocusRequested = false
+            }
+        }
         BoxWithConstraints(
             Modifier.safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
@@ -104,7 +113,10 @@ internal fun ProductRatingDialog(onDismiss: () -> Unit, onRateOnPlayStore: () ->
                                 Modifier.weight(1f).heightIn(min = 48.dp)
                                     .then(if (tv && value == 5) Modifier.focusRequester(fifthStarFocus) else Modifier)
                                     .productFocusRing(CircleShape)
-                                    .selectable(selected = value == score, role = Role.RadioButton, onClick = { score = value })
+                                    .selectable(selected = value == score, role = Role.RadioButton, onClick = {
+                                        score = value
+                                        if (tv) submitFocusRequested = true
+                                    })
                                     .semantics { contentDescription = label },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -115,7 +127,9 @@ internal fun ProductRatingDialog(onDismiss: () -> Unit, onRateOnPlayStore: () ->
                             }
                         }
                     }
-                    ProductButton(R.string.product_rating_submit, enabled = score in 1..5) {
+                    ProductButton(R.string.product_rating_submit,
+                        modifier = if (tv) Modifier.focusRequester(submitFocus) else Modifier,
+                        enabled = score in 1..5) {
                         // Private, device-local feedback until a feedback service is configured.
                         // Never pre-screen or redirect users based on their rating.
                         context.getSharedPreferences("product_rating", Context.MODE_PRIVATE)

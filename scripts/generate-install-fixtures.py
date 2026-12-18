@@ -77,11 +77,12 @@ def run(*command):
     subprocess.run([str(value) for value in command], check=True)
 
 
-def manifest(required_library=False):
+def manifest(required_library=False, split_required=False):
+    required = 'android:isSplitRequired="true"' if split_required else ""
     library = '<uses-library android:name="com.example.installer.fixture.absent" android:required="true" />' if required_library else ""
     return f"""\
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="{PACKAGE}">
+    package="{PACKAGE}" {required}>
     <application android:label="{APP_NAME}" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         {library}
@@ -144,9 +145,9 @@ def build_apks(tools, platform, working, output):
     arabic_split = working / "unsigned-ar.apk"
     manifest_file = working / "AndroidManifest.xml"
     for version, name in [(1, "pocket-notes.apk"), (2, "pocket-notes-update.apk"),
-                          (3, "base.apk"), (4, "requires-library.apk")]:
-        manifest_file.write_text(manifest(required_library=version == 4), encoding="utf-8")
-        split_args = ["--split", f"{split}:en", "--split", f"{arabic_split}:ar"] if version == 3 else []
+                          (3, "base.apk"), (4, "requires-library.apk"), (5, "tv-required-base.apk")]:
+        manifest_file.write_text(manifest(required_library=version == 4, split_required=version == 5), encoding="utf-8")
+        split_args = ["--split", f"{split}:en", "--split", f"{arabic_split}:ar"] if version in (3, 5) else []
         run(tools / "aapt2", "link", "-I", platform, "--manifest", manifest_file,
             "--min-sdk-version", MIN_SDK, "--target-sdk-version", TARGET_SDK,
             "--version-code", version, "--version-name", f"1.{version - 1}", "-o", base,
@@ -163,6 +164,8 @@ def build_apks(tools, platform, working, output):
         if version == 3:
             sign(tools, split, output / "split_config.en.apk", primary, working)
             sign(tools, arabic_split, output / "split_config.ar.apk", primary, working)
+        if version == 5:
+            sign(tools, arabic_split, output / "tv-required-config.ar.apk", primary, working)
 
 
 def build_archives(output):
@@ -205,6 +208,11 @@ def build_archives(output):
             "total_size": manifest_data["total_size"] + (output / arabic_split["file"]).stat().st_size,
         }), ZIP_DEFLATED)
 
+    # Required split bundle downloaded for a different language than the TV's current locale.
+    with ZipFile(output / "tv-ar-only.xapk", "w") as bundle:
+        bundle.write(output / "tv-required-base.apk", "base.apk")
+        bundle.write(output / "tv-required-config.ar.apk", "split_config.ar.apk")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -230,7 +238,8 @@ def main():
     outputs = ["pocket-notes.apk", "pocket-notes-update.apk", "pocket-notes-conflicting-signer.apk",
                "base.apk", "split_config.en.apk", "pocket-notes.xapk", "pocket-notes.apks",
                "pocket-notes.apkm", "pocket-notes-with-asset.xapk", OBB_NAME, "requires-library.apk",
-               "split_config.ar.apk", "pocket-notes-multilingual.xapk"]
+               "split_config.ar.apk", "pocket-notes-multilingual.xapk", "tv-required-base.apk",
+               "tv-required-config.ar.apk", "tv-ar-only.xapk"]
     checksums = "".join(f"{hashlib.sha256((output / name).read_bytes()).hexdigest()}  {name}\n"
                         for name in outputs)
     (output / "SHA256SUMS").write_text(checksums, encoding="ascii")

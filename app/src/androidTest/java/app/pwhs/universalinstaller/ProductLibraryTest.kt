@@ -714,6 +714,19 @@ class ProductLibraryTest {
     }
 
     @Test
+    fun systemArchiveShowsInstalledBadgeInsteadOfSystemBadge() {
+        val archive = ProductFile("system", "System Component.apk", "APK", 100L, 1L,
+            systemApp = true, versionCode = 2, installedVersionCode = 2)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                PureAppsTheme { ProductFileRow(archive, {}, showDate = true, actionLabelWidth = 92.dp, archivesTab = true) }
+            }
+        }
+        compose.onNode(hasText(archive.name) and hasText("Installed")).assertIsDisplayed()
+        compose.onNodeWithText("System").assertDoesNotExist()
+    }
+
+    @Test
     fun installedBadgeMarksMatchingArchivesAtTheRightEdge() {
         val page = ProductPage.Files(emptyList(), deviceAccess = DeviceAccess.Ready, tab = ProductTab.Apks)
         val badge = compose.onNodeWithText("Installed", useUnmergedTree = true)

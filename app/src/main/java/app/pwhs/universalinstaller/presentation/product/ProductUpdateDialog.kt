@@ -67,13 +67,13 @@ internal fun ProductUpdateDialog(
                 val message = when {
                     unsupported -> stringResource(R.string.update_unsupported)
                     notice.required -> stringResource(R.string.update_required_detail)
-                    else -> manifest.notes ?: stringResource(R.string.update_available_detail)
+                    else -> stringResource(R.string.update_available_detail)
                 }
                 Text(message, style = MaterialTheme.typography.bodyMedium)
-                if (!notice.required && showArtifactSize) {
+                if (!notice.required && showArtifactSize && manifest != null) {
                     Text(
                         stringResource(
-                            R.string.update_release_size, manifest.version,
+                            R.string.update_release_size,
                             Formatter.formatShortFileSize(LocalContext.current, manifest.artifact.sizeBytes),
                         ),
                         style = MaterialTheme.typography.labelLarge,

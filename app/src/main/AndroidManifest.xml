@@ -93,6 +93,13 @@
         </activity>
 
         <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.received"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/received_paths" />
+        </provider>
+        <provider
             android:name=".state.InstalledApkProvider"
             android:authorities="${applicationId}.installed-apks"
             android:exported="false"

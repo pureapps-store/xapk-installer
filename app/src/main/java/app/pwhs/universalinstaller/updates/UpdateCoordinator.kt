@@ -10,9 +10,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.io.IOException
 
-internal enum class UpdateCheck { Current, Available, Incompatible, Unavailable, Skipped }
+internal enum class UpdateCheck { Current, Available, Incompatible, Unavailable, InvalidRelease, Skipped }
 
-internal data class UpdateNotice(val manifest: UpdateManifest, val decision: UpdateDecision) {
+internal data class UpdateNotice(val version: String, val decision: UpdateDecision, val manifest: UpdateManifest? = null) {
+    constructor(manifest: UpdateManifest, decision: UpdateDecision) : this(manifest.version, decision, manifest)
+
     val required = decision == UpdateDecision.Required || decision == UpdateDecision.Unsupported
 }
 
@@ -52,6 +54,7 @@ internal class UpdateCoordinator(
     private var restored = false
     private var snapshot: UpdateSnapshot? = null
     private var release: UpdateManifest? = null
+    private var manualVersion: String? = null
     private var lastCheck: Pair<Long, UpdateCheck>? = null
     private var nextAutomaticDelay = 0L
     private var retryDelay = 60_000L
@@ -64,16 +67,42 @@ internal class UpdateCoordinator(
     }
 
     suspend fun dismissSuggested() = policyLock.withLock {
-        val current = snapshot ?: return@withLock
         val notice = mutableState.value.notice ?: return@withLock
         if (notice.decision == UpdateDecision.Suggested) {
-            // Dismiss for this process even if the device could not persist the preference.
-            val dismissed = current.copy(dismissedBuild = notice.manifest.build)
-            withContext(NonCancellable) {
-                storage.write(dismissed)
-                snapshot = dismissed
+            manualVersion = null
+            val current = snapshot
+            val dismissedBuild = notice.manifest?.build ?: release?.takeIf {
+                it.decision(installedBuild, sdk) == UpdateDecision.Suggested
+            }?.build
+            if (current != null && dismissedBuild != null) {
+                // Dismiss for this process even if the device could not persist the preference.
+                val dismissed = current.copy(dismissedBuild = dismissedBuild)
+                withContext(NonCancellable) {
+                    storage.write(dismissed)
+                    snapshot = dismissed
+                    publish()
+                }
+            } else publish()
+        }
+    }
+
+    /** A manual Google Play version check does not need website APK download metadata. */
+    suspend fun checkVersion(installedVersion: String): UpdateCheck = requestLock.withLock {
+        restore()
+        mutableState.update { it.copy(checking = true) }
+        try {
+            val response = fetch(null).let { if (it == FeedResponse.NotModified) fetch(null) else it }
+            val body = (response as? FeedResponse.Manifest)?.body ?: return@withLock UpdateCheck.InvalidRelease
+            val version = parsePublishedVersion(body, appId) ?: return@withLock UpdateCheck.InvalidRelease
+            policyLock.withLock {
+                manualVersion = version.takeIf { it != installedVersion }
                 publish()
             }
+            if (version == installedVersion) UpdateCheck.Current else UpdateCheck.Available
+        } catch (_: IOException) {
+            UpdateCheck.Unavailable
+        } finally {
+            mutableState.update { it.copy(checking = false) }
         }
     }
 
@@ -100,9 +129,9 @@ internal class UpdateCoordinator(
             val result = policyLock.withLock {
                 when (response) {
                     is FeedResponse.Manifest -> accept(response, manual)
-                    FeedResponse.NotModified -> if (cached?.etag == null) UpdateCheck.Unavailable
+                    FeedResponse.NotModified -> if (cached?.etag == null) UpdateCheck.InvalidRelease
                         else applySnapshot(requireNotNull(snapshot).copy(checkedAt = now()), requireNotNull(release), manual)
-                    FeedResponse.Invalid -> UpdateCheck.Unavailable
+                    FeedResponse.Invalid -> UpdateCheck.InvalidRelease
                 }
             }
             finishCheck(result, transient = false)
@@ -126,8 +155,8 @@ internal class UpdateCoordinator(
     }
 
     private suspend fun accept(response: FeedResponse.Manifest, manual: Boolean): UpdateCheck {
-        val parsed = parseUpdateManifest(response.body, appId) ?: return UpdateCheck.Unavailable
-        if (release?.let { !parsed.supersedes(it) } == true) return UpdateCheck.Unavailable
+        val parsed = parseUpdateManifest(response.body, appId) ?: return UpdateCheck.InvalidRelease
+        if (release?.let { !parsed.supersedes(it) } == true) return UpdateCheck.InvalidRelease
         val next = UpdateSnapshot(response.body, validUpdateEtag(response.etag), now(), snapshot?.dismissedBuild)
         return applySnapshot(next, parsed, manual)
     }
@@ -146,7 +175,7 @@ internal class UpdateCoordinator(
         }
 
     private fun publish(showDismissed: Boolean = false) {
-        val notice = release?.let {
+        val releaseNotice = release?.let {
             when (val decision = it.decision(installedBuild, sdk)) {
                 UpdateDecision.Required, UpdateDecision.Unsupported -> UpdateNotice(it, decision)
                 UpdateDecision.Suggested -> if (snapshot?.dismissedBuild == it.build && !showDismissed) null
@@ -154,6 +183,9 @@ internal class UpdateCoordinator(
                 else -> null
             }
         }
+        // Only a validated release policy can require an update or block installs.
+        val notice = if (releaseNotice?.required == true) releaseNotice else
+            manualVersion?.let { UpdateNotice(it, UpdateDecision.Suggested) } ?: releaseNotice
         mutableState.update { it.copy(notice = notice) }
     }
 
@@ -161,7 +193,7 @@ internal class UpdateCoordinator(
         lastCheck = now() to result
         nextAutomaticDelay = when {
             transient -> retryDelay
-            result == UpdateCheck.Unavailable -> DAILY_MS
+            result == UpdateCheck.Unavailable || result == UpdateCheck.InvalidRelease -> DAILY_MS
             else -> 0L
         }
         retryDelay = if (transient) (retryDelay * 2).coerceAtMost(30 * 60_000L) else 60_000L

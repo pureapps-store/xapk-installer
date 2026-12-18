@@ -1,6 +1,10 @@
 package app.pwhs.universalinstaller
 
 import android.content.res.Configuration
+import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.activity.compose.setContent
@@ -10,6 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
@@ -18,17 +24,26 @@ import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.toArgb
@@ -37,6 +52,9 @@ import org.junit.Assert.assertTrue
 import app.pwhs.universalinstaller.presentation.product.*
 import org.junit.Assert.assertEquals
 import org.junit.Rule
+import app.pwhs.universalinstaller.transfer.TransferState
+import app.pwhs.universalinstaller.transfer.TransferPhase
+import app.pwhs.universalinstaller.transfer.TvPeer
 import org.junit.Test
 import java.util.Calendar
 import java.util.GregorianCalendar
@@ -44,6 +62,34 @@ import kotlin.math.roundToInt
 
 class ProductTvTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun tvRecentDownloadCardsShareAvailableWidthAndSmallGaps() {
+        val files = (1..3).map { ProductFile("recent-$it", "Download $it.apk", "APK", 1000L, it.toLong()) }
+        val state = mutableStateOf<ProductPage>(ProductPage.Home(recent = files))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_YES
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = true) { ProductScreen(state.value, {}) }
+                }
+            }
+        }
+        fun card(index: Int) = compose.onNodeWithText(files[index].name).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val first = card(0)
+        val second = card(1)
+        val third = card(2)
+        val gap = with(compose.density) { 12.dp.toPx() }
+        assertEquals(gap, second.left - first.right, 2f)
+        assertEquals(gap, third.left - second.right, 2f)
+        assertEquals(first.width, second.width, 2f)
+        assertEquals(second.width, third.width, 2f)
+        compose.runOnIdle { state.value = ProductPage.Home(recent = files.take(2)) }
+        assertEquals("Two downloads should retain the same card width", first.width, card(0).width, 2f)
+        assertEquals(gap, card(1).left - card(0).right, 2f)
+    }
 
     @Test
     fun tvMainPagesAskBeforeExiting() {
@@ -93,6 +139,106 @@ class ProductTvTest {
     }
 
     @Test
+    fun mobileSendPageRequiresFileSelectionAndUserAction() {
+        val state = mutableStateOf<ProductPage>(ProductPage.Transfer())
+        val actions = mutableListOf<ProductAction>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val phone = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_NORMAL or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides phone) {
+                    PureAppsTheme(darkTheme = false) { ProductScreen(state.value, { actions.add(it) }) }
+                }
+            }
+        }
+        compose.onNodeWithText("Send file").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("How to send").performClick()
+        compose.onNodeWithText("How to send").assertIsDisplayed()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Choose a file").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(ProductAction.ChooseTransferFile), actions)
+            state.value = ProductPage.Transfer(app.pwhs.universalinstaller.presentation.product.TransferFile("Notes.apk", "APK", 1024))
+        }
+        compose.onNodeWithText("Notes.apk").assertIsDisplayed()
+        compose.onNodeWithText("Send file").assertIsNotEnabled()
+        val tv = TvPeer("Test TV", java.net.InetAddress.getByName("192.168.1.23"), "a".repeat(64))
+        val secondTv = TvPeer("Second TV", java.net.InetAddress.getByName("192.168.1.24"), "b".repeat(64))
+        compose.runOnIdle {
+            state.value = (state.value as ProductPage.Transfer).copy(
+                wifi = TransferState(TransferPhase.Ready, listOf(tv, secondTv), tv))
+        }
+        val firstChoice = compose.onNodeWithText("Test TV").performScrollTo().assertIsSelected()
+        val secondChoice = compose.onNodeWithText("Second TV").assertIsNotSelected()
+        val firstBounds = firstChoice.fetchSemanticsNode().boundsInRoot
+        val secondBounds = secondChoice.fetchSemanticsNode().boundsInRoot
+        assertTrue("TV choices should be in the same row", firstBounds.top == secondBounds.top)
+        assertTrue("TV choices should not overlap", firstBounds.right <= secondBounds.left)
+        compose.onNodeWithText("Send file").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf(ProductAction.ChooseTransferFile, ProductAction.SendTransferFile), actions) }
+        compose.onNodeWithText("Connect manually").performScrollTo().performClick()
+        compose.onNodeWithText("42836").assertIsDisplayed()
+        compose.onNodeWithText("TV code").assertDoesNotExist()
+        compose.onNodeWithText("Connect").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("TV address").performTextReplacement("192.168.1.23")
+        compose.onNodeWithText("Connect").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Verify TV").assertIsDisplayed()
+        compose.onNodeWithText("Match TV code: AAAA AAAA AAAA").assertIsDisplayed()
+        compose.onNodeWithText("Confirm TV").performClick()
+        compose.runOnIdle {
+            assertEquals(ProductAction.SelectTv(tv), actions.last())
+            assertEquals(3, actions.size)
+        }
+        compose.onNodeWithText("Connect manually").performScrollTo().performClick()
+        compose.onNodeWithText("TV address").performTextReplacement("192.168.1.25")
+        compose.onNodeWithText("Connect").performScrollTo().performClick()
+        compose.onNodeWithText("Verify TV").assertIsDisplayed()
+        compose.onNodeWithText("TV code").assertIsDisplayed()
+        compose.onNodeWithText("Confirm TV").assertIsNotEnabled()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { assertEquals(3, actions.size) }
+    }
+
+    @Test
+    fun tvReceivePageUsesUserSelectedReceivedFiles() {
+        val remote = InstrumentationRegistry.getInstrumentation()
+        remote.setInTouchMode(false)
+        val state = mutableStateOf<ProductPage>(ProductPage.Home())
+        val actions = mutableListOf<ProductAction>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(state.value, { action ->
+                            actions.add(action)
+                            if (action == ProductAction.SelectTab(ProductTab.Transfer)) state.value = ProductPage.Transfer()
+                        })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Receive").performClick()
+        compose.runOnIdle { state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Ready)) }
+        compose.onNodeWithText("Ready to receive").assertIsDisplayed()
+        compose.onNodeWithText("On your phone, open PureApps and choose Send to TV.").assertIsDisplayed()
+        compose.onNodeWithText("Available").assertIsDisplayed()
+        compose.runOnIdle { state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Pending,
+            name = "Notes.apk", sender = "Test phone", bytes = 1024)) }
+        compose.onNodeWithText("Review and install").assertDoesNotExist()
+        compose.onNodeWithText("Accept file").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(ProductAction.AnswerTransfer(true), actions.last())
+            state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Complete, name = "Notes.apk"))
+        }
+        compose.onNodeWithText("Review and install").performClick()
+        compose.runOnIdle { assertEquals(ProductAction.ReviewReceived, actions.last()) }
+    }
+
+    @Test
     fun tvHomeTextAndDownloadsPermission() {
         val state = mutableStateOf<ProductPage>(ProductPage.Home(storage = HomeStorage(needsDeviceAccess = true)))
         val actions = mutableListOf<ProductAction>()
@@ -114,7 +260,10 @@ class ProductTvTest {
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             return layouts.single()
         }
-        for (label in listOf("Install XAPK files", "Storage overview", "Recent downloads")) {
+        val home = compose.onNodeWithText("Home").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val install = compose.onNodeWithText("Install APK files").fetchSemanticsNode().boundsInRoot
+        assertTrue("Home header should appear above the content", home.bottom < install.top)
+        for (label in listOf("Home", "Install APK files", "Storage overview", "Recent downloads")) {
             assertTrue("$label must use a light text color", layout(label).layoutInput.style.color.luminance() > .5f)
         }
         val browse = layout("Browse directory")
@@ -128,6 +277,83 @@ class ProductTvTest {
         compose.runOnIdle { assertEquals(ProductAction.SelectTab(ProductTab.Apks), actions.last()) }
         compose.runOnIdle { state.value = ProductPage.Home(storage = HomeStorage(installers = StorageSummary(0, 0))) }
         compose.onNodeWithText("No recent package files").assertIsDisplayed()
+    }
+
+    @Test
+    fun tvDirectoryBackDismissesKeyboardThenSearchThenDirectory() {
+        val directory = ProductPage.Picker(PickerFolderState("Internal storage", directories = listOf(
+            PickerDirectory("downloads", "Download"), PickerDirectory("documents", "Documents"))), sharedStorage = true)
+        val state = mutableStateOf<ProductPage>(directory)
+        var parentBacks = 0
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        BackHandler { parentBacks++; state.value = ProductPage.Home() }
+                        ProductScreen(state.value, {})
+                    }
+                }
+            }
+        }
+        val search = compose.onNodeWithContentDescription("Search by name or format")
+        val searchIcon = compose.onNodeWithContentDescription("Search directory")
+        val remote = InstrumentationRegistry.getInstrumentation()
+        fun keyboardVisible() = compose.runOnIdle {
+            ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        }
+        searchIcon.performClick()
+        search.assertIsFocused()
+        compose.waitUntil(5000) { keyboardVisible() }
+        search.performTextReplacement("Download")
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(5000) { !keyboardVisible() }
+        search.assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, parentBacks) }
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        search.assertDoesNotExist()
+        searchIcon.assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Documents").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, parentBacks) }
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.runOnIdle { assertEquals(1, parentBacks) }
+        compose.onNodeWithText("Browse directory").assertIsDisplayed()
+    }
+
+    @Test
+    fun tvBrowseDirectoryFocusesFirstSortedFolderAfterLoading() {
+        val loading = ProductPage.Picker(PickerFolderState("Internal storage", loading = true), sharedStorage = true)
+        val ready = loading.copy(folder = loading.folder.copy(loading = false, directories = listOf(
+            PickerDirectory("documents", "Documents"),
+            PickerDirectory("downloads", "Download", PickerFolderSummary(2)),
+        )))
+        val state = mutableStateOf<ProductPage>(ProductPage.Home())
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(state.value, onAction = { action ->
+                            if (action == ProductAction.BrowseDirectory) state.value = loading
+                        })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Browse directory").performSemanticsAction(SemanticsActions.RequestFocus)
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.runOnIdle { state.value = ready }
+        compose.onNodeWithText("Download").assertIsFocused()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Documents").assertIsFocused()
+        compose.runOnIdle { state.value = ready.copy(folder = ready.folder.copy(files = listOf(
+            PickerFolderFile("apk", "Test.apk", "APK", 1000L)))) }
+        compose.onNodeWithText("Documents").assertIsFocused()
     }
 
     @Test
@@ -206,6 +432,9 @@ class ProductTvTest {
         }
         compose.onNodeWithText("Help").assertIsDisplayed()
         compose.onNodeWithText("Terms of Service").assertIsDisplayed()
+        val version = compose.onNodeWithText("Version 1.3.5").fetchSemanticsNode().boundsInRoot
+        val update = compose.onNodeWithText("Check for updates").fetchSemanticsNode().boundsInRoot
+        assertTrue("About needs more space above Check for updates", update.top - version.bottom >= with(compose.density) { 14.dp.toPx() })
         val scroll = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange), useUnmergedTree = true)
             .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
         assertEquals("All Settings cards should fit vertically on TV", 0f, scroll.maxValue(), 1f)
@@ -221,6 +450,36 @@ class ProductTvTest {
         assertTrue("Keep the divider before Terms of Service", dividerBelow("Privacy policy"))
         assertTrue("Remove the trailing divider after Help", !dividerBelow("Help"))
         assertTrue("Remove the trailing divider after Terms of Service", !dividerBelow("Terms of Service"))
+    }
+
+    @Test
+    fun tvSettingsHorizontalNavigationConnectsAboutAndSystem() {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(ProductPage.Settings(ProductTheme.Light, "1.3.5",
+                            links = setOf(ProductLink.Privacy, ProductLink.Source)), {}, onCheckForUpdates = {})
+                    }
+                }
+            }
+        }
+        val remote = InstrumentationRegistry.getInstrumentation()
+        val checkForUpdates = compose.onNodeWithText("Check for updates")
+        for (label in listOf("Help", "Rate", "Show system apps")) {
+            compose.onNodeWithText(label).performSemanticsAction(SemanticsActions.RequestFocus)
+            remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+            checkForUpdates.assertIsFocused()
+        }
+        for (label in listOf("Check for updates", "Open-source licenses", "App data on this device",
+            "Privacy policy", "Terms of Service", "Corresponding source")) {
+            compose.onNodeWithText(label).performSemanticsAction(SemanticsActions.RequestFocus)
+            remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+            compose.onNodeWithText("System").assertIsFocused()
+        }
     }
 
     @Test
@@ -255,7 +514,7 @@ class ProductTvTest {
             assertTrue("$label retains green fill at its top edge", edge.green > edge.red + .1f)
             assertEquals("$label has a visible external focus outline", outlineColor, pixels[x, y - ringOffset].toArgb())
         }
-        check("Select XAPK file")
+        check("Select APK file")
         compose.runOnIdle {
             state.value = ProductPage.Review(ProductReview("Notes", "", "com.example.notes", "APK", 1000L,
                 relation = ProductRelation.Update, installedOnDevice = true, installedOnly = true, canOpenApp = true))
@@ -322,6 +581,46 @@ class ProductTvTest {
         fifth.assertIsFocused()
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
         fifth.assertIsSelected()
+        val submit = compose.onNodeWithText("Submit feedback").assertIsEnabled().assertIsFocused()
+        val fourth = compose.onNodeWithContentDescription("4 stars")
+        fourth.performSemanticsAction(SemanticsActions.RequestFocus)
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        fourth.assertIsSelected()
+        submit.assertIsFocused()
+        fourth.performSemanticsAction(SemanticsActions.RequestFocus)
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        submit.assertIsFocused()
+    }
+
+    @Test
+    fun tvSystemBadgeOnlyAppearsInAppsAndMatchingArchivesShowInstalled() {
+        val system = ProductFile("sys", "System Component.apk", "APK", 1000L, 4L,
+            packageName = "com.example.system", systemApp = true, versionCode = 2, installedVersionCode = 2)
+        val matching = system.copy(id = "other", name = "Notes.xapk", format = "XAPK", systemApp = false, selectedAtMillis = 3L)
+        val old = system.copy(id = "old", name = "Old Component.apk", versionCode = 1, selectedAtMillis = 2L)
+        val fresh = system.copy(id = "fresh", name = "Fresh.apk", systemApp = false, installedVersionCode = null, selectedAtMillis = 1L)
+        val state = mutableStateOf<ProductPage>(ProductPage.Files(listOf(system, matching, old, fresh), tab = ProductTab.Apks))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) { ProductScreen(state.value, {}) }
+                }
+            }
+        }
+        compose.onNodeWithText("System").assertDoesNotExist()
+        compose.onNode(hasText(system.name) and hasText("Installed")).assertIsDisplayed()
+        compose.onNode(hasText(matching.name) and hasText("Installed")).assertIsDisplayed()
+        compose.onNode(hasText(old.name) and hasText("Old version")).assertIsDisplayed()
+        compose.onNode(hasText(fresh.name) and hasText("Installed")).assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = ProductPage.Files(listOf(system.copy(name = "System Component", format = "", installed = true,
+                installedOnly = true)), tab = ProductTab.Files)
+        }
+        compose.onNode(hasText("System Component") and hasText("System")).assertIsDisplayed()
+        compose.onNodeWithText("Installed").assertDoesNotExist()
     }
 
     @Test
@@ -343,6 +642,60 @@ class ProductTvTest {
         compose.runOnIdle { state.value = ProductPage.Files(emptyList(), tab = ProductTab.Files) }
         compose.onNodeWithText("No installed apps found").assertIsDisplayed()
         compose.onNodeWithText("Installed apps are hidden").assertDoesNotExist()
+    }
+
+    @Test
+    fun tvSuccessfulUninstallResetsBothLibraryTabsToFirstRow() {
+        val tabState = mutableStateOf(ProductTab.Apks)
+        fun entries(tab: ProductTab) = (0..23).map { index ->
+            val label = "App ${index.toString().padStart(2, '0')}"
+            ProductFile("app-$index", if (tab == ProductTab.Apks) "$label.apk" else label,
+                if (tab == ProductTab.Apks) "APK" else "", 1000L, index.toLong(), packageName = "com.example.app$index",
+                installed = true, installedOnly = tab == ProductTab.Files, installedAppLabel = label,
+                modifiedAtMillis = index.toLong())
+        }
+        val state = mutableStateOf<ProductPage>(ProductPage.Files(entries(ProductTab.Apks), tab = ProductTab.Apks))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(state.value, onAction = { action ->
+                            if (action is ProductAction.OpenFile) {
+                                val file = entries(tabState.value).single { it.id == action.id }
+                                state.value = ProductPage.Review(ProductReview(file.appsDisplayName, file.name, file.packageName,
+                                    file.format, file.sizeBytes, relation = ProductRelation.Update, installedOnDevice = true,
+                                    installedOnly = file.installedOnly, canOpenApp = true))
+                            } else if (action == ProductAction.UninstallReviewedApp) {
+                                val review = (state.value as ProductPage.Review).packageReview
+                                val files = entries(tabState.value).mapNotNull { file ->
+                                    if (file.packageName != review.packageName) file
+                                    else if (tabState.value == ProductTab.Apks) file.copy(installed = false) else null
+                                }
+                                state.value = ProductPage.Files(files, tab = tabState.value, completedUninstalls = 1)
+                            }
+                        })
+                    }
+                }
+            }
+        }
+        for (tab in listOf(ProductTab.Apks, ProductTab.Files)) {
+            compose.runOnIdle { tabState.value = tab; state.value = ProductPage.Files(entries(tab), tab = tab) }
+            val suffix = if (tab == ProductTab.Apks) ".apk" else ""
+            val first = compose.onAllNodesWithText("App 23$suffix")[0]
+            first.performSemanticsAction(SemanticsActions.RequestFocus)
+            val top = first.fetchSemanticsNode().boundsInRoot.top
+            compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(12)
+            val lower = compose.onAllNodesWithText("App 11$suffix")[0].assertIsDisplayed()
+            lower.performSemanticsAction(SemanticsActions.RequestFocus)
+            lower.assertIsFocused().performClick()
+            compose.onNodeWithText("Uninstall").performClick()
+            first.assertIsFocused().assertIsDisplayed()
+            assertEquals(top, first.fetchSemanticsNode().boundsInRoot.top, 2f)
+            compose.onNodeWithText("com.example.app23").assertIsDisplayed()
+        }
     }
 
     @Test
@@ -393,9 +746,89 @@ class ProductTvTest {
     }
 
     @Test
+    fun tvLibraryPreviewRetainsItsHeightWhenSearchKeyboardOpens() {
+        val file = ProductFile("notes", "Notes.apk", "APK", 1000L, 1L,
+            packageName = "com.example.notes", version = "1.2.3", minSdk = 26,
+            archiveDetails = ArchiveDetails("/storage/emulated/0/Download", null, List(8) { "ab".repeat(32) }))
+        val viewportHeight = mutableStateOf(500.dp)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) { ProductScreen(ProductPage.Files(listOf(file), tab = ProductTab.Apks), {}, Modifier.height(viewportHeight.value)) }
+                }
+            }
+        }
+        val preview = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+            and hasAnyDescendant(hasText("Certificate SHA-256")), useUnmergedTree = true)
+        val original = preview.fetchSemanticsNode().size.height
+        compose.onNodeWithContentDescription("Search files").performClick()
+        compose.waitUntil(5000) {
+            compose.runOnIdle {
+                ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+        }
+        // The emulator IME can float. Constrain the viewport as a docked TV keyboard would.
+        compose.runOnIdle { viewportHeight.value = 275.dp }
+        val withKeyboard = preview.fetchSemanticsNode()
+        assertEquals("The details card should keep its original measured height behind the keyboard",
+            original, withKeyboard.size.height)
+        assertTrue("The keyboard should clip the lower part of the card instead of moving its border (original=$original, visible=${withKeyboard.boundsInRoot.height})",
+            withKeyboard.boundsInRoot.height < original)
+        val search = compose.onNodeWithContentDescription("Search by name or format")
+        search.performTextReplacement("No matching package")
+        preview.assertDoesNotExist()
+        search.performTextReplacement("Notes")
+        assertEquals(original, preview.fetchSemanticsNode().size.height)
+        compose.runOnIdle { viewportHeight.value = 500.dp }
+        compose.onNodeWithContentDescription("Close search").performClick()
+        assertEquals(original, preview.fetchSemanticsNode().size.height)
+    }
+
+    @Test
+    fun tvLibrarySearchReplacesHeaderOnBothTabsAndRestoresItOnClose() {
+        val files = listOf(ProductFile("notes", "Notes.apk", "APK", 1000L, 1L),
+            ProductFile("calendar", "Calendar.apk", "APK", 1000L, 2L))
+        val state = mutableStateOf<ProductPage>(ProductPage.Files(files, tab = ProductTab.Apks))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_YES
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = true) { ProductScreen(state.value, {}) }
+                }
+            }
+        }
+        for ((tab, hint) in listOf(ProductTab.Apks to "Search by name or format", ProductTab.Files to "Search by name")) {
+            compose.runOnIdle { state.value = ProductPage.Files(files, tab = tab) }
+            val icon = compose.onNodeWithContentDescription("Search files")
+            val headerY = icon.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center.y
+            icon.performSemanticsAction(SemanticsActions.RequestFocus)
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            val search = compose.onNodeWithContentDescription(hint).assertIsDisplayed().assertIsFocused()
+            val tolerance = with(compose.density) { 4.dp.toPx() }
+            assertEquals(headerY, search.fetchSemanticsNode().boundsInRoot.center.y, tolerance)
+            icon.assertDoesNotExist()
+            compose.onNodeWithContentDescription("Refresh device files").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Sort").assertDoesNotExist()
+            compose.onNodeWithText("APKs").assertDoesNotExist()
+            compose.onNodeWithText("Apps").assertDoesNotExist()
+            search.performTextReplacement("Notes")
+            compose.onNodeWithText("Calendar.apk").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Close search").performClick()
+            search.assertDoesNotExist()
+            icon.assertIsDisplayed().assertIsFocused()
+            assertTrue(compose.onAllNodesWithText("Calendar.apk").fetchSemanticsNodes().isNotEmpty())
+        }
+    }
+
+    @Test
     fun tvEmptySearchBackClosesSearchAndRestoresIconFocus() {
         val files = listOf(ProductFile("notes", "Notes.apk", "APK", 1000L, 1L))
-        var activeFill = 0
         compose.runOnUiThread {
             compose.activity.setContent {
                 val tv = Configuration(LocalConfiguration.current).apply {
@@ -403,7 +836,6 @@ class ProductTvTest {
                 }
                 CompositionLocalProvider(LocalConfiguration provides tv) {
                     PureAppsTheme(darkTheme = true) {
-                        activeFill = MaterialTheme.colorScheme.primaryContainer.toArgb()
                         ProductScreen(ProductPage.Files(files, tab = ProductTab.Apks), {})
                     }
                 }
@@ -413,15 +845,13 @@ class ProductTvTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         icon.performSemanticsAction(SemanticsActions.RequestFocus)
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
-        compose.onNodeWithText("Search by name").assertIsDisplayed().assertIsFocused()
-        icon.assertIsSelected().assertIsNotFocused()
-        val pixels = icon.captureToImage().toPixelMap()
-        val inset = with(compose.density) { 4.dp.roundToPx() }
-        assertEquals("Open search keeps the icon highlighted", activeFill, pixels[pixels.width / 2, inset].toArgb())
+        val search = compose.onNodeWithContentDescription("Search by name or format")
+        search.assertIsDisplayed().assertIsFocused()
+        icon.assertDoesNotExist()
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        compose.waitUntil(5000) { compose.onAllNodesWithText("Search by name").fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithText("Search by name").assertDoesNotExist()
-        icon.assertIsNotSelected().assertIsFocused()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Search by name or format").fetchSemanticsNodes().isEmpty() }
+        search.assertDoesNotExist()
+        icon.assertIsDisplayed().assertIsFocused()
     }
 
     @Test
@@ -438,12 +868,15 @@ class ProductTvTest {
                 }
             }
         }
-        compose.onNodeWithText("Select XAPK file").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithText("Select APK file").performSemanticsAction(SemanticsActions.RequestFocus)
         val remote = InstrumentationRegistry.getInstrumentation()
         remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.onNodeWithText("Browse apps").assertIsFocused()
         remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
         compose.onNodeWithText("Browse directory").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onAllNodesWithText("Grant access")[0].assertIsFocused()
+        compose.onAllNodesWithText("Grant access")[1].assertIsNotFocused()
     }
 
     @Test
@@ -475,13 +908,52 @@ class ProductTvTest {
             initial.copy(deviceAccess = DeviceAccess.Ready, installAccessGranted = true) to "Show APKs",
         )) {
             compose.runOnIdle { destination = page; state.value = home }
-            val select = compose.onNodeWithText("Select XAPK file")
+            val select = compose.onNodeWithText("Select APK file")
             select.performSemanticsAction(SemanticsActions.RequestFocus)
             remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
             compose.waitForIdle()
             compose.onNodeWithText(label).assertIsFocused()
             compose.onNodeWithContentDescription("Library").assertIsNotFocused()
         }
+    }
+
+    @Test
+    fun tvPermissionReturnFocusesNextPendingPermissionOrShowApks() {
+        val initial = ProductPage.Files(emptyList(), deviceAccess = DeviceAccess.NeedsPermission,
+            installAccessGranted = false, permissionSetupComplete = false, tab = ProductTab.Apks)
+        val state = mutableStateOf<ProductPage>(initial)
+        val actions = mutableListOf<ProductAction>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) { ProductScreen(state.value, { actions.add(it) }) }
+                }
+            }
+        }
+        val remote = InstrumentationRegistry.getInstrumentation()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        val fileAccess = compose.onNodeWithText("Allow file access")
+        fileAccess.performSemanticsAction(SemanticsActions.RequestFocus)
+        fileAccess.assertIsFocused().performClick()
+        compose.runOnIdle {
+            assertEquals(ProductAction.RequestDeviceAccess, actions.last())
+            state.value = initial.copy(deviceAccess = DeviceAccess.Ready)
+        }
+        compose.onNodeWithText("Allow installations").assertIsFocused().performClick()
+        compose.runOnIdle {
+            assertEquals(ProductAction.RequestInstallAccess, actions.last())
+            state.value = initial.copy(deviceAccess = DeviceAccess.Ready, installAccessGranted = true)
+        }
+        compose.onNodeWithText("Show APKs").assertIsFocused()
+        // File access can also be the last pending permission.
+        compose.runOnIdle { state.value = initial.copy(installAccessGranted = true) }
+        fileAccess.performSemanticsAction(SemanticsActions.RequestFocus)
+        fileAccess.performClick()
+        compose.runOnIdle { state.value = initial.copy(deviceAccess = DeviceAccess.Ready, installAccessGranted = true) }
+        compose.onNodeWithText("Show APKs").assertIsFocused()
     }
 
     @Test
@@ -515,16 +987,16 @@ class ProductTvTest {
         )) {
             compose.runOnIdle { state.value = page }
             pressSearch()
-            compose.onNodeWithText("Search by name").assertDoesNotExist()
+            compose.onNodeWithText("Search by name or format").assertDoesNotExist()
             compose.onNodeWithText(label).assertIsFocused()
         }
         val ready = initial.copy(deviceAccess = DeviceAccess.Ready, installAccessGranted = true,
             permissionSetupComplete = true, files = listOf(ProductFile("notes", "Notes.apk", "APK", 1000L, 1L)))
         compose.runOnIdle { state.value = ready }
         pressSearch()
-        compose.onNodeWithText("Search by name").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Search by name or format").assertIsDisplayed().assertIsFocused()
         compose.runOnIdle { state.value = ready.copy(deviceAccess = DeviceAccess.NeedsPermission) }
-        compose.onNodeWithText("Search by name").assertDoesNotExist()
+        compose.onNodeWithText("Search by name or format").assertDoesNotExist()
     }
 
     @Test
@@ -553,7 +1025,7 @@ class ProductTvTest {
             val pixels = compose.onNodeWithText(label).assertIsFocused().captureToImage().toPixelMap()
             return pixels[pixels.width / 8, pixels.height / 2].toArgb() to pixels[pixels.width / 2, 1].toArgb()
         }
-        val primaryColors = focusedColors("Select XAPK file")
+        val primaryColors = focusedColors("Select APK file")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -600,7 +1072,158 @@ class ProductTvTest {
     }
 
     @Test
+    fun tvRightFromLibrarySidebarAfterHomeSelectsFirstApk() {
+        val home = ProductPage.Home()
+        val apks = (1..8).map { index ->
+            ProductFile("apk-$index", "APK $index.apk", "APK", 1000L, index.toLong(), modifiedAtMillis = index.toLong())
+        }
+        val library = ProductPage.Files(apks, tab = ProductTab.Apks, completedUninstalls = 1)
+        val state = mutableStateOf<ProductPage>(home)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(state.value, onAction = { action ->
+                            state.value = when (action) {
+                                ProductAction.SelectTab(ProductTab.Home) -> home
+                                ProductAction.SelectTab(ProductTab.Apks) -> library
+                                else -> state.value
+                            }
+                        })
+                    }
+                }
+            }
+        }
+        val collapsedWidth = compose.onNodeWithContentDescription("Library").fetchSemanticsNode().boundsInRoot.width
+        val remote = InstrumentationRegistry.getInstrumentation()
+        remote.setInTouchMode(false)
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Home").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithContentDescription("Home").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.waitForIdle()
+        val libraryMenu = compose.onNodeWithContentDescription("Library").assertIsFocused()
+        assertTrue("Library's sidebar must stay expanded until Right", libraryMenu.fetchSemanticsNode().boundsInRoot.width > collapsedWidth)
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.waitForIdle()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithContentDescription("Library").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithContentDescription("Home").assertIsFocused()
+        compose.onNodeWithText("Select APK file").assertIsDisplayed()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithContentDescription("Library").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onAllNodesWithText("APK 8.apk")[0].assertIsFocused().assertIsDisplayed()
+        compose.onAllNodesWithText("APK 7.apk")[0].assertIsNotFocused()
+    }
+
+    @Test
+    fun tvRightFromHistorySidebarSelectsFirstEntry() {
+        val remote = InstrumentationRegistry.getInstrumentation()
+        remote.setInTouchMode(false)
+        val history = ProductPage.History(listOf(
+            ProductHistoryEntry("latest", "Latest App", 3L, ProductOutcome.Canceled, canRetry = true),
+            ProductHistoryEntry("earlier", "Earlier App", 2L, ProductOutcome.Installed),
+            ProductHistoryEntry("oldest", "Oldest App", 1L, ProductOutcome.Installed),
+        ))
+        val state = mutableStateOf<ProductPage>(ProductPage.Home())
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(state.value, {
+                            if (it == ProductAction.SelectTab(ProductTab.History)) state.value = history
+                            if (it == ProductAction.SelectTab(ProductTab.Transfer)) state.value = ProductPage.Transfer()
+                        })
+                    }
+                }
+            }
+        }
+        val menu = compose.onNodeWithContentDescription("History")
+        compose.onNodeWithText("Select APK file").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithContentDescription("Home").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithContentDescription("Library").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithContentDescription("Receive").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        menu.assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onAllNodesWithText("Latest App")[0].assertIsFocused()
+        compose.onNodeWithText("Earlier App").assertIsNotFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+        menu.assertIsFocused()
+        compose.runOnIdle { state.value = ProductPage.History(emptyList()) }
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+        menu.assertIsFocused()
+    }
+
+    @Test
+    fun tvSidebarEnterMovesIntoAllFivePages() {
+        val remote = InstrumentationRegistry.getInstrumentation()
+        remote.setInTouchMode(false)
+        val home = ProductPage.Home()
+        val library = ProductPage.Files(listOf(ProductFile("notes", "Notes.apk", "APK", 1000L, 1L)), tab = ProductTab.Apks)
+        val history = ProductPage.History(listOf(ProductHistoryEntry("entry", "Latest App", 1L, ProductOutcome.Installed)))
+        val settings = ProductPage.Settings(ProductTheme.Light, "1.3.5")
+        val state = mutableStateOf<ProductPage>(home)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(state.value, { action ->
+                            state.value = when (action) {
+                                ProductAction.SelectTab(ProductTab.Home) -> home
+                                ProductAction.SelectTab(ProductTab.Apks) -> library
+                                ProductAction.SelectTab(ProductTab.Transfer) -> ProductPage.Transfer()
+                                ProductAction.SelectTab(ProductTab.History) -> history
+                                ProductAction.ShowSettings -> settings
+                                else -> state.value
+                            }
+                        })
+                    }
+                }
+            }
+        }
+        val labels = listOf("Home", "Library", "Receive", "History", "Settings")
+        val collapsedWidth = compose.onNodeWithContentDescription("Home").fetchSemanticsNode().boundsInRoot.width
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+        labels.forEachIndexed { index, label ->
+            val menu = compose.onNodeWithContentDescription(label).assertIsFocused()
+            remote.sendKeyDownUpSync(if (index % 2 == 0) KeyEvent.KEYCODE_DPAD_CENTER else KeyEvent.KEYCODE_ENTER)
+            compose.waitForIdle()
+            menu.assertIsNotFocused()
+            assertEquals("$label should collapse the sidebar on Enter", collapsedWidth,
+                menu.fetchSemanticsNode().boundsInRoot.width, 2f)
+            when (index) {
+                0 -> compose.onNodeWithText("Select APK file").assertIsFocused()
+                1 -> compose.onAllNodesWithText("Notes.apk")[0].assertIsFocused()
+                2 -> compose.onNodeWithText("Refresh receiver").assertIsFocused()
+                3 -> compose.onAllNodesWithText("Latest App")[0].assertIsFocused()
+            }
+            if (index < labels.lastIndex) {
+                remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+                menu.assertIsFocused()
+                remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            }
+        }
+    }
+
+    @Test
     fun tvSidebarChangesPagesWithArrowKeysOnly() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         val home = ProductPage.Home(storage = HomeStorage(needsDeviceAccess = true))
         val library = ProductPage.Files(listOf(ProductFile("notes", "Trail-Notes.apk", "APK", 12689L, 1L)),
             tab = ProductTab.Apks)
@@ -619,6 +1242,7 @@ class ProductTvTest {
                             state.value = when (action) {
                                 ProductAction.SelectTab(ProductTab.Home) -> home
                                 ProductAction.SelectTab(ProductTab.Apks) -> library
+                                ProductAction.SelectTab(ProductTab.Transfer) -> ProductPage.Transfer()
                                 ProductAction.SelectTab(ProductTab.History) -> history
                                 ProductAction.ShowSettings -> settings
                                 else -> state.value
@@ -628,7 +1252,7 @@ class ProductTvTest {
                 }
             }
         }
-        compose.onNodeWithText("Select XAPK file").assertIsFocused()
+        compose.onNodeWithText("Select APK file").assertIsFocused()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         fun move(key: Int, label: String, page: ProductPage) {
             instrumentation.sendKeyDownUpSync(key)
@@ -648,8 +1272,8 @@ class ProductTvTest {
             compose.onNodeWithText(control).assertIsFocused()
         }
         compose.onAllNodesWithText("Grant access")[0].performSemanticsAction(SemanticsActions.RequestFocus)
-        moveLeftTo("Select XAPK file")
-        returnFrom("Select XAPK file", "Home", home)
+        moveLeftTo("Select APK file")
+        returnFrom("Select APK file", "Home", home)
         compose.onNodeWithText("Browse directory").performSemanticsAction(SemanticsActions.RequestFocus)
         moveLeftTo("Browse apps")
         returnFrom("Browse apps", "Home", home)
@@ -672,6 +1296,7 @@ class ProductTvTest {
         compose.onNodeWithText("Apps").performSemanticsAction(SemanticsActions.RequestFocus)
         moveLeftTo("APKs")
         returnFrom("APKs", "Library", library)
+        move(KeyEvent.KEYCODE_DPAD_DOWN, "Receive", ProductPage.Transfer())
         move(KeyEvent.KEYCODE_DPAD_DOWN, "History", history)
         compose.onNodeWithText("Review again").performSemanticsAction(SemanticsActions.RequestFocus)
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
@@ -693,11 +1318,12 @@ class ProductTvTest {
         moveLeftTo("System")
         returnFrom("System", "Settings", settings)
         move(KeyEvent.KEYCODE_DPAD_UP, "History", history)
+        move(KeyEvent.KEYCODE_DPAD_UP, "Receive", ProductPage.Transfer())
         move(KeyEvent.KEYCODE_DPAD_UP, "Library", library)
         move(KeyEvent.KEYCODE_DPAD_UP, "Home", home)
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
         compose.waitForIdle()
-        compose.onNodeWithText("Select XAPK file").assertIsFocused()
+        compose.onNodeWithText("Select APK file").assertIsFocused()
     }
 
     @Test
@@ -723,7 +1349,7 @@ class ProductTvTest {
             compose.mainClock.advanceTimeBy(64)
             val expandingWidth = home.fetchSemanticsNode().boundsInRoot.width
             val layouts = mutableListOf<TextLayoutResult>()
-            compose.onNodeWithText("Home", useUnmergedTree = true)
+            compose.onAllNodesWithText("Home", useUnmergedTree = true)[0]
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertEquals("Menu labels must keep one line during expansion", 1, layouts.single().lineCount)
             compose.mainClock.advanceTimeBy(500)
@@ -738,6 +1364,64 @@ class ProductTvTest {
         } finally {
             compose.mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    fun tvPrivacyScrollsByLargeStepsAndReturnsToBack() = assertLegalDocumentScroll(
+        page = { ProductPage.Privacy(it) }, backDescription = "Back", backAction = ProductAction.Back,
+    )
+
+    @Test
+    fun tvTermsScrollByLargeStepsAndReturnToBack() = assertLegalDocumentScroll(
+        page = { ProductPage.Terms(it) }, backDescription = "Back, opens pureapps.com in your browser",
+        backAction = ProductAction.LeaveTermsForWebsite,
+    )
+
+    private fun assertLegalDocumentScroll(page: (Uri) -> ProductPage, backDescription: String, backAction: ProductAction) {
+        val actions = mutableListOf<ProductAction>()
+        val html = """<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+            <body><a href="#top">PureApps</a><div style="height:6000px">Legal document test</div></body></html>"""
+        val uri = Uri.parse("data:text/html;charset=utf-8," + Uri.encode(html))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(page(uri), { actions.add(it) })
+                    }
+                }
+            }
+        }
+        fun findWebView(view: View): WebView? {
+            if (view is WebView) return view
+            if (view is ViewGroup) for (index in 0 until view.childCount) {
+                findWebView(view.getChildAt(index))?.let { return it }
+            }
+            return null
+        }
+        lateinit var document: WebView
+        compose.runOnIdle { document = requireNotNull(findWebView(compose.activity.window.decorView)) }
+        val remote = InstrumentationRegistry.getInstrumentation()
+        compose.waitUntil(10_000) {
+            var ready = false
+            remote.runOnMainSync { ready = document.canScrollVertically(1) }
+            ready
+        }
+        val back = compose.onNodeWithContentDescription(backDescription)
+        back.performSemanticsAction(SemanticsActions.RequestFocus)
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.runOnIdle { assertTrue("Down from Back should focus the document", document.hasFocus()) }
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.runOnIdle {
+            assertTrue("A remote press should scroll a substantial portion of the page: y=${document.scrollY}, height=${document.height}, focus=${document.hasFocus()}", document.scrollY >= document.height * .3f)
+        }
+        repeat(3) { remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP) }
+        compose.runOnIdle { assertEquals(0, document.scrollY) }
+        back.assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.runOnIdle { assertEquals(backAction, actions.last()) }
     }
 
     @Test
@@ -917,7 +1601,9 @@ class ProductTvTest {
             packageName = "com.example.pureapps.tvfixture.media", version = "3.1.0", minSdk = 26,
             addedAtMillis = System.currentTimeMillis(), archiveDetails = ArchiveDetails(
                 "/storage/emulated/0/Download/PureApps-TV-Samples", null, listOf(hash)))
-        val state = mutableStateOf(ProductPage.Files(listOf(file), tab = ProductTab.Apks))
+        val shortPath = "/storage/emulated/0/Download"
+        val shortFile = file.copy(archiveDetails = file.archiveDetails!!.copy(location = shortPath))
+        val state = mutableStateOf(ProductPage.Files(listOf(shortFile), tab = ProductTab.Apks))
         compose.runOnUiThread {
             compose.activity.setContent {
                 val tv = Configuration(LocalConfiguration.current).apply {
@@ -930,6 +1616,11 @@ class ProductTvTest {
                 }
             }
         }
+        val pathHeading = compose.onNodeWithText("File location").fetchSemanticsNode().boundsInRoot
+        val pathValue = compose.onNodeWithText(shortPath).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals("The location should be next to its heading", pathHeading.center.y, pathValue.center.y, 2f)
+        assertTrue("The location should be to the right of its heading", pathValue.left >= pathHeading.right)
+        compose.runOnIdle { state.value = ProductPage.Files(listOf(file), tab = ProductTab.Apks) }
         val pathLayouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText("/storage/emulated/0/Download/PureApps-TV-Samples").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(pathLayouts) }
@@ -1060,6 +1751,35 @@ class ProductTvTest {
     }
 
     @Test
+    fun tvAppDetailsWrapsLongPackageAndAppNamesOnTwoLines() {
+        val filename = "shazam-find-music-concerts-android-20261218-1712.xapk"
+        val appName = "A Very Long Music and Concert Discovery Application"
+        val archive = ProductReview("Shazam", filename, "com.example.music", "XAPK", 46_070_000L)
+        val installed = ProductReview(appName, "", "com.example.music", "APK", 46_070_000L,
+            relation = ProductRelation.Update, installedOnDevice = true, installedOnly = true, canOpenApp = true)
+        val state = mutableStateOf<ProductPage>(ProductPage.Review(archive))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_YES
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = true) { ProductScreen(state.value, {}) }
+                }
+            }
+        }
+        for ((review, name) in listOf(archive to filename, installed to appName)) {
+            compose.runOnIdle { state.value = ProductPage.Review(review) }
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onAllNodesWithText(name)[0].assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val title = layouts.single()
+            assertEquals("Long title should use two lines", 2, title.lineCount)
+            assertTrue("Both title lines should display their full text", !title.isLineEllipsized(1))
+        }
+    }
+
+    @Test
     fun tvWrappedVersionStaysCenteredUnderItsHeading() {
         val version = "3.0.2 (44-17ea75d-beta-release)"
         val review = ProductReview("Preview App", "", "com.example.preview", "APK", 12890000L,
@@ -1088,6 +1808,34 @@ class ProductTvTest {
             val lineCenter = bounds.left + (layout.getLineLeft(line) + layout.getLineRight(line)) / 2f
             assertEquals("Version line $line must be centered under the heading", heading.center.x, lineCenter, 2f)
         }
+    }
+
+    @Test
+    fun tvEmptyInstalledPermissionsCanBeExpandedWithRemote() {
+        val remote = InstrumentationRegistry.getInstrumentation()
+        remote.setInTouchMode(false)
+        val review = ProductReview("Notes", "", "com.example.notes", "APK", 1000L,
+            relation = ProductRelation.Update, installedOnDevice = true, installedOnly = true, canOpenApp = true,
+            installedBaseApkPath = "/data/app/com.example.notes/base.apk", installedPermissions = emptyList())
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) { ProductScreen(ProductPage.Review(review), {}) }
+                }
+            }
+        }
+        val location = compose.onNodeWithText("base.apk", substring = true)
+        location.performSemanticsAction(SemanticsActions.RequestFocus)
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        val permissions = compose.onNodeWithText("Permissions").assertIsFocused().assertHasClickAction()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("No permissions granted").assertIsDisplayed()
+        permissions.assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("No permissions granted").assertDoesNotExist()
     }
 
     @Test
@@ -1139,6 +1887,31 @@ class ProductTvTest {
             }
         }
         lastPermission.assertIsDisplayed()
+        val rootWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val scroll = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
+            useUnmergedTree = true).fetchSemanticsNodes()
+            .first { it.boundsInRoot.left > rootWidth / 2 }
+            .config[SemanticsProperties.VerticalScrollAxisRange]
+        repeat(10) {
+            if (scroll.value() < scroll.maxValue() - 1f) {
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+                compose.waitForIdle()
+            }
+        }
+        val bottom = scroll.value()
+        assertEquals("Permissions must reach the bottom", scroll.maxValue(), bottom, 1f)
+        repeat(3) {
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            compose.waitForIdle()
+            permissionHeading.assertIsFocused()
+            compose.onNodeWithContentDescription("View on Play Store").assertIsNotFocused()
+            lastPermission.assertIsDisplayed()
+            assertEquals("Extra Down should stay at the bottom", bottom, scroll.value(), 1f)
+        }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
+        compose.waitForIdle()
+        assertTrue("Up should continue scrolling within permissions", scroll.value() < bottom)
+        permissionHeading.assertIsFocused()
     }
 
     @Test
@@ -1209,7 +1982,7 @@ class ProductTvTest {
     }
 
     @Test
-    fun tvLocationDialogFocusFillsBothButtons() {
+    fun tvLocationDialogInitiallyFocusesDoneWithoutCopyPath() {
         val review = ProductReview("Notes", "", "com.example.notes", "APK", 1000L,
             relation = ProductRelation.Update, installedOnDevice = true, installedOnly = true,
             installedBaseApkPath = "/data/app/com.example.notes/base.apk")
@@ -1228,17 +2001,16 @@ class ProductTvTest {
             }
         }
         compose.onNodeWithText("base.apk", substring = true).performClick()
-        for (label in listOf("Done", "Copy path")) {
-            val button = compose.onNodeWithText(label).assertIsDisplayed()
-            button.performSemanticsAction(SemanticsActions.RequestFocus)
-            button.assertIsFocused()
-            val pixels = button.captureToImage().toPixelMap()
-            val inset = with(compose.density) { 4.dp.roundToPx() }
-            assertEquals("$label focus fill reaches the top", focusFill, pixels[pixels.width / 2, inset].toArgb())
-            assertEquals("$label focus fill reaches the bottom", focusFill, pixels[pixels.width / 2, pixels.height - inset - 1].toArgb())
-            assertEquals("$label focus fill reaches the left", focusFill, pixels[inset, pixels.height / 2].toArgb())
-            assertEquals("$label focus fill reaches the right", focusFill, pixels[pixels.width - inset - 1, pixels.height / 2].toArgb())
-        }
+        compose.onNodeWithText("Copy path").assertDoesNotExist()
+        val done = compose.onNodeWithText("Done").assertIsDisplayed().assertIsFocused()
+        val pixels = done.captureToImage().toPixelMap()
+        val inset = with(compose.density) { 4.dp.roundToPx() }
+        assertEquals("Done focus fill reaches the top", focusFill, pixels[pixels.width / 2, inset].toArgb())
+        assertEquals("Done focus fill reaches the bottom", focusFill, pixels[pixels.width / 2, pixels.height - inset - 1].toArgb())
+        assertEquals("Done focus fill reaches the left", focusFill, pixels[inset, pixels.height / 2].toArgb())
+        assertEquals("Done focus fill reaches the right", focusFill, pixels[pixels.width - inset - 1, pixels.height / 2].toArgb())
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        done.assertDoesNotExist()
     }
 
     @Test
@@ -1269,12 +2041,262 @@ class ProductTvTest {
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.waitForIdle()
         compose.onNodeWithText("App details").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Back").assertIsFocused()
+        compose.onNodeWithText("Open").assertIsFocused()
         assertEquals("The sidebar stays collapsed when opening details", collapsedWidth, sidebar.fetchSemanticsNode().boundsInRoot.width, 2f)
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithText("Uninstall").assertIsFocused()
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
         compose.waitForIdle()
         sidebar.assertIsFocused()
         assertTrue(sidebar.fetchSemanticsNode().boundsInRoot.width > collapsedWidth)
+    }
+
+    @Test
+    fun tvInstallKeepsFocusOnLockedProgressAndHeaderVisible() {
+        val review = ProductReview("Notes", "Notes.apk", "com.example.notes", "APK", 1000L,
+            fileLocation = "Internal storage/Download", canBrowseFileLocation = true)
+        val state = mutableStateOf<ProductPage>(ProductPage.Review(review, inspecting = true, canQueueInstall = true))
+        val actions = mutableListOf<ProductAction>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(state.value, onAction = { action ->
+                            actions.add(action)
+                            if (action == ProductAction.Install) state.value = ProductPage.Review(review,
+                                inspecting = true, requestedAction = ProductAction.Install)
+                        })
+                    }
+                }
+            }
+        }
+        val remote = InstrumentationRegistry.getInstrumentation()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithContentDescription("Open containing folder").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Install").assertIsEnabled().performSemanticsAction(SemanticsActions.RequestFocus)
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("Reading…").assertIsNotEnabled().assertIsFocused()
+        compose.onNodeWithContentDescription("Open containing folder").assertIsDisplayed().assertIsNotEnabled()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.runOnIdle { assertEquals(listOf(ProductAction.Install), actions) }
+        compose.runOnIdle { state.value = ProductPage.Progress(review.appLabel, ProductPhase.Preparing, review = review) }
+        compose.onNodeWithText("Installing").assertIsNotEnabled().assertIsFocused()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("View on Play Store").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Open containing folder").assertIsDisplayed().assertIsNotEnabled()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.runOnIdle { assertEquals(listOf(ProductAction.Install), actions) }
+    }
+
+    @Test
+    fun tvPackageReviewFocusesInstallWhenAvailable() {
+        val review = ProductReview("Notes", "Notes.apk", "com.example.notes", "APK", 1000L)
+        val state = mutableStateOf<ProductPage>(ProductPage.Review(review, inspecting = true))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_YES
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = true) { ProductScreen(state.value, {}) }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Back").assertIsFocused()
+        compose.runOnIdle { state.value = ProductPage.Review(review) }
+        compose.onNodeWithText("Install").assertIsFocused()
+    }
+
+    @Test
+    fun tvInstalledArchiveReviewFocusesOpenFromBothLibraryTabs() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val file = ProductFile("notes", "Notes.apk", "APK", 1000L, 1L,
+            packageName = "com.example.notes", installed = true, installedAppLabel = "Notes")
+        val review = ProductReview("Notes", "Notes.apk", file.packageName, "APK", 1000L,
+            relation = ProductRelation.Update, installedOnDevice = true, canOpenApp = true, installSource = AppInstallSource.GooglePlay)
+        val state = mutableStateOf<ProductPage>(ProductPage.Files(listOf(file), tab = ProductTab.Apks))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_YES
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = true) {
+                        ProductScreen(state.value, { if (it == ProductAction.OpenFile(file.id)) state.value = ProductPage.Review(review, inspecting = true) })
+                    }
+                }
+            }
+        }
+        for ((tab, label) in listOf(ProductTab.Apks to "Notes.apk", ProductTab.Files to "Notes")) {
+            compose.runOnIdle { state.value = ProductPage.Files(listOf(file), tab = tab) }
+            compose.onAllNodesWithText(label)[0].performClick()
+            compose.onNodeWithText("Open").assertIsFocused()
+            compose.runOnIdle { state.value = ProductPage.Review(review) }
+            compose.onNodeWithText("Open").assertIsFocused()
+            compose.onNodeWithText("Reinstall").assertIsNotFocused()
+        }
+    }
+
+    @Test
+    fun tvIncompatibleAndroidVersionStaysUnderInstallButtonInAppDetails() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val review = ProductReview("Notes", "Notes.xapk", "com.example.notes", "XAPK", 1000L, minSdk = 32,
+            fileLocation = "/storage/emulated/0/Download", canBrowseFileLocation = true)
+        val actions = mutableListOf<ProductAction>()
+        val result = ProductResult(ProductOutcome.Failed, problem = ProductProblem.AndroidVersion,
+            canRetry = true, diagnostic = "inspect_incompatible_sdk", reviewFailure = true,
+            sdkIssue = app.pwhs.core.install.SdkCompatibilityIssue.MinimumVersion(30, 32))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) { ProductScreen(ProductPage.Result(result, review), { actions.add(it) }) }
+                }
+            }
+        }
+        val message = compose.onNodeWithText("This app requires Android 12L or later. Your device runs Android 11.")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val install = compose.onNodeWithText("Install").assertIsDisplayed().assertIsNotEnabled().fetchSemanticsNode().boundsInRoot
+        assertTrue("The compatibility message should be below Install", message.top >= install.bottom)
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Choose another file").assertDoesNotExist()
+        compose.onNodeWithText("Done").assertDoesNotExist()
+        compose.onNodeWithText("Technical details").assertIsDisplayed()
+        compose.onAllNodesWithText("Notes.xapk")[0].assertIsDisplayed()
+        compose.onNodeWithContentDescription("Open containing folder").assertIsDisplayed().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf(ProductAction.OpenFileLocation), actions) }
+    }
+
+    @Test
+    fun tvIncompatibleProcessorStaysUnderInstallButtonInAppDetails() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val review = ProductReview("Notes", "Notes.xapk", "com.example.notes", "XAPK", 1000L, minSdk = 32,
+            fileLocation = "/storage/emulated/0/Download", canBrowseFileLocation = true)
+        val actions = mutableListOf<ProductAction>()
+        val result = ProductResult(ProductOutcome.Failed, problem = ProductProblem.Incompatible,
+            canRetry = true, diagnostic = "inspect_incompatible_abi", reviewFailure = true,
+            abiIssue = app.pwhs.core.install.AbiCompatibilityIssue(listOf("arm64-v8a"), listOf("armeabi-v7a")))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) { ProductScreen(ProductPage.Result(result, review), { actions.add(it) }) }
+                }
+            }
+        }
+        val message = compose.onNodeWithText("This app requires arm64-v8a (64-bit ARM). Your TV supports armeabi-v7a (32-bit ARM).")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val install = compose.onNodeWithText("Install").assertIsDisplayed().assertIsNotEnabled().fetchSemanticsNode().boundsInRoot
+        assertTrue("The compatibility message should be below Install", message.top >= install.bottom)
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Choose another file").assertDoesNotExist()
+        compose.onNodeWithText("Done").assertDoesNotExist()
+        compose.onNodeWithText("Technical details").assertIsDisplayed()
+        compose.onAllNodesWithText("Notes.xapk")[0].assertIsDisplayed()
+        compose.onNodeWithContentDescription("Open containing folder").assertIsDisplayed().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf(ProductAction.OpenFileLocation), actions) }
+    }
+
+    @Test
+    fun tvCompatibilityFailureAllowsLeftToLibrarySidebarAndNavigationToHome() {
+        val remote = InstrumentationRegistry.getInstrumentation()
+        remote.setInTouchMode(false)
+        val review = ProductReview("Notes", "Notes.xapk", "com.example.notes", "XAPK", 1000L)
+        val home = ProductPage.Home()
+        val failed = ProductPage.Result(ProductResult(ProductOutcome.Failed, problem = ProductProblem.Incompatible,
+            reviewFailure = true), review)
+        val state = mutableStateOf<ProductPage>(failed)
+        val actions = mutableListOf<ProductAction>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(state.value, { action ->
+                            actions.add(action)
+                            if (action == ProductAction.SelectTab(ProductTab.Home)) state.value = home
+                        })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Back").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithContentDescription("Library").assertIsFocused()
+        compose.runOnIdle { assertEquals(failed, state.value) }
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithContentDescription("Home").assertIsFocused()
+        compose.runOnIdle {
+            assertEquals(home, state.value)
+            assertEquals(listOf(ProductAction.SelectTab(ProductTab.Home)), actions)
+        }
+    }
+
+    @Test
+    fun tvInstallationFailureExplainsKnownAndroidRejectionReasons() {
+        val review = ProductReview("Notes", "Notes.apk", "com.example.notes", "APK", 1000L)
+        val state = mutableStateOf(ProductProblem.Downgrade)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(ProductPage.Result(ProductResult(ProductOutcome.Failed, problem = state.value), review), {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Android refused to install this older version").assertIsDisplayed()
+        compose.runOnIdle { state.value = ProductProblem.Storage }
+        compose.onNodeWithText("Not enough free space").assertIsDisplayed()
+        compose.runOnIdle { state.value = ProductProblem.InstallTimeout }
+        compose.onNodeWithText("Installation timed out").assertIsDisplayed()
+        compose.runOnIdle { state.value = ProductProblem.AndroidRejected }
+        compose.onNodeWithText("Android rejected this package").assertIsDisplayed()
+    }
+
+    @Test
+    fun tvChooseAnotherFileOpensDirectoryAfterPackageError() {
+        val review = ProductReview("Notes", "Notes.xapk", "com.example.notes", "XAPK", 1000L)
+        val result = ProductResult(ProductOutcome.Failed, problem = ProductProblem.MissingSplits, reviewFailure = true)
+        val failedPages = listOf(ProductPage.Result(result, review), ProductPage.Result(result),
+            ProductPage.Review(review.copy(problem = ProductProblem.MissingSplits)),
+            ProductPage.Result(ProductResult(ProductOutcome.Partial), review))
+        val state = mutableStateOf<ProductPage>(failedPages.first())
+        val actions = mutableListOf<ProductAction>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = true) {
+                        ProductScreen(state.value, { action ->
+                            actions.add(action)
+                            if (action == ProductAction.BrowseDirectory) state.value = ProductPage.Picker(
+                                PickerFolderState("Internal storage"), sharedStorage = true)
+                        })
+                    }
+                }
+            }
+        }
+        for (page in failedPages) {
+            compose.runOnIdle { state.value = page }
+            compose.onNodeWithText("Choose another file").assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(ProductAction.BrowseDirectory, actions.last()) }
+            compose.onNodeWithText("Directory").assertIsDisplayed()
+        }
     }
 
     @Test
@@ -1380,10 +2402,13 @@ class ProductTvTest {
 
     @Test
     fun tvReturnFromDetailsRestoresSelectedApp() {
-        val files = listOf("Alpha", "Beta", "Gamma").mapIndexed { index, name ->
-            ProductFile(name, name, "APK", 1000L, (3 - index).toLong(),
-                packageName = "com.example.${name.lowercase()}", installed = true,
-                installedOnly = true, installedAppLabel = name)
+        val remote = InstrumentationRegistry.getInstrumentation()
+        remote.setInTouchMode(false)
+        val files = (0 until 20).map { index ->
+            val name = "App ${index.toString().padStart(2, '0')}"
+            ProductFile("app-$index", name, "APK", 1000L, (20 - index).toLong(),
+                packageName = "com.example.app$index", installed = true,
+                installedOnly = true, installedAppLabel = name, modifiedAtMillis = (20 - index).toLong())
         }
         val library = ProductPage.Files(files, tab = ProductTab.Files)
         val state = mutableStateOf<ProductPage>(library)
@@ -1406,12 +2431,25 @@ class ProductTvTest {
                 }
             }
         }
-        compose.onAllNodesWithText("Beta")[0].performSemanticsAction(SemanticsActions.RequestFocus)
-        val remote = InstrumentationRegistry.getInstrumentation()
+        compose.onNodeWithContentDescription("Sort").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(8)
+        compose.waitForIdle()
+        val selected = compose.onAllNodesWithText("App 10")[0].assertIsDisplayed()
+        selected.performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        // Keep the selected row visible while changing its relative position in the viewport.
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(9)
+        compose.waitForIdle()
+        selected.assertIsFocused()
+        val originalTop = selected.fetchSemanticsNode().boundsInRoot.top
+        val previousTop = compose.onAllNodesWithText("App 09")[0].assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
         remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.onNodeWithText("App details").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onAllNodesWithText("Beta")[0].assertIsFocused()
+        val restored = compose.onAllNodesWithText("App 10")[0].assertIsFocused()
+        assertEquals("The selected app should stay at the same vertical position", originalTop, restored.fetchSemanticsNode().boundsInRoot.top, 2f)
+        assertEquals("The preceding app should remain in the same position", previousTop,
+            compose.onAllNodesWithText("App 09")[0].assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
     }
 
     @Test
@@ -1472,14 +2510,14 @@ class ProductTvTest {
                 }
             }
         }
-        compose.onNodeWithText("Select XAPK file").assertIsDisplayed()
+        compose.onNodeWithText("Select APK file").assertIsDisplayed()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
         compose.waitForIdle()
-        compose.onNodeWithText("Home").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Home").assertIsDisplayed().assertIsFocused()
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
         compose.waitForIdle()
-        compose.onNodeWithText("Select XAPK file").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Select APK file").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(ProductAction.SelectInstallerFromHome, actions.last()) }
         compose.onNodeWithText("Browse apps").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(ProductAction.SelectTab(ProductTab.Files), actions.last()) }

@@ -103,6 +103,45 @@ class UpdateFeedTest {
         assertEquals(listOf(null, "\"v1\"", "\"v2\"", "\"v2\""), requests)
     }
 
+    @Test fun manualVersionCheckWorksWithoutDownloadArtifactAndUsesOnlyVersion() = runBlocking {
+        val storage = MemoryStorage()
+        var body = manifest().replace(DIGEST, "0123456789abcdef".repeat(4))
+        val coordinator = coordinator(storage, 135) { FeedResponse.Manifest(body, null) }
+        assertEquals(UpdateCheck.Current, coordinator.checkVersion("1.3.5"))
+        assertNull(coordinator.state.value.notice)
+        assertNull(storage.snapshot)
+        body = """{"schemaVersion":1,"platform":"android","appId":"$APP_ID","version":"1.3.6"}"""
+        assertEquals(UpdateCheck.Available, coordinator.checkVersion("1.3.5"))
+        assertEquals("1.3.6", coordinator.state.value.notice?.version)
+        assertFalse(coordinator.blocksInstall())
+        coordinator.dismissSuggested()
+        assertNull(coordinator.state.value.notice)
+        body = """{"schemaVersion":1,"platform":"android","appId":"wrong.app","version":"1.3.6"}"""
+        assertEquals(UpdateCheck.InvalidRelease, coordinator.checkVersion("1.3.5"))
+    }
+
+    @Test fun manualVersionCheckCannotClearAValidatedRequiredUpdate() = runBlocking {
+        val storage = MemoryStorage()
+        var body = manifest()
+        val coordinator = coordinator(storage, 119) { FeedResponse.Manifest(body, null) }
+        assertEquals(UpdateCheck.Available, coordinator.check(manual = false))
+        assertTrue(coordinator.blocksInstall())
+        body = manifest().replace(DIGEST, "0123456789abcdef".repeat(4))
+        coordinator.checkVersion("1.3.5")
+        assertTrue(coordinator.blocksInstall())
+    }
+
+    @Test fun placeholderDigestReportsInvalidReleaseInsteadOfUnavailable() = runBlocking {
+        val storage = MemoryStorage()
+        val placeholder = manifest().replace(DIGEST, "0123456789abcdef".repeat(4))
+        val invalid = coordinator(storage, 135) { FeedResponse.Manifest(placeholder, null) }
+        assertEquals(UpdateCheck.InvalidRelease, invalid.check(manual = true))
+        assertNull(storage.snapshot)
+        val valid = coordinator(storage, 135) { FeedResponse.Manifest(manifest(), null) }
+        assertEquals(UpdateCheck.Current, valid.check(manual = true))
+        assertNotNull(storage.snapshot)
+    }
+
     @Test fun invalidOfflineOrRollbackResponsesCannotClearARequiredUpdate() = runBlocking {
         val storage = MemoryStorage()
         val first = coordinator(storage, 119) { FeedResponse.Manifest(manifest(), "\"v1\"") }
@@ -114,9 +153,10 @@ class UpdateFeedTest {
             { FeedResponse.Manifest(manifest().replace("1.3.5", "1.3.6"), "\"replaced\"") },
             { FeedResponse.Manifest("{\"build\":135}", "\"invalid\"") },
         )
-        for (fetch in responses) {
+        for ((index, fetch) in responses.withIndex()) {
             val restarted = coordinator(storage, 119, fetch = fetch)
-            assertEquals(UpdateCheck.Unavailable, restarted.check(manual = true))
+            val expected = if (index == 0) UpdateCheck.Unavailable else UpdateCheck.InvalidRelease
+            assertEquals(expected, restarted.check(manual = true))
             assertTrue(restarted.blocksInstall())
             assertEquals(accepted, storage.snapshot)
         }

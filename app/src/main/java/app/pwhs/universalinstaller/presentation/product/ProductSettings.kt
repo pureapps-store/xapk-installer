@@ -210,10 +210,10 @@ private fun LocalAppDataSection(@StringRes title: Int, @StringRes detail: Int) {
 }
 
 @Composable
-internal fun SettingsToggleRow(@StringRes label: Int, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+internal fun SettingsToggleRow(@StringRes label: Int, checked: Boolean, modifier: Modifier = Modifier, onCheckedChange: (Boolean) -> Unit) {
     val rowSpacing = if (LocalConfiguration.current.isTvMode()) 0.dp else 4.dp
     Row(
-        Modifier.fillMaxWidth().productFocusRing()
+        modifier.fillMaxWidth().productFocusRing()
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(vertical = rowSpacing).heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -283,7 +283,7 @@ private fun SettingsGroup(
 }
 
 @Composable
-internal fun ThemeChoices(current: ProductTheme, onSelect: (ProductTheme) -> Unit) {
+internal fun ThemeChoices(current: ProductTheme, systemChoiceModifier: Modifier = Modifier, onSelect: (ProductTheme) -> Unit) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stacked = LocalDensity.current.fontScale >= 1.4f || maxWidth < 280.dp
@@ -291,13 +291,13 @@ internal fun ThemeChoices(current: ProductTheme, onSelect: (ProductTheme) -> Uni
             if (stacked) {
                 Column(Modifier.fillMaxWidth().selectableGroup().padding(4.dp)) {
                     ProductTheme.entries.forEach { theme ->
-                        ThemeOption(theme, current, Modifier.fillMaxWidth(), onSelect)
+                        ThemeOption(theme, current, Modifier.fillMaxWidth().then(if (theme == ProductTheme.System) systemChoiceModifier else Modifier), onSelect)
                     }
                 }
             } else {
                 Row(Modifier.fillMaxWidth().selectableGroup().padding(4.dp)) {
                     ProductTheme.entries.forEach { theme ->
-                        ThemeOption(theme, current, Modifier.weight(1f), onSelect)
+                        ThemeOption(theme, current, Modifier.weight(1f).then(if (theme == ProductTheme.System) systemChoiceModifier else Modifier), onSelect)
                     }
                 }
             }
@@ -458,7 +458,7 @@ private fun Modifier.tvLicenseScroll(scroll: ScrollableState): Modifier {
 }
 
 @Composable
-internal fun Modifier.tvReadingScrollKeys(scroll: ScrollableState): Modifier {
+internal fun Modifier.tvReadingScrollKeys(scroll: ScrollableState, keepDownFocusAtEnd: Boolean = false): Modifier {
     val scope = rememberCoroutineScope()
     val step = with(LocalDensity.current) { 144.dp.toPx() }
     return onPreviewKeyEvent { event ->
@@ -468,7 +468,7 @@ internal fun Modifier.tvReadingScrollKeys(scroll: ScrollableState): Modifier {
             Key.DirectionUp -> if (scroll.canScrollBackward) -step else 0f
             else -> 0f
         }
-        if (distance == 0f) false else {
+        if (distance == 0f) keepDownFocusAtEnd && event.key == Key.DirectionDown else {
             scope.launch { scroll.animateScrollBy(distance, tween(150)) }
             true
         }

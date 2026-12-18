@@ -40,15 +40,25 @@ internal data class UpdateManifest(
             publishedAt == previous.publishedAt && artifact == previous.artifact)
 }
 
-internal fun parseUpdateManifest(body: String, appId: String): UpdateManifest? {
+/** The Google Play action only needs the published version for this app. */
+internal fun parsePublishedVersion(body: String, appId: String): String? =
+    readUpdateRoot(body, appId)?.text("version", 80)
+
+private fun readUpdateRoot(body: String, appId: String): JsonObject? {
     if (body.length > MAX_MANIFEST_BYTES || body.toByteArray(Charsets.UTF_8).size > MAX_MANIFEST_BYTES) return null
     return try {
-        // The JSON tree parser keeps the last value for duplicate keys. Validate the wire format first.
+        // Reject duplicate keys and nonstandard JSON before parsing a bounded response.
         if (!StrictJson(body).valid()) return null
         val root = Json.parseToJsonElement(body) as? JsonObject ?: return null
-        if (root.integer("schemaVersion") != 1L || root.text("platform", 7) != "android" ||
-            root.text("appId", 255) != appId
-        ) return null
+        root.takeIf { it.integer("schemaVersion") == 1L && it.text("platform", 7) == "android" && it.text("appId", 255) == appId }
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
+internal fun parseUpdateManifest(body: String, appId: String): UpdateManifest? {
+    val root = readUpdateRoot(body, appId) ?: return null
+    return try {
         val build = root.integer("build")?.takeIf { it in 1..MAX_BUILD } ?: return null
         val minimum = root.integer("minSupportedBuild")?.takeIf { it in 1..build } ?: return null
         val version = root.text("version", 80) ?: return null

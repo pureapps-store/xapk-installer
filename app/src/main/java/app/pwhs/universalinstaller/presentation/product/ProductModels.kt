@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.compose.ui.graphics.ImageBitmap
 import app.pwhs.universalinstaller.R
+import app.pwhs.core.install.SdkCompatibilityIssue
+import app.pwhs.core.install.AbiCompatibilityIssue
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
@@ -38,7 +40,9 @@ sealed interface ProductPage {
         val review: ProductReview? = null,
         val confirmationDismissed: Boolean = false,
     ) : ProductPage
-    data class Result(val result: ProductResult, val review: ProductReview? = null) : ProductPage
+    data class Result(val result: ProductResult, val review: ProductReview? = null) : ProductPage {
+        val canNavigateTv get() = review != null && result.outcome == ProductOutcome.Failed
+    }
     data class Files(
         val files: List<ProductFile>,
         val feedback: String? = null,
@@ -52,6 +56,7 @@ sealed interface ProductPage {
         val permissionSetupComplete: Boolean = true,
         val initialScanInProgress: Boolean = false,
         val tab: ProductTab = ProductTab.Files,
+        val completedUninstalls: Int = 0,
     ) : ProductPage {
         val needsPermissions get() = deviceAccess == DeviceAccess.NeedsPermission
         val permissionsGranted get() = !needsPermissions && installAccessGranted
@@ -59,6 +64,9 @@ sealed interface ProductPage {
         val loading get() = deviceAccess == DeviceAccess.Loading || checkingInstalledApps
         val showsLoadingIndicator get() = loading && !showPermissionSetup
     }
+    data class Transfer(val file: TransferFile? = null, val reading: Boolean = false, val invalidFile: Boolean = false,
+        val wifi: app.pwhs.universalinstaller.transfer.TransferState = app.pwhs.universalinstaller.transfer.TransferState(),
+    ) : ProductPage
     data class History(val entries: List<ProductHistoryEntry>) : ProductPage
     data class Settings(
         val theme: ProductTheme,
@@ -74,7 +82,7 @@ sealed interface ProductPage {
 }
 
 internal val ProductPage.isTopLevel: Boolean
-    get() = this is ProductPage.Home || this is ProductPage.Files || this is ProductPage.History || this is ProductPage.Settings
+    get() = this is ProductPage.Home || this is ProductPage.Files || this is ProductPage.History || this is ProductPage.Settings || this is ProductPage.Transfer
 
 enum class DeviceAccess { Unavailable, NeedsPermission, Loading, Ready }
 
@@ -82,6 +90,7 @@ enum class ProductTab(@StringRes val title: Int) {
     Home(R.string.family_tab_home),
     Apks(R.string.product_apks),
     Files(R.string.product_apps),
+    Transfer(R.string.product_send_to_tv),
     History(R.string.family_tab_history),
 }
 
@@ -101,6 +110,12 @@ internal val newestPackageFirst = compareByDescending(ProductFile::newSinceRefre
 
 sealed interface ProductAction {
     data class SelectTab(val tab: ProductTab) : ProductAction
+    data object ChooseTransferFile : ProductAction
+    data object SendTransferFile : ProductAction
+    data class SelectTv(val tv: app.pwhs.universalinstaller.transfer.TvPeer) : ProductAction
+    data class AnswerTransfer(val accepted: Boolean) : ProductAction
+    data object ResetTransfer : ProductAction
+    data object ReviewReceived : ProductAction
     data object SelectInstallerFromHome : ProductAction
     data object ChooseFile : ProductAction
     data object RequestDeviceAccess : ProductAction
@@ -158,6 +173,8 @@ sealed interface ProductAction {
     data object CopyDiagnostic : ProductAction
     data object DismissFeedback : ProductAction
 }
+
+data class TransferFile(val name: String, val format: String, val sizeBytes: Long?)
 
 data class PickerFolderFile(
     val id: String, val name: String, val format: String, val sizeBytes: Long?, val dateMillis: Long? = null,
@@ -307,6 +324,8 @@ data class ProductResult(
     val diagnostic: String? = null,
     val fileName: String? = null,
     val reviewFailure: Boolean = false,
+    val sdkIssue: SdkCompatibilityIssue? = null,
+    val abiIssue: AbiCompatibilityIssue? = null,
 )
 
 data class ProductHistoryEntry(
@@ -341,6 +360,7 @@ enum class ProductProblem {
     Invalid,
     Unsupported,
     AndroidRejected,
+    InstallTimeout,
     TestOnly,
     MissingSplits,
     MismatchedSplits,

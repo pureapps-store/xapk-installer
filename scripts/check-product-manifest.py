@@ -118,6 +118,12 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off", device_a
                     component.get(android("authorities")) != f"{package}.device-packages"):
                 problems.append("unexpected device package provider configuration")
             continue
+        elif key == ("provider", "androidx.core.content.FileProvider"):
+            if (component.get(android("exported")) != "false" or
+                    component.get(android("grantUriPermissions")) != "true" or
+                    component.get(android("authorities")) != f"{package}.received"):
+                problems.append("unexpected received file provider configuration")
+            continue
         elif key == ("provider", INSTALLED_APK_PROVIDER):
             if (component.get(android("exported")) != "false" or
                     component.get(android("grantUriPermissions")) != "true" or

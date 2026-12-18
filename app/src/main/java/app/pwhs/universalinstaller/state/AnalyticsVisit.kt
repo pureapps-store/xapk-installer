@@ -51,7 +51,7 @@ internal class AnalyticsVisit {
 
 internal fun ProductPage.analyticsScreen(): AnalyticsScreen = when (this) {
     is ProductPage.Home -> AnalyticsScreen.HOME
-    is ProductPage.Files -> AnalyticsScreen.FILES
+    is ProductPage.Files, is ProductPage.Transfer -> AnalyticsScreen.FILES
     is ProductPage.History -> AnalyticsScreen.HISTORY
     is ProductPage.Settings, is ProductPage.Terms, is ProductPage.Privacy -> AnalyticsScreen.SETTINGS
     ProductPage.Help -> AnalyticsScreen.HELP

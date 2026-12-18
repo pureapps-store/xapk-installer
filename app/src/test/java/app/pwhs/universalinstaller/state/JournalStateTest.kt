@@ -103,6 +103,6 @@ class JournalStateTest {
     @Test
     fun retryOnlyRepeatsInputsForRecoverableConditions() {
         val conditions = ProductProblem.entries.filter { it.canRetry }.toSet()
-        assertEquals(setOf(ProductProblem.Storage, ProductProblem.TemporaryRead, ProductProblem.LegacyBlocked, ProductProblem.Unknown), conditions)
+        assertEquals(setOf(ProductProblem.Storage, ProductProblem.TemporaryRead, ProductProblem.LegacyBlocked, ProductProblem.InstallTimeout, ProductProblem.Unknown), conditions)
     }
 }

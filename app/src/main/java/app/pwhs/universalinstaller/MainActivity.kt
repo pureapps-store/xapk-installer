@@ -28,6 +28,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +98,11 @@ class MainActivity : ComponentActivity() {
                     picked.flags, fromPicker = true)
             }
         }
+    }
+
+    private val chooseTransferDocument = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val picked = result.data?.takeIf { result.resultCode == Activity.RESULT_OK }
+        model.transferDocumentSelected(picked?.data, picked?.flags ?: 0)
     }
 
     private val chooseFolder = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -210,8 +216,17 @@ class MainActivity : ComponentActivity() {
                     PureAppsTheme(darkTheme = savedAppearance) {
                         ProvideAdaptiveLayoutInfo(this@MainActivity) {
                             BackHandler(enabled = !showLogo && page !is ProductPage.Home) { model.action(ProductAction.Back) }
+                            val presented = if (page is ProductPage.Transfer) {
+                                val wifi by model.transfer.state.collectAsStateWithLifecycle()
+                                val tv = resources.configuration.isTvMode()
+                                LifecycleStartEffect(model, tv) {
+                                    model.transfer.start(tv)
+                                    onStopOrDispose { model.transfer.stop() }
+                                }
+                                page.copy(wifi = wifi)
+                            } else page
                             ProductScreen(
-                                page, model::action, modifier = screenModifier,
+                                presented, model::action, modifier = screenModifier,
                                 finishingUninstall = finishingUninstall,
                                 onCheckForUpdates = if (updates != null) ::checkForUpdates else null,
                             )
@@ -271,10 +286,11 @@ class MainActivity : ComponentActivity() {
         val updates = model.updates ?: return
         if (updates.state.value.checking) return
         lifecycleScope.launch {
-            when (updates.check(manual = true)) {
+            when (updates.checkVersion(BuildConfig.VERSION_NAME)) {
                 UpdateCheck.Current -> showMessage(R.string.update_current)
                 UpdateCheck.Incompatible -> showMessage(R.string.update_check_incompatible)
                 UpdateCheck.Unavailable -> showMessage(R.string.update_check_unavailable)
+                UpdateCheck.InvalidRelease -> showMessage(R.string.update_check_invalid_release)
                 UpdateCheck.Available, UpdateCheck.Skipped -> Unit
             }
         }
@@ -312,6 +328,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncoming(intent)
+        if (intent.action == Intent.ACTION_MAIN && resources.configuration.isTvMode()) {
+            // A launcher may deliver the existing Activity a new intent after Settings returns.
+            model.onForeground(activityResumed = true)
+        }
     }
 
     // Reuse the document intake checks and inspect the granted content before showing package actions.
@@ -340,6 +360,12 @@ class MainActivity : ComponentActivity() {
     private fun runEffect(effect: ProductEffect) {
         try {
             when (effect) {
+                ProductEffect.ChooseTransferDocument -> chooseTransferDocument.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                })
                 ProductEffect.ChooseDocument -> {
                     if (resources.configuration.isTvMode()) {
                         if (!launchTvPackagePicker(chooseDocument::launch)) {
@@ -380,7 +406,11 @@ class MainActivity : ComponentActivity() {
                     })
                 }
                 ProductEffect.InstallSettings -> if (Build.VERSION.SDK_INT >= 26) {
-                    installSettings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
+                    val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null))
+                    // TV Settings manages its own navigation. Recheck permission in onResume;
+                    // this settings action has no meaningful activity result.
+                    if (resources.configuration.isTvMode()) startActivity(settings)
+                    else installSettings.launch(settings)
                 } else {
                     installSettings.launch(Intent(Settings.ACTION_SECURITY_SETTINGS))
                 }
@@ -419,15 +449,17 @@ class MainActivity : ComponentActivity() {
                     .setPrimaryClip(ClipData.newPlainText(getString(R.string.product_diagnostic_label), effect.diagnostic))
             }
             launchedExternalUi = when (effect) {
-                ProductEffect.ChooseFolder, ProductEffect.ChooseDocument, ProductEffect.RequestDeviceAccess, ProductEffect.InstallSettings,
+                ProductEffect.ChooseFolder, ProductEffect.ChooseDocument, ProductEffect.ChooseTransferDocument, ProductEffect.RequestDeviceAccess, ProductEffect.InstallSettings,
                 ProductEffect.SecuritySettings, ProductEffect.ShareApp, ProductEffect.EmailFeedback,
                 is ProductEffect.Share,
                 is ProductEffect.Export, is ProductEffect.SharePlayStoreLink, is ProductEffect.GrantFileDeletion -> true
                 else -> false
             }
         } catch (_: ActivityNotFoundException) {
+            if (effect == ProductEffect.InstallSettings) model.onForeground()
             showMessage(R.string.product_action_unavailable)
         } catch (_: SecurityException) {
+            if (effect == ProductEffect.InstallSettings) model.onForeground()
             showMessage(R.string.product_action_unavailable)
         } catch (_: IntentSender.SendIntentException) {
             showMessage(R.string.product_action_unavailable)

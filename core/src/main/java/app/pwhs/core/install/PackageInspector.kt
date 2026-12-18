@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.res.AssetFileDescriptor
+import android.content.res.Configuration
 import android.content.res.Resources
 import android.net.Uri
 import android.os.Build
@@ -268,8 +269,11 @@ class PackageInspector(context: Context) {
             for (index in 0 until locales.size()) languages.add(locales[index].language)
         }
         val features = preferred.filterIsInstance<Apk.Feature>().mapTo(hashSetOf(), Apk.Feature::name)
+        // TV downloads can be tailored to another device's locale. Available localization splits
+        // remain valid resources and may be required by the base APK even if the TV uses another language.
+        val tv = context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
         val localizations = apks.filterIsInstance<Apk.Localization>().filter {
-            isApplicableLanguage(it.locale.language, it.configForSplit, languages, features)
+            isApplicableLanguage(it.locale.language, it.configForSplit, languages, features, includeAllLanguages = tv)
         }
         val selected = preferred.filterNot { it is Apk.Localization } + localizations
         val byUri = apkParts.associateBy { it.apk.uri }
@@ -330,6 +334,7 @@ class PackageInspector(context: Context) {
             fileDigests = files.associate { it.file.name to it.digest },
             stagedApkStamps = files.mapNotNull { part -> part.stamp?.let { part.file.name to it } }.toMap(),
             sourceStamp = sourceStamp,
+            nativeAbis = reportedAbiNames(files.flatMap { it.metadata.nativeAbis }),
             launchActivity = files.firstNotNullOfOrNull { part ->
                 part.metadata.launcherName?.let { launcherClassName(base.packageName, it) }
             },
@@ -428,22 +433,31 @@ class PackageInspector(context: Context) {
         val featureNames = selected.mapNotNull { (it.apk as? Apk.Feature)?.name }.toSet()
         val configurationTargets = selected.mapNotNull { (it.apk as? Apk.ConfigSplit)?.configForSplit }
             .filter(String::isNotEmpty).toSet()
-        validateSplitRequirements(base.metadata, metadata, featureNames, configurationTargets)
-
         val api = Build.VERSION.SDK_INT
         val minimumTarget = when {
             api >= 35 -> 24
             api == 34 -> 23
             else -> 1
         }
-        if (metadata.any { (it.minSdk ?: 1) > api } ||
-            (base.metadata.targetSdk ?: minimumTarget) < minimumTarget
-        ) reject(PackageProblem.INCOMPATIBLE_SDK)
+        val requiredSdk = metadata.maxOf { it.minSdk ?: 1 }
+        if (requiredSdk > api) throw PackageInspectionException(SdkCompatibilityIssue.MinimumVersion(api, requiredSdk))
+        val targetSdk = base.metadata.targetSdk ?: minimumTarget
+        if (targetSdk < minimumTarget) throw PackageInspectionException(SdkCompatibilityIssue.OutdatedTarget(api, targetSdk, minimumTarget))
 
         val abiSplits = candidates.filterIsInstance<Apk.Libs>().groupBy { it.configForSplit }
-        if (abiSplits.values.any { group -> group.none { it.isCompatible(context) } } ||
-            !supportsNativePayloads(metadata, Build.SUPPORTED_ABIS.toSet())
-        ) reject(PackageProblem.INCOMPATIBLE_ABI)
+        val incompatibleSplitAbis = abiSplits.values
+            .filter { group -> group.none { it.isCompatible(context) } }
+            .flatten().map { split ->
+                when (val name = split.abi.name.lowercase(Locale.ROOT)) {
+                    "arm64_v8a", "armeabi_v7a" -> name.replace('_', '-')
+                    else -> name
+                }
+            }
+        validateNativeCompatibility(metadata, incompatibleSplitAbis, Build.SUPPORTED_ABIS.toList())
+
+        // A filtered ABI or SDK-incompatible split can also appear missing. Report the device
+        // compatibility error first, while still enforcing all required split types and dependencies.
+        validateSplitRequirements(base.metadata, metadata, featureNames, configurationTargets)
     }
 
     private suspend fun openSeekableBundle(

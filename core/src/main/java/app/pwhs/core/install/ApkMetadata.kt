@@ -202,13 +202,29 @@ internal fun isApplicableLanguage(
     configForSplit: String,
     deviceLanguages: Set<String>,
     features: Set<String>,
-): Boolean = language in deviceLanguages && (configForSplit.isEmpty() || configForSplit in features)
+    includeAllLanguages: Boolean = false,
+): Boolean = (includeAllLanguages || language in deviceLanguages) &&
+    (configForSplit.isEmpty() || configForSplit in features)
 
 // Android's NativeLibraryHelper.findSupportedAbi examines all selected APK handles together.
 // Explicit ABI configuration splits are selected separately for each module.
 internal fun supportsNativePayloads(selected: List<ApkMetadata>, deviceAbis: Set<String>): Boolean =
     deviceAbis.isEmpty() || selected.all { it.nativeAbis.isEmpty() } ||
         selected.any { it.nativeAbis.any(deviceAbis::contains) }
+
+// Show only recognized architecture identifiers from an untrusted archive.
+internal fun reportedAbiNames(abis: Iterable<String>): List<String> =
+    abis.filter { it in setOf("armeabi", "armeabi-v7a", "arm64-v8a", "x86", "x86_64", "mips", "mips64", "riscv64") }
+        .distinct().sorted()
+
+internal fun validateNativeCompatibility(
+    selected: List<ApkMetadata>, incompatibleSplitAbis: List<String>, deviceAbis: List<String>,
+) {
+    if (incompatibleSplitAbis.isNotEmpty() || !supportsNativePayloads(selected, deviceAbis.toSet())) {
+        val required = incompatibleSplitAbis.ifEmpty { selected.flatMap { it.nativeAbis } }
+        throw PackageInspectionException(AbiCompatibilityIssue(reportedAbiNames(required), deviceAbis.distinct()))
+    }
+}
 
 internal fun validateSplitRequirements(
     base: ApkMetadata,
