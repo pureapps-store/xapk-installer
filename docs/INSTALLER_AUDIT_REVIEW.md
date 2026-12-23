@@ -46,7 +46,7 @@ One Kotlin and Compose project, modules `:app` and `:core`. One exported activit
 | Check | Device | Result |
 |---|---|---|
 | Mobile instrumented set (all classes except `ProductTvTest`) | Android 7.1, 1 GB, 1080×1920 @480 | [run] 222 run, 0 failures, final build. The shared-storage tests are skipped there, because the test cannot create files in Downloads on that image |
-| Same set | Android 11, 2 GB, 1080×1920 @420 | [run] Two runs with different permissions, combined: every class passes except 4 model tests explained in SA05 |
+| Same set | Android 11, 2 GB, 1080×1920 @420 | [run] Final build, portrait: 224 run, 207 passed, 11 skipped, 6 failed. 4 are the model tests explained in SA05. 2 hit harness errors under load and passed twice alone |
 | Same set | Android 16 phone, 2.5 GB | [run] 222 run: 207 passed, 11 skipped, 4 failed (SA05) |
 | First-time Library setup through real Settings | Android 11, QA build | [run] All files access, then Install unknown apps. Android killed the app on the second toggle, Back reopened it on Library with "2 of 2 complete". No crash |
 | Install APK | Android 11, QA build | [run] System prompt shown. Cancel returns to details. Install succeeds |
@@ -63,7 +63,7 @@ Not run on mobile: open-with from another app (shell cannot grant a document URI
 
 | Check | Device | Result |
 |---|---|---|
-| `ProductTvTest` (65 tests) | Android 16 TV, 2 GB | [run] 65 of 65 passed before the last change. Final build in a combined run: 64 passed, 1 intermittent (SA06) |
+| `ProductTvTest` (65 tests) | Android 16 TV, 2 GB | [run] 65 of 65 passed on the final build. One earlier combined run had 1 intermittent failure (SA06) |
 | `ProductTvTest` | Android 14 TV | [run] 62 of 65 in a combined run under load. 2 of the 3 passed twice when run alone. 1 is SA07 |
 | D-pad install, debug build | Android 16 TV | [run] New APK listed 4 s after cold launch. Install opens the system prompt in 251 ms with focus on Cancel. Cancel returns to details. Left then OK installs. Result shows Reinstall, Uninstall, Open |
 | Leftover staging cleanup | Android 16 TV | [run] After an install 1 private copy remained, also after a force stop. It was gone after the next start. 8 older folders (about 575 MiB) from earlier runs were gone as well once the final build had started |
@@ -81,7 +81,7 @@ D-pad focus, Back handling and row focus restore are covered by `ProductTvTest` 
 | 7.0 | 24 | - | not run | - |
 | 7.1 | 25 | phone, 1 GB | [run] | Mobile set 222 run, 0 failures, shared-storage tests skipped. Core 2 of 2 |
 | 8.0 to 10 | 26 to 29 | - | not run | AVDs for 27 and 28 exist |
-| 11 | 30 | phone, 2 GB | [run] | Mobile set passes except SA05 tests. Manual install, update, signer and XAPK flows pass on the QA build |
+| 11 | 30 | phone, 2 GB | [run] | Mobile set 207 passed, 11 skipped, 4 SA05 failures, 2 harness failures that pass alone. Manual install, update, signer and XAPK flows pass on the QA build |
 | 11 | 30 | TV | not run | The reported slow device class |
 | 12 to 13 | 31 to 33 | - | not run | - |
 | 14 | 34 | TV | [run] | See section 3 |
