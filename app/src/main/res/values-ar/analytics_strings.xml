@@ -3,7 +3,7 @@
     <string name="analytics_withdraw_detail">يمكنك إيقاف مشاركة إحصاءات الاستخدام في أي وقت.</string>
     <string name="analytics_turn_off">إيقاف الإحصاءات</string>
     <string name="analytics_dialog_title">هل تريد مشاركة إحصاءات الاستخدام؟</string>
-    <string name="analytics_disclosure">يستخدم PureApps APK Installer خدمة Plausible لحساب عدد مرات فتح التطبيق وزيارة الشاشات وتنفيذ إجراءات مثل اختيار ملف. يرسل التطبيق صيغ الملفات وأحجامها التقريبية ونتائج التثبيت والوقت التقريبي للفحص والتثبيت والأسباب العامة لتعذّره.\n\nتتلقى Plausible أيضًا عنوان IP وإصداري PureApps APK Installer وAndroid. تبقى ملفاتك وأسماؤها وأسماء التطبيقات التي تثبّتها ومعرّفاتها على جهازك.\n\nيمكنك إيقاف الإحصاءات في الإعدادات ضمن بيانات التطبيق على هذا الجهاز.</string>
+    <string name="analytics_disclosure">يستخدم PureApps APK Installer خدمة Plausible لحساب عدد مرات فتح التطبيق وزيارة الشاشات وتنفيذ إجراءات مثل اختيار ملف. يرسل التطبيق صيغ الملفات وأحجامها التقريبية ونتائج التثبيت والوقت التقريبي للفحص والتثبيت والأسباب العامة لتعذّره.\n\nتتلقى Plausible أيضًا عنوان IP وإصداري PureApps APK Installer وAndroid. لا تتضمن إحصاءات الاستخدام محتويات ملفاتك أو أسماءها أو هويات التطبيقات التي تثبّتها.\n\nيمكنك إيقاف الإحصاءات في الإعدادات ضمن بيانات التطبيق على هذا الجهاز.</string>
     <string name="analytics_allow">السماح بمشاركة الإحصاءات</string>
     <string name="analytics_decline">إبقاء المشاركة متوقفة</string>
 </resources>

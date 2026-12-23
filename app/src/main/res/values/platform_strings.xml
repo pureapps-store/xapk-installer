@@ -5,7 +5,7 @@
     <string name="product_selected_file">Selected app file</string>
     <string name="product_share_chooser">Share app file</string>
     <string name="product_file_access_manual">Look for All files access in Permissions or Special app access in Android Settings.</string>
-    <string name="tv_file_access_intro">To find APKs on your TV, allow file access in app settings.</string>
+    <string name="tv_file_access_intro">Enable All files access to find APKs and bundles. If App info opens, follow these steps.</string>
     <string name="tv_file_access_step_permissions">Scroll down and open Permissions</string>
     <string name="tv_file_access_step_media">Select Files and media</string>
     <string name="tv_file_access_step_allow">Choose Allow all the time</string>

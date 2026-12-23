@@ -4,7 +4,7 @@
     <string name="product_selected_file">ملف التطبيق المحدّد</string>
     <string name="product_share_chooser">مشاركة ملف التطبيق</string>
     <string name="product_file_access_manual">ابحث عن الوصول إلى كل الملفات ضمن الأذونات أو الوصول الخاص للتطبيقات في إعدادات أندرويد.</string>
-    <string name="tv_file_access_intro">للعثور على ملفات APK على التلفاز، اسمح بالوصول إلى الملفات في إعدادات التطبيق.</string>
+    <string name="tv_file_access_intro">فعّل الوصول إلى كل الملفات للعثور على ملفات APK والحزم. إذا ظهرت معلومات التطبيق، اتبع الخطوات التالية.</string>
     <string name="tv_file_access_step_permissions">مرّر لأسفل وافتح الأذونات</string>
     <string name="tv_file_access_step_media">اختر الملفات والوسائط</string>
     <string name="tv_file_access_step_allow">اختر السماح طوال الوقت</string>

@@ -3,7 +3,7 @@
     <string name="analytics_withdraw_detail">You can stop sharing usage analytics at any time.</string>
     <string name="analytics_turn_off">Turn off analytics</string>
     <string name="analytics_dialog_title">Share usage analytics?</string>
-    <string name="analytics_disclosure">PureApps APK Installer uses Plausible to count app opens, screen visits and actions such as choosing a file. It sends file formats, approximate file sizes, installation results, timing ranges and general reasons for failures.\n\nPlausible also receives your IP address and the PureApps APK Installer and Android versions. Your files, their names and the identities of the apps you install stay on your device.\n\nYou can turn off analytics in Settings under App data on this device.</string>
+    <string name="analytics_disclosure">PureApps APK Installer uses Plausible to count app opens, screen visits and actions such as choosing a file. It sends file formats, approximate file sizes, installation results, timing ranges and general reasons for failures.\n\nPlausible also receives your IP address and the PureApps APK Installer and Android versions. Analytics never includes your file contents, file names or the identities of the apps you install.\n\nYou can turn off analytics in Settings under App data on this device.</string>
     <string name="analytics_allow">Allow analytics</string>
     <string name="analytics_decline">Keep off</string>
 </resources>
