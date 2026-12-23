@@ -60,6 +60,13 @@ internal fun ProductSendToTv(page: ProductPage.Transfer, onAction: (ProductActio
     val scroll = rememberScrollState()
     var manual by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
+    var showSentMessage by remember(wifi.phase) { mutableStateOf(wifi.phase == TransferPhase.Complete) }
+    LaunchedEffect(wifi.phase) {
+        if (wifi.phase == TransferPhase.Complete) {
+            delay(3_000)
+            showSentMessage = false
+        }
+    }
     val sendRequester = remember { BringIntoViewRequester() }
     LaunchedEffect(manual) {
         if (manual) {
@@ -196,9 +203,13 @@ internal fun ProductSendToTv(page: ProductPage.Transfer, onAction: (ProductActio
                     }
                     ProductButton(buttonLabel, enabled = !idle || (!refreshing && page.file != null && !page.reading &&
                         !page.invalidFile && selected != null && wifi.phase == TransferPhase.Ready)) {
-                        onAction(if (idle) ProductAction.SendTransferFile else ProductAction.ResetTransfer)
+                        onAction(when {
+                            idle -> ProductAction.SendTransferFile
+                            wifi.phase == TransferPhase.Complete -> ProductAction.SendAnotherFile
+                            else -> ProductAction.ResetTransfer
+                        })
                     }
-                    if (!idle) {
+                    if (!idle && (wifi.phase != TransferPhase.Complete || showSentMessage)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (busy && wifi.phase != TransferPhase.Moving) ProductAnimatedSpinner(size = 20.dp)
                             Text(stringResource(wifi.phase.statusText(false)),

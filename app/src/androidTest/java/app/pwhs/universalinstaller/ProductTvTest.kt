@@ -14,6 +14,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -217,6 +219,15 @@ class ProductTvTest {
         compose.onNodeWithText("Send file").performScrollTo().assertIsEnabled()
         compose.runOnIdle {
             state.value = (state.value as ProductPage.Transfer).copy(
+                wifi = TransferState(TransferPhase.Complete, listOf(tv, secondTv), tv, name = "Notes.apk"))
+        }
+        compose.onNodeWithText("File sent").performScrollTo().assertIsDisplayed()
+        compose.waitUntil(timeoutMillis = 6_000) {
+            compose.onAllNodesWithText("File sent").fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("Send another").performScrollTo().assertIsEnabled()
+        compose.runOnIdle {
+            state.value = (state.value as ProductPage.Transfer).copy(
                 wifi = TransferState(TransferPhase.Declined, listOf(tv, secondTv), tv, name = "Notes.apk"))
         }
         compose.onNodeWithText("Notes.apk").assertExists()
@@ -244,6 +255,12 @@ class ProductTvTest {
         compose.onNodeWithText("No TV found at this address.", substring = true).assertExists()
         compose.onNodeWithText("Connect").performScrollTo().assertIsNotEnabled()
         compose.runOnIdle { assertEquals(4, actions.size) }
+        compose.runOnIdle {
+            state.value = (state.value as ProductPage.Transfer).copy(
+                wifi = TransferState(TransferPhase.Complete, listOf(tv, secondTv), tv, name = "Notes.apk"))
+        }
+        compose.onNodeWithText("Send another").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(ProductAction.SendAnotherFile, actions.last()) }
     }
 
     @Test
@@ -302,6 +319,23 @@ class ProductTvTest {
         compose.onNodeWithText("Accept file").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(ProductAction.AnswerTransfer(true), actions.last())
+            state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Complete, name = "Notes.apk"))
+        }
+        compose.onNodeWithText("Review and install").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithText("Receive another").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.runOnIdle {
+            assertEquals(ProductAction.ResetTransfer, actions.last())
+            state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Starting))
+        }
+        compose.onNodeWithContentDescription("Receiver status").assertIsFocused()
+        compose.runOnIdle { state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Ready)) }
+        compose.onNodeWithText("Ready to receive").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Receiver status").assertIsFocused()
+        compose.onNodeWithContentDescription("Receive").assertIsNotFocused()
+        compose.onNodeWithText("Home").assertDoesNotExist()
+        compose.runOnIdle {
             state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Complete, name = "Notes.apk"))
         }
         compose.onNodeWithText("Review and install").performClick()
@@ -612,6 +646,39 @@ class ProductTvTest {
                 relation = ProductRelation.Update, installedOnDevice = true, installedOnly = true, canOpenApp = true))
         }
         check("Open")
+    }
+
+    @Test
+    fun tvInstalledAppsRefreshShowsCenteredProgressAndRestoresTheList() {
+        val file = ProductFile("notes-app", "Notes", "", 1000L, 1L, installed = true, installedOnly = true)
+        val ready = ProductPage.Files(listOf(file), tab = ProductTab.Files)
+        val state = mutableStateOf(ready)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_YES
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme {
+                        ProductScreen(state.value, { action ->
+                            if (action == ProductAction.RefreshDeviceFiles) {
+                                state.value = ready.copy(checkingInstalledApps = true, manualRefreshInProgress = true)
+                            }
+                        })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Refresh device files").performClick()
+        val indicator = compose.onAllNodesWithContentDescription("Refreshing files", useUnmergedTree = true)
+        // The screen input lock also describes loading. The second node is the visible spinner.
+        indicator.assertCountEquals(2)
+        val spinner = indicator[1].assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue(kotlin.math.abs(spinner.center.y - root.center.y) < root.height * .15f)
+        compose.runOnIdle { state.value = ready.copy(completedDeviceRefreshes = 1) }
+        compose.onNodeWithContentDescription("Refresh device files").assertIsEnabled()
+        compose.onAllNodesWithText("Notes")[0].assertIsDisplayed().assertIsFocused()
     }
 
     @Test

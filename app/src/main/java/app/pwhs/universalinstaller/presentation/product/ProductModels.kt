@@ -116,6 +116,7 @@ sealed interface ProductAction {
     data class SelectTab(val tab: ProductTab) : ProductAction
     data object ChooseTransferFile : ProductAction
     data object SendTransferFile : ProductAction
+    data object SendAnotherFile : ProductAction
     data class SelectTv(val tv: app.pwhs.universalinstaller.transfer.TvPeer) : ProductAction
     data class AnswerTransfer(val accepted: Boolean) : ProductAction
     data object ResetTransfer : ProductAction
@@ -245,6 +246,7 @@ data class ProductFile(
     val splitFailureConfiguration: String? = null,
     @Transient val archiveIcon: ImageBitmap? = null,
     @Transient val archiveIconChecked: Boolean = false,
+    @Transient val installedArchiveCertificateMatches: Boolean? = null,
 ) {
     val storageDateMillis get() = addedAtMillis ?: modifiedAtMillis
     val appsDisplayName get() = installedAppLabel?.takeIf { showsInstalledIdentity } ?: name

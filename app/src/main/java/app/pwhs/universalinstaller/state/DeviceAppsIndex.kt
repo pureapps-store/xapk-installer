@@ -49,7 +49,17 @@ internal data class InstalledAppDetails(
     val baseApkPath: String? = null,
     val versionCode: Long? = null,
     val lastUpdatedAtMillis: Long? = null,
-)
+    val signerFingerprints: List<String> = emptyList(),
+    val signerHistory: List<String> = emptyList(),
+) {
+    fun matchesArchiveSigners(archiveSigners: List<String>): Boolean {
+        val current = signerFingerprints.toSet()
+        val archive = archiveSigners.toSet()
+        if (current.isEmpty() || archive.isEmpty()) return false
+        return current == archive ||
+            (current.size == 1 && archive.size == 1 && archive.single() in signerHistory)
+    }
+}
 
 @Serializable
 internal data class DeviceAppsSnapshot(
@@ -57,6 +67,7 @@ internal data class DeviceAppsSnapshot(
     val launchers: List<ProductFile>,
     val installed: Map<String, InstalledAppPreview>,
     val archiveSplitRequirementsIndexed: Boolean = false,
+    val launcherLocales: String? = null,
 )
 
 /** A disposable copy of the last completed scan. Android and the file scan remain authoritative. */

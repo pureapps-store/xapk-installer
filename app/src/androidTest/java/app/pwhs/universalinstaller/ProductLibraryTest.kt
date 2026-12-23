@@ -768,6 +768,12 @@ class ProductLibraryTest {
         val archive = ProductFile("file", "Notes.xapk", "XAPK", 100L, 1L, versionCode = 2)
         display(page.copy(files = listOf(archive)))
         badge.assertDoesNotExist()
+        val mismatchedApk = archive.copy(name = "Notes.apk", format = "APK", installedVersionCode = 2,
+            installedArchiveCertificateMatches = false)
+        display(page.copy(files = listOf(mismatchedApk)))
+        badge.assertDoesNotExist()
+        display(page.copy(files = listOf(mismatchedApk.copy(installedArchiveCertificateMatches = true))))
+        badge.assertIsDisplayed()
         display(page.copy(files = listOf(archive.copy(installedVersionCode = 3))))
         badge.assertDoesNotExist()
         compose.onNodeWithText("Old version").assertIsDisplayed()

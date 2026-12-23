@@ -15,6 +15,7 @@
     <string name="device_access_loading">جارٍ تحديث الملفات</string>
     <string name="device_access_scanning">جارٍ البحث عن ملفات التطبيقات…</string>
     <string name="device_access_refresh">تحديث ملفات الجهاز</string>
+    <string name="device_access_refresh_failed">تعذّر تحديث الملفات. حاول مرة أخرى.</string>
     <string name="device_access_empty">لم يتم العثور على ملفات حزم التطبيقات</string>
     <string name="local_privacy_heading">بيانات التطبيق على هذا الجهاز</string>
     <string name="local_privacy_saved_heading">ما يبقى على هذا الجهاز</string>

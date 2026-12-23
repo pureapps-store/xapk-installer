@@ -1,5 +1,9 @@
 # PureApps Installer implementation status and resumption handoff
 
+## Phone and TV QA test APK · 23 December 2026
+
+Built from c8c56a76 with `./gradlew --offline :app:assembleQa :app:testDebugUnitTest :core:testDebugUnitTest` and the isolated Gradle output directory. All 56 app and 32 core tests passed. The merged manifest allowlist, AAPT phone and Leanback entries, APK v1/v2 signature, zipalign and archive integrity checks passed. Exported `../output/PureApps-1.3.6-Phone-TV-Test.apk`, SHA-256 `829c73c0503b28325c68b90357a3585893f6ea105581b8fdb924883b21ca42f5`. This QA build uses the test signer and `com.pureapps.xapkinstaller.qa`, API 22+, build 136. Production update checks are disabled. Physical phone and TV tests remain pending.
+
 ## Mobile and TV engineering audit · 23 December 2026
 
 **Hold distribution.** See [audit results](INSTALLER_AUDIT.md) and [baseline issues](INSTALLER_AUDIT_BASELINE.md). The initial worktree based on 0a76cb7 already contained uncommitted compatibility and TV changes. A separate local snapshot retained that state. No identity, signing, publication or remote changes were made.
@@ -2974,3 +2978,45 @@ Emulator runs only.
 - Exported `../output/PureApps-APK-Installer-1.3.6-QA-Audit-Fixes.apk` again (debug-signed qa build, 2,384,149 bytes, SHA-256 `2cfb6ab5cf23711c1a090e6f976ae5c724e9c95564d99d0c6ad8ee67f6c3a266`).
 - Regression with these fixes, debug build. Android 11 phone emulator, portrait 1080×1920: 224 run, 207 passed, 11 skipped, 6 failed. Four are the known state-dependent `ProductStartupTest` cases. Two failed with harness errors (touch injection, activity not launched) while another emulator was under load, and passed twice when run alone. A first run in the image's default landscape size is discarded: 26 phone layout tests fail there for that reason. Android 16 TV emulator, `ProductTvTest` and `ProductStartupTest`: 125 run, 119 passed, 3 skipped, 3 failed, the same known cases. All 65 TV tests passed.
 - Remaining verification: the wait after Back was not timed on a slow device. Physical devices, the Android 11 TV timings and an owner-signed release build are still open.
+
+## TV Receive another focus · 23 December 2026
+
+The Receive screen now marks the receiver's waiting row for focus restoration before resetting a completed transfer. This also covers Cancel and Retry, which share the reset action. The existing decline behavior and the initial entry focus are preserved. Expanded `ProductTvTest.tvReceivePageUsesUserSelectedReceivedFiles` to exercise Receive another with D-pad and OK, check focus during Starting and Ready, and confirm the sidebar stays collapsed. `git diff --check` passed. The Android regression remains to be run with the next TV build.
+
+## Mobile transfer confirmation timeout · 23 December 2026
+
+The Send to TV screen hides the File sent confirmation after three seconds, while keeping Send another available. The timeout is scoped to the completed transfer state and resets when the transfer phase changes. The mobile send regression in `ProductTvTest.mobileSendPageRequiresFileSelectionAndUserAction` now checks the confirmation disappears and the send button remains available. `git diff --check` passed. Android regression execution is pending.
+
+## Mobile Send another selection · 23 December 2026
+
+Send another now uses a dedicated action that clears the selected file and its source URI before restarting phone discovery. Cancel, Retry and manual refresh continue using the regular reset action. The mobile send UI test verifies the action, and the transfer-directory state test covers retaining the selected file on ordinary reset and removing it after Send another, including leaving and returning to the page. The source diff passed `git diff --check`. Both Android regressions await execution.
+
+## Library refresh responsiveness · 23 December 2026
+
+Manual refresh preserves the previous rows in the model, presents the centered animated indicator on both Library tabs and publishes one completed inventory. Archive discovery batches no longer rebuild the visible installed-app list. Saved package identities are collected on the IO dispatcher. A recoverable scan failure clears the loading lock and reports a retry message. Phone list and TV focus reset to the first row on completion.
+
+The TV regression initially failed because the installed-app tab only exposed the loading input lock, with no visible spinner. The updated test passed on Android TV 16. On Android 11 mobile, repeated installed-app refreshes passed with and without shared storage access. The final five mobile checks also covered spinner rotation, blocking input during refresh and the new-file badge/scroll reset. Three TV checks covered the new spinner, active tab and uninstall focus. The final isolated Gradle run of `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` succeeded (56 app and 32 core unit tests, zero failures, 0 lint errors and 60 existing warnings). Logs are in `.android-dev/refresh-final-*.log` at the workspace root. Real-device timing remains unmeasured.
+
+Exported the refreshed QA build to `../output/PureApps-1.3.6-Refresh-Fix-Phone-TV.apk`. SHA-256 `68be87dd77122caea57955f6c2c5260d4e0d1e9d26497e7d20a5304ad6191022`. The optimized QA build and 88 unit tests passed. The merged manifest, archive, alignment and signature passed verification. The signer matches the previous phone/TV QA APK. Package `com.pureapps.xapkinstaller.qa`, version 1.3.6-qa (136), minimum API 22, phone and Leanback launchers.
+
+## Faster APK refresh and background previews · 23 December 2026
+
+Manual APK refresh now publishes the authoritative file inventory and releases the centered refresh indicator before MediaStore date enrichment, package identity/signature display hints and archive icon extraction. New and deleted file detection still enumerates shared storage. Cached metadata is reused when the path, size and modification timestamp agree. The existing inspection concurrency limit is retained. Background previews publish in small batches, preserve completed work if interrupted and checkpoint long scans. A private bounded icon cache holds up to 512 entries and uses the same revision key. Installation continues to validate the selected archive through the existing path.
+
+The deterministic regression held an archive preview open and reproduced the former 15-second timeout. With the fix, the list became available during that blocked read, the new row opened in details, the removed row disappeared, and only the new and modified fixture files were inspected. A second refresh reused both results. The icon regression verified reuse across cache instances and invalidation after a revision change. An existing return-to-Library test was updated to exercise the current deferred APK review behavior with an isolated index.
+
+Verification used `:app:assembleDebug :app:assembleDebugAndroidTest :app:assembleQa :app:testDebugUnitTest :core:testDebugUnitTest :app:lintDebug` with offline isolated Gradle output. Nine targeted Android 11 phone and six Android 16 TV checks passed, including refresh, background metadata and icon reuse. All 88 JVM tests passed, lint reported zero errors and 60 warnings. The exported QA APK installed and launched on the phone emulator. No physical-device scan timings were measured. The file inventory stage can still depend on storage size and speed.
+
+Exported `../output/PureApps-1.3.6-Faster-APK-Refresh-Phone-TV.apk`, SHA-256 `5be8fb2ac3955d887fa06180057bf8ca072ada8b3de63920cba50c2a99602d5f`. Manifest, signing certificate continuity, archive integrity, alignment, phone and Leanback entries verified. Package `com.pureapps.xapkinstaller.qa`, version 1.3.6-qa (136), minimum API 22. Logs in workspace `.android-dev/quick-refresh-*`.
+
+## Matching installed APK review · 23 December 2026
+
+The standalone APK badge now uses installed signing certificates and signing history collected during the background package scan. Unknown or conflicting APK certificates do not qualify for the Installed badge. A live Android-confirmed same-version reinstall can show installed-app actions even if another archive was the recorded installation source. The original archive association used for the Apps list stays intact, and full package inspection and system installation confirmation still apply. Added signer comparison and badge regressions. Extended `ProductStartupTest.matchingInstalledArchiveShowsActionsInFirstReview` with a second copy referenced by the installation journal. `git diff --check` passed. Unit and Android execution remain pending.
+
+## Faster installed-app Library loading · 23 December 2026
+
+The Apps tab now enumerates launchers using lightweight package information and publishes the available names and revision information before reading full details, sizes and icons. Manual refresh unlocks when the installed-app list is ready while the existing archive scan continues in the background. Previous details and icons are reused for matching package revisions and locale, with a bounded 96-pixel installed-icon disk cache. Changed or newly installed packages receive fresh details. Live granted permissions are still queried when the user opens App details. Installed metadata persists independently of shared storage permission, and cached archive paths and non-launcher records are discarded when that permission is absent. Home retains its previously available storage summary while new launcher sizes are populated.
+
+The new regression reproduced a 15-second timeout on the old pipeline with one blocked full-detail lookup. After the change, the list appeared while that lookup remained blocked. The unchanged package reused its details on refresh, and a simulated updated timestamp caused a fresh inspection. Icon caching was checked across instances, including invalidation and retry after a missing icon. The final isolated Gradle build, 57 app and 32 core unit tests, and lint passed (0 errors, 60 warnings). Eight targeted Android 7.1 phone checks and six Android 16 TV checks passed, including no-storage-permission access, live permission checks, Home summary and existing APK refresh. Logs are in workspace `.android-dev/apps-fast-complete-*`. Actual physical-device loading time remains unmeasured.
+
+Exported the optimized QA build `../output/PureApps-1.3.6-Faster-Apps-and-APKs-Phone-TV.apk`, SHA-256 `d197ca7fa560b2a5eb3556071c084d8c41069bcc210c70c3e3832916e16fa628`. Build and all 89 JVM tests passed. Manifest, alignment, archive integrity and signature verification passed. The signer matches the preceding Faster APK Refresh build. The APK updated the installed QA package and launched on the Android 16 TV emulator. Version 1.3.6-qa (136), minimum API 22, universal phone and TV entry points.

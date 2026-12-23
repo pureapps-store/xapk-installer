@@ -15,6 +15,7 @@
     <string name="device_access_loading">Refreshing files</string>
     <string name="device_access_scanning">Scanning for package files…</string>
     <string name="device_access_refresh">Refresh device files</string>
+    <string name="device_access_refresh_failed">Couldn’t refresh files. Try again.</string>
     <string name="device_access_empty">No app package files found</string>
     <string name="local_privacy_heading">App data on this device</string>
     <string name="local_privacy_saved_heading">What stays on this device</string>

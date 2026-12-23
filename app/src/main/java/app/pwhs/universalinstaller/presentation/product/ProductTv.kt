@@ -214,7 +214,8 @@ internal fun ProductTvScreen(
         is ProductPage.History -> 3
         else -> 4
     }
-    val navigationEnabled = page !is ProductPage.Progress &&
+    val navigationEnabled = !(page is ProductPage.Files && page.manualRefreshInProgress) &&
+        page !is ProductPage.Progress &&
         (page !is ProductPage.Result || page.canNavigateTv) &&
         (page !is ProductPage.Review || (!page.inspecting && page.requestedAction == null))
     LaunchedEffect(current, enterAfterNavigation) {
@@ -526,12 +527,15 @@ private fun TvFileIcon(file: ProductFile, size: Dp = 44.dp) {
 @Composable
 private fun TvReceive(wifi: TransferState, entryFocus: FocusRequester, onAction: (ProductAction) -> Unit) {
     val phase = wifi.phase
-    val reset = { onAction(ProductAction.ResetTransfer) }
     val idle = phase == TransferPhase.Ready || phase == TransferPhase.Starting
     val entry = Modifier.focusRequester(entryFocus)
     var restoreReceiverFocus by remember { mutableStateOf(false) }
+    val reset = {
+        restoreReceiverFocus = true
+        onAction(ProductAction.ResetTransfer)
+    }
     LaunchedEffect(phase) {
-        // Decline removes the focused button. Hand focus to the waiting row once,
+        // Decline and reset remove the focused button. Hand focus to the waiting row once,
         // without stealing focus from the sidebar during initial discovery.
         if (!idle || restoreReceiverFocus) entryFocus.requestFocus()
         restoreReceiverFocus = false
@@ -819,10 +823,10 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
     var reviewReturnOffset by rememberSaveable(page.tab) { mutableIntStateOf(0) }
     var pendingListReset by remember(page.tab) { mutableStateOf<FileTypeFilter?>(null) }
     val installed = page.tab == ProductTab.Files
-    val waitingForArchives = !installed && page.showsLoadingIndicator && !page.canBrowseEarlyOnTv
-    val files = remember(page.files, page.typeFilter, query, sortedBy, installed, waitingForArchives) {
+    val waitingForLibrary = page.showsLoadingIndicator && !page.canBrowseEarlyOnTv
+    val files = remember(page.files, page.typeFilter, query, sortedBy, installed, waitingForLibrary) {
         // A scan publishes filenames before their package and installed-version metadata is ready.
-        val readyFiles = if (waitingForArchives) emptyList() else page.files
+        val readyFiles = if (waitingForLibrary) emptyList() else page.files
         val filtered = readyFiles.filter {
             (installed || page.typeFilter.format == null || it.format == page.typeFilter.format) &&
             (query.isBlank() || it.name.contains(query, true) || it.appsDisplayName.contains(query, true) || (!installed && it.format.contains(query, true)))
@@ -862,11 +866,11 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
                 else normalBringIntoView.calculateScrollDistance(offset, size, containerSize)
         }
     }
-    val showSearch = searching && !page.showPermissionSetup && !waitingForArchives
+    val showSearch = searching && !page.showPermissionSetup && !waitingForLibrary
     val waitingForReturningFile = !installed && returningFile != null && page.loading &&
         files.none { it.id == returningFile }
-    LaunchedEffect(waitingForArchives, waitingForReturningFile, showSearch) {
-        if (!showSearch && (waitingForReturningFile || (waitingForArchives && !sidebarOwnsFocus))) {
+    LaunchedEffect(waitingForLibrary, waitingForReturningFile, showSearch) {
+        if (!showSearch && (waitingForReturningFile || (waitingForLibrary && !sidebarOwnsFocus))) {
             permissionHeaderFocus.requestFocus()
         }
     }
@@ -934,6 +938,19 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
             search.clearText()
         }
     }
+    var handledRefreshes by rememberSaveable(page.tab) { mutableIntStateOf(page.completedDeviceRefreshes) }
+    LaunchedEffect(page.completedDeviceRefreshes, page.loading) {
+        if (!page.loading && handledRefreshes != page.completedDeviceRefreshes) {
+            handledRefreshes = page.completedDeviceRefreshes
+            preserveRestoredViewport = false
+            returnFocus?.pending = null
+            selectedId = files.firstOrNull()?.id
+            if (files.isNotEmpty()) {
+                listState.scrollToItem(0)
+                if (!sidebarOwnsFocus) first.requestFocus()
+            } else if (!sidebarOwnsFocus) searchButtonFocus.requestFocus()
+        }
+    }
     LaunchedEffect(page.tab, page.showPermissionSetup, files.isNotEmpty()) {
         if (!sidebarOwnsFocus && files.isNotEmpty() && !page.showPermissionSetup && !showSearch && !resetAfterUninstall && returningFile == null) first.requestFocus()
     }
@@ -986,7 +1003,7 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
                         val active = page.tab == tab
                         TvTarget(Modifier.widthIn(min = 72.dp).semantics { selected = active }
                             .then(if (tab == ProductTab.Apks) Modifier.focusRequester(permissionHeaderFocus) else Modifier)
-                            .then(if (active && waitingForArchives) Modifier.focusRequester(libraryEntryFocus) else Modifier)
+                            .then(if (active && waitingForLibrary) Modifier.focusRequester(libraryEntryFocus) else Modifier)
                             .focusProperties { if (page.showPermissionSetup) down = permissionEntryFocus },
                             selected = active,
                             onClick = { if (!active) onAction(ProductAction.SelectTab(tab)) }) {
@@ -1014,14 +1031,14 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
                         }
                     },
                     modifier = Modifier.focusRequester(searchButtonFocus)
-                        .then(if (files.isEmpty() && !waitingForArchives) Modifier.focusRequester(libraryEntryFocus) else Modifier),
-                    enabled = !waitingForArchives,
+                        .then(if (files.isEmpty() && !waitingForLibrary) Modifier.focusRequester(libraryEntryFocus) else Modifier),
+                    enabled = !waitingForLibrary,
                 ) {
                     Icon(Icons.Outlined.Search, stringResource(R.string.library_search))
                 }
-                TvTool(Icons.Outlined.Refresh, stringResource(R.string.device_access_refresh), enabled = !waitingForArchives) { onAction(ProductAction.RefreshDeviceFiles) }
+                TvTool(Icons.Outlined.Refresh, stringResource(R.string.device_access_refresh), enabled = !waitingForLibrary) { onAction(ProductAction.RefreshDeviceFiles) }
                 Box {
-                    ProductHeaderIconButton(onClick = { menu = true }, enabled = !waitingForArchives) {
+                    ProductHeaderIconButton(onClick = { menu = true }, enabled = !waitingForLibrary) {
                         Icon(painterResource(R.drawable.library_sort), stringResource(R.string.library_sort_files))
                     }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
@@ -1070,7 +1087,7 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
                     )
                 }
             }
-        } else if (waitingForArchives) {
+        } else if (waitingForLibrary) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 AppsRefreshIndicator(Modifier, initialScan = page.initialScanInProgress)
             }

@@ -201,6 +201,13 @@ internal fun ProductFiles(
     val analytics = ProductAnalytics.get(LocalContext.current)
     val showSearch = searchOpen && !page.showPermissionSetup
     val hasFiles = page.files.isNotEmpty()
+    var shownRefreshes by rememberSaveable { mutableIntStateOf(page.completedDeviceRefreshes) }
+    LaunchedEffect(page.completedDeviceRefreshes) {
+        if (page.completedDeviceRefreshes != shownRefreshes) {
+            if (page.completedDeviceRefreshes != 0) listState.requestScrollToItem(0)
+            shownRefreshes = page.completedDeviceRefreshes
+        }
+    }
 
     LaunchedEffect(page.showsLoadingIndicator) {
         if (page.showsLoadingIndicator) {
@@ -322,9 +329,9 @@ internal fun ProductFiles(
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         ProductColumn { AppsPermissions(page, onAction) }
                     }
-                } else if (page.showsLoadingIndicator && page.initialScanInProgress) {
+                } else if (page.showsLoadingIndicator) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        AppsRefreshIndicator(Modifier, initialScan = true)
+                        AppsRefreshIndicator(Modifier, initialScan = page.initialScanInProgress)
                     }
                 } else {
                     AppsFileList(
@@ -433,13 +440,6 @@ private fun AppsFileList(
                 listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
             ) listState.requestScrollToItem(0)
             previousFirstId = firstFileId
-        }
-    }
-    var shownRefreshes by rememberSaveable { mutableIntStateOf(page.completedDeviceRefreshes) }
-    LaunchedEffect(page.completedDeviceRefreshes) {
-        if (page.completedDeviceRefreshes != shownRefreshes) {
-            if (page.completedDeviceRefreshes != 0) listState.requestScrollToItem(0)
-            shownRefreshes = page.completedDeviceRefreshes
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -555,9 +555,6 @@ private fun AppsFileList(
                     }
                 }
             }
-        }
-        if (page.showsLoadingIndicator) {
-            AppsRefreshIndicator(Modifier.align(Alignment.Center), initialScan = false)
         }
     }
     deletionTarget?.takeUnless { page.showsLoadingIndicator }?.let { file ->
@@ -910,6 +907,7 @@ private fun FileGlyph(format: String, selected: Boolean = false, installedIcon: 
 
 internal val ProductFile.matchesInstalledArchive: Boolean
     get() = available && !installedOnly &&
+        installedArchiveCertificateMatches != false &&
         (isInstalledVersion || (versionCode != null && versionCode == installedVersionCode))
 
 private val ProductFile.archivesTabIcon: ImageBitmap?

@@ -416,6 +416,7 @@ class MainActivity : ComponentActivity() {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 })
                 ProductEffect.FileLocationUnavailable -> showMessage(R.string.picker_failed)
+                ProductEffect.RefreshFailed -> showMessage(R.string.device_access_refresh_failed)
                 is ProductEffect.GrantFileDeletion -> {
                     showMessage(R.string.library_delete_file_pick_same)
                     chooseFileForDeletion.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
