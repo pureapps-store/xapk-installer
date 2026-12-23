@@ -2,6 +2,11 @@ package app.pwhs.universalinstaller.presentation.product
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -54,6 +60,7 @@ internal fun ProductHome(
     storage: HomeStorage = HomeStorage(),
     navigation: @Composable () -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
+    instructionsDismissed: Boolean = false,
 ) {
     ProductFrame(R.string.family_tab_home, modifier, headingTab = ProductTab.Home, navigation = navigation, bottomBar = bottomBar, actions = {
         HomeHeaderButton(painterResource(R.drawable.product_rate_star), R.string.product_rate_us, onRate)
@@ -68,9 +75,19 @@ internal fun ProductHome(
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 if (feedback != null) LibraryFeedback(feedback) { onAction(ProductAction.DismissFeedback) }
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.fillMaxWidth()) {
                     HomeInstallIntro { onAction(ProductAction.SelectInstallerFromHome) }
-                    HomeInstallSteps()
+                    AnimatedVisibility(
+                        visible = !instructionsDismissed,
+                        enter = EnterTransition.None,
+                        exit = shrinkVertically(animationSpec = tween(250), shrinkTowards = Alignment.Top) +
+                            fadeOut(animationSpec = tween(200)),
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(16.dp))
+                            HomeInstallSteps { onAction(ProductAction.DismissHomeInstructions) }
+                        }
+                    }
                 }
                 HomeStoragePanel(storage, sideBySide, onAction)
                 RecentDownloads(recent, storage, onAction)
@@ -134,14 +151,20 @@ private fun HomeInstallIllustration() {
 }
 
 @Composable
-private fun HomeInstallSteps() {
+private fun HomeInstallSteps(onDismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     HomeCard(Modifier.fillMaxWidth()) {
         Column(
             Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            HomeSectionTitle(R.string.home_how_it_works)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                HomeSectionTitle(R.string.home_how_it_works, Modifier.weight(1f))
+                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp).productFocusRing(CircleShape)) {
+                    Icon(Icons.Outlined.Close, stringResource(R.string.home_hide_instructions),
+                        Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                }
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val arrowTint = colors.onSurfaceVariant.copy(alpha = 0.65f)
                 HomeInstallStep(1, R.drawable.library_folder, R.string.home_step_select, Modifier.weight(1f))
@@ -261,13 +284,14 @@ private fun HomeStorageOverview(
             StorageCard(R.string.home_installer_downloads, packageFileGlyph("APK"), storage.installers,
                 modifier, onClick = onOpenApks, needsAccess = storage.needsDeviceAccess, showScanSpinner = true)
         }
-        if (sideBySide && storage.hasDeviceScan) {
+        val showInstallerCard = storage.hasDeviceScan || storage.installers != null
+        if (sideBySide && showInstallerCard) {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 installers(Modifier.weight(1f).fillMaxHeight())
                 installed(Modifier.weight(1f).fillMaxHeight())
             }
         } else {
-            if (storage.hasDeviceScan) installers(Modifier.fillMaxWidth())
+            if (showInstallerCard) installers(Modifier.fillMaxWidth())
             installed(Modifier.fillMaxWidth())
         }
         val largest = storage.largestApp
@@ -368,7 +392,8 @@ private fun RecentDownloads(files: List<ProductFile>, storage: HomeStorage, onAc
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            HomeSectionTitle(R.string.product_recents, Modifier.weight(1f))
+            HomeSectionTitle(if (storage.hasDeviceScan) R.string.product_recents else R.string.home_recent_selected_files,
+                Modifier.weight(1f))
             if (files.isNotEmpty()) {
                 ProductTextButton({ onAction(ProductAction.SelectTab(ProductTab.Apks)) }, modifier = Modifier.productFocusRing()) {
                     Text(stringResource(R.string.product_see_all_files))

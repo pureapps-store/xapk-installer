@@ -7,6 +7,7 @@ import app.pwhs.universalinstaller.presentation.product.InstalledPermission
 import app.pwhs.universalinstaller.presentation.product.ProductFile
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -63,7 +64,10 @@ internal class DeviceAppsIndex(file: File) {
     private val file = AtomicFile(file)
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
-    private var lastBytes: ByteArray? = null
+    // Deduplicate writes without retaining up to 4 MiB of serialized inventory.
+    private var lastDigest: ByteArray? = null
+
+    private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
 
     suspend fun read(): DeviceAppsSnapshot? = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -72,7 +76,7 @@ internal class DeviceAppsIndex(file: File) {
                     if (input.channel.size() > MAX_BYTES) return@withLock null
                     input.readBytes()
                 }
-                json.decodeFromString(DeviceAppsSnapshot.serializer(), bytes.decodeToString()).also { lastBytes = bytes }
+                json.decodeFromString(DeviceAppsSnapshot.serializer(), bytes.decodeToString()).also { lastDigest = digest(bytes) }
             } catch (_: IOException) {
                 null
             } catch (_: IllegalArgumentException) {
@@ -89,13 +93,14 @@ internal class DeviceAppsIndex(file: File) {
         val bytes = json.encodeToString(DeviceAppsSnapshot.serializer(), snapshot.copy(archives = archives)).encodeToByteArray()
         if (bytes.size > MAX_BYTES) return@withContext
         mutex.withLock {
-            if (lastBytes?.contentEquals(bytes) == true) return@withLock
+            val fingerprint = digest(bytes)
+            if (lastDigest?.contentEquals(fingerprint) == true) return@withLock
             try {
                 val stream = file.startWrite()
                 try {
                     stream.write(bytes)
                     file.finishWrite(stream)
-                    lastBytes = bytes
+                    lastDigest = fingerprint
                 } catch (failure: Exception) {
                     file.failWrite(stream)
                     throw failure
@@ -111,7 +116,7 @@ internal class DeviceAppsIndex(file: File) {
     suspend fun clear() = withContext(Dispatchers.IO) {
         mutex.withLock {
             runCatching { file.delete() }
-            lastBytes = null
+            lastDigest = null
         }
     }
 

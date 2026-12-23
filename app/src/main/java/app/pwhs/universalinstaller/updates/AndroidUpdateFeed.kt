@@ -3,6 +3,7 @@ package app.pwhs.universalinstaller.updates
 import android.content.Context
 import android.os.Build
 import app.pwhs.universalinstaller.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -84,6 +85,11 @@ internal class UpdateHttpClient(private val openConnection: () -> HttpURLConnect
                 408, 429, in 500..599 -> throw IOException("Update feed is temporarily unavailable (HTTP $code)")
                 else -> FeedResponse.Invalid
             }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: RuntimeException) {
+            // Platform policy and vendor network stacks can reject a request with an unchecked exception.
+            throw IOException("Update feed request was rejected", failure)
         } finally {
             request.disconnect()
         }

@@ -2,6 +2,7 @@ package app.pwhs.universalinstaller
 
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -26,7 +27,7 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -47,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.test.captureToImage
 import org.junit.Assert.assertTrue
 import app.pwhs.universalinstaller.presentation.product.*
 import org.junit.Assert.assertEquals
@@ -62,6 +62,11 @@ import kotlin.math.roundToInt
 
 class ProductTvTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    private fun confirmTvFileAccess() {
+        val label = if (Build.VERSION.SDK_INT >= 30) "Open app settings" else "Continue"
+        compose.onNodeWithText(label).assertIsDisplayed().assertIsFocused().performClick()
+    }
 
     @Test
     fun tvRecentDownloadCardsShareAvailableWidthAndSmallGaps() {
@@ -162,13 +167,28 @@ class ProductTvTest {
             state.value = ProductPage.Transfer(app.pwhs.universalinstaller.presentation.product.TransferFile("Notes.apk", "APK", 1024))
         }
         compose.onNodeWithText("Notes.apk").assertIsDisplayed()
+        compose.onNodeWithText("Select a TV to send your file.").assertDoesNotExist()
         compose.onNodeWithText("Send file").assertIsNotEnabled()
         val tv = TvPeer("Test TV", java.net.InetAddress.getByName("192.168.1.23"), "a".repeat(64))
         val secondTv = TvPeer("Second TV", java.net.InetAddress.getByName("192.168.1.24"), "b".repeat(64))
         compose.runOnIdle {
+            state.value = (state.value as ProductPage.Transfer).copy(wifi = TransferState(TransferPhase.Ready, listOf(tv)))
+        }
+        compose.onNodeWithText("Test TV").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Send file").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Select a TV to send your file.").assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = (state.value as ProductPage.Transfer).copy(wifi = TransferState(TransferPhase.Ready, listOf(tv, secondTv)))
+        }
+        compose.onNodeWithText("Test TV").assertIsNotSelected()
+        compose.onNodeWithText("Second TV").assertIsNotSelected()
+        compose.onNodeWithText("Send file").assertIsNotEnabled()
+        compose.onNodeWithText("Select a TV to send your file.").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {
             state.value = (state.value as ProductPage.Transfer).copy(
                 wifi = TransferState(TransferPhase.Ready, listOf(tv, secondTv), tv))
         }
+        compose.onNodeWithText("Select a TV to send your file.").assertDoesNotExist()
         val firstChoice = compose.onNodeWithText("Test TV").performScrollTo().assertIsSelected()
         val secondChoice = compose.onNodeWithText("Second TV").assertIsNotSelected()
         val firstBounds = firstChoice.fetchSemanticsNode().boundsInRoot
@@ -177,27 +197,53 @@ class ProductTvTest {
         assertTrue("TV choices should not overlap", firstBounds.right <= secondBounds.left)
         compose.onNodeWithText("Send file").performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(listOf(ProductAction.ChooseTransferFile, ProductAction.SendTransferFile), actions) }
+        compose.runOnIdle {
+            state.value = (state.value as ProductPage.Transfer).copy(
+                wifi = TransferState(TransferPhase.Pending, listOf(tv, secondTv), tv, name = "Notes.apk"))
+        }
+        compose.onNodeWithText("Notes.apk").assertExists()
+        compose.onNodeWithText("Test TV").performScrollTo().assertIsSelected().assertIsNotEnabled()
+        compose.onNodeWithText("Change").assertIsNotEnabled()
+        compose.onNodeWithText("Send file").assertDoesNotExist()
+        val cancel = compose.onNodeWithText("Cancel").performScrollTo().assertIsEnabled()
+        val waiting = compose.onNodeWithText("Waiting for TV approval…").performScrollTo().assertIsDisplayed()
+        assertTrue(waiting.fetchSemanticsNode().boundsInRoot.top >= cancel.fetchSemanticsNode().boundsInRoot.bottom)
+        cancel.performClick()
+        compose.runOnIdle {
+            assertEquals(ProductAction.ResetTransfer, actions.last())
+            state.value = (state.value as ProductPage.Transfer).copy(
+                wifi = TransferState(TransferPhase.Ready, listOf(tv, secondTv), tv))
+        }
+        compose.onNodeWithText("Send file").performScrollTo().assertIsEnabled()
+        compose.runOnIdle {
+            state.value = (state.value as ProductPage.Transfer).copy(
+                wifi = TransferState(TransferPhase.Declined, listOf(tv, secondTv), tv, name = "Notes.apk"))
+        }
+        compose.onNodeWithText("Notes.apk").assertExists()
+        compose.onNodeWithText("Test TV").performScrollTo().assertIsSelected()
+        val retry = compose.onNodeWithText("Try again").performScrollTo().assertIsEnabled()
+        val declined = compose.onNodeWithText("Transfer declined or timed out").performScrollTo().assertIsDisplayed()
+        assertTrue(declined.fetchSemanticsNode().boundsInRoot.top >= retry.fetchSemanticsNode().boundsInRoot.bottom)
+        compose.runOnIdle {
+            state.value = (state.value as ProductPage.Transfer).copy(
+                wifi = TransferState(TransferPhase.Ready, listOf(tv, secondTv), tv))
+        }
         compose.onNodeWithText("Connect manually").performScrollTo().performClick()
         compose.onNodeWithText("42836").assertIsDisplayed()
         compose.onNodeWithText("TV code").assertDoesNotExist()
         compose.onNodeWithText("Connect").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithText("TV address").performTextReplacement("192.168.1.23")
         compose.onNodeWithText("Connect").performScrollTo().assertIsEnabled().performClick()
-        compose.onNodeWithText("Verify TV").assertIsDisplayed()
-        compose.onNodeWithText("Match TV code: AAAA AAAA AAAA").assertIsDisplayed()
-        compose.onNodeWithText("Confirm TV").performClick()
+        compose.onNodeWithText("Verify TV").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(ProductAction.SelectTv(tv), actions.last())
-            assertEquals(3, actions.size)
+            assertEquals(4, actions.size)
         }
         compose.onNodeWithText("Connect manually").performScrollTo().performClick()
         compose.onNodeWithText("TV address").performTextReplacement("192.168.1.25")
-        compose.onNodeWithText("Connect").performScrollTo().performClick()
-        compose.onNodeWithText("Verify TV").assertIsDisplayed()
-        compose.onNodeWithText("TV code").assertIsDisplayed()
-        compose.onNodeWithText("Confirm TV").assertIsNotEnabled()
-        compose.onNodeWithText("Cancel").performClick()
-        compose.runOnIdle { assertEquals(3, actions.size) }
+        compose.onNodeWithText("No TV found at this address.", substring = true).assertExists()
+        compose.onNodeWithText("Connect").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(4, actions.size) }
     }
 
     @Test
@@ -222,13 +268,37 @@ class ProductTvTest {
             }
         }
         compose.onNodeWithContentDescription("Receive").performClick()
-        compose.runOnIdle { state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Ready)) }
-        compose.onNodeWithText("Ready to receive").assertIsDisplayed()
+        val port = compose.onNodeWithText("Port  42836").assertIsDisplayed()
+        val initialPortY = port.fetchSemanticsNode().boundsInRoot.center.y
+        compose.runOnIdle { state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Ready,
+            address = "192.168.1.23")) }
+        assertEquals(initialPortY, port.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        compose.onNodeWithText("TV code", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Connection details").assertDoesNotExist()
+        val readyHeading = compose.onNodeWithText("Ready to receive").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val header = compose.onAllNodesWithText("Receive").fetchSemanticsNodes().maxBy { it.boundsInRoot.width }.boundsInRoot
+        assertTrue("Ready to receive should start close to the page header",
+            readyHeading.top - header.bottom <= with(compose.density) { 110.dp.toPx() })
         compose.onNodeWithText("On your phone, open PureApps and choose Send to TV.").assertIsDisplayed()
         compose.onNodeWithText("Available").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for your file…").assertIsDisplayed()
+        compose.onNodeWithText("Refresh receiver").assertDoesNotExist()
         compose.runOnIdle { state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Pending,
             name = "Notes.apk", sender = "Test phone", bytes = 1024)) }
         compose.onNodeWithText("Review and install").assertDoesNotExist()
+        compose.onNodeWithText("Decline").assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.runOnIdle {
+            assertEquals(ProductAction.AnswerTransfer(false), actions.last())
+            state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Starting))
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Ready)) }
+        compose.onNodeWithContentDescription("Receiver status").assertIsFocused()
+        compose.onNodeWithContentDescription("Receive").assertIsNotFocused()
+        compose.onNodeWithText("Home").assertDoesNotExist()
+        compose.runOnIdle { state.value = ProductPage.Transfer(wifi = TransferState(TransferPhase.Pending,
+            name = "Notes.apk", sender = "Test phone", bytes = 1024)) }
         compose.onNodeWithText("Accept file").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(ProductAction.AnswerTransfer(true), actions.last())
@@ -400,7 +470,18 @@ class ProductTvTest {
         button.assertIsFocused()
         remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
         button.assertIsFocused()
+        val previousActions = actions.toList()
         button.performClick()
+        compose.runOnIdle { assertEquals(previousActions, actions) }
+        if (Build.VERSION.SDK_INT >= 30) {
+            compose.onNodeWithText("Scroll down and open Permissions").assertIsDisplayed()
+            compose.onNodeWithText("Select Files and media").assertIsDisplayed()
+            compose.onNodeWithText("Choose Allow all the time").assertIsDisplayed()
+        }
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { assertEquals(previousActions, actions) }
+        button.assertIsFocused().performClick()
+        confirmTvFileAccess()
         compose.runOnIdle { assertEquals(ProductAction.RequestDeviceAccess, actions.last()) }
         compose.runOnIdle { state.value = ProductPage.Picker(PickerFolderState("Download"), sharedStorage = true) }
         compose.onNodeWithText("Files access").assertDoesNotExist()
@@ -435,10 +516,11 @@ class ProductTvTest {
         val version = compose.onNodeWithText("Version 1.3.5").fetchSemanticsNode().boundsInRoot
         val update = compose.onNodeWithText("Check for updates").fetchSemanticsNode().boundsInRoot
         assertTrue("About needs more space above Check for updates", update.top - version.bottom >= with(compose.density) { 14.dp.toPx() })
-        val scroll = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange), useUnmergedTree = true)
-            .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
-        assertEquals("All Settings cards should fit vertically on TV", 0f, scroll.maxValue(), 1f)
-        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val scrolls = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
+            useUnmergedTree = true).fetchSemanticsNodes().map { it.config[SemanticsProperties.VerticalScrollAxisRange] }
+        assertEquals("Settings columns should scroll independently when needed", 2, scrolls.size)
+        scrolls.forEach { assertEquals("All Settings cards should fit vertically on TV", 0f, it.maxValue(), 1f) }
+        val pixels = compose.onRoot().captureOnDevice().toPixelMap()
         fun dividerBelow(label: String): Boolean {
             val row = compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot
             val x = row.center.x.roundToInt()
@@ -450,6 +532,16 @@ class ProductTvTest {
         assertTrue("Keep the divider before Terms of Service", dividerBelow("Privacy policy"))
         assertTrue("Remove the trailing divider after Help", !dividerBelow("Help"))
         assertTrue("Remove the trailing divider after Terms of Service", !dividerBelow("Terms of Service"))
+        val appearance = compose.onNodeWithText("Appearance").fetchSemanticsNode().boundsInRoot
+        val about = compose.onNodeWithText("About").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("Check for updates").performSemanticsAction(SemanticsActions.RequestFocus)
+        val remote = InstrumentationRegistry.getInstrumentation()
+        for (label in listOf("Open-source licenses", "App data on this device", "Privacy policy", "Terms of Service")) {
+            remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            compose.onNodeWithText(label).assertIsFocused()
+            assertEquals(appearance, compose.onNodeWithText("Appearance").fetchSemanticsNode().boundsInRoot)
+            assertEquals(about, compose.onNodeWithText("About").fetchSemanticsNode().boundsInRoot)
+        }
     }
 
     @Test
@@ -505,7 +597,7 @@ class ProductTvTest {
             button.assertIsFocused()
             val bounds = button.fetchSemanticsNode().boundsInRoot
             val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
-            val pixels = compose.onRoot().captureToImage().toPixelMap()
+            val pixels = compose.onRoot().captureOnDevice().toPixelMap()
             val x = (bounds.center.x - root.left).roundToInt()
             val y = (bounds.top - root.top).roundToInt()
             val inside = with(compose.density) { 1.dp.roundToPx() }
@@ -544,8 +636,8 @@ class ProductTvTest {
             val activeTab = compose.onNodeWithText(active).assertIsSelected().assertIsNotFocused()
             val inactiveTab = compose.onNodeWithText(inactive).assertIsNotSelected().assertIsNotFocused()
             val inset = with(compose.density) { 4.dp.roundToPx() }
-            val selectedPixels = activeTab.captureToImage().toPixelMap()
-            val inactivePixels = inactiveTab.captureToImage().toPixelMap()
+            val selectedPixels = activeTab.captureOnDevice().toPixelMap()
+            val inactivePixels = inactiveTab.captureOnDevice().toPixelMap()
             assertEquals("$active remains highlighted", activeFill, selectedPixels[selectedPixels.width / 2, inset].toArgb())
             assertTrue("$inactive has no active background", activeFill != inactivePixels[inactivePixels.width / 2, inset].toArgb())
         }
@@ -599,7 +691,10 @@ class ProductTvTest {
         val matching = system.copy(id = "other", name = "Notes.xapk", format = "XAPK", systemApp = false, selectedAtMillis = 3L)
         val old = system.copy(id = "old", name = "Old Component.apk", versionCode = 1, selectedAtMillis = 2L)
         val fresh = system.copy(id = "fresh", name = "Fresh.apk", systemApp = false, installedVersionCode = null, selectedAtMillis = 1L)
-        val state = mutableStateOf<ProductPage>(ProductPage.Files(listOf(system, matching, old, fresh), tab = ProductTab.Apks))
+        val completeFiles = listOf(system, matching, old, fresh).map { it.copy(addedAtMillis = it.selectedAtMillis) }
+        val partialFiles = completeFiles.map { it.copy(packageName = null, versionCode = null, installedVersionCode = null, systemApp = false) }
+        val state = mutableStateOf<ProductPage>(ProductPage.Files(emptyList(),
+            deviceAccess = DeviceAccess.Loading, initialScanInProgress = true, tab = ProductTab.Apks))
         compose.runOnUiThread {
             compose.activity.setContent {
                 val tv = Configuration(LocalConfiguration.current).apply {
@@ -610,9 +705,22 @@ class ProductTvTest {
                 }
             }
         }
+        compose.onNodeWithContentDescription("Scanning for package files…").assertIsDisplayed()
+        compose.runOnIdle { state.value = (state.value as ProductPage.Files).copy(files = partialFiles) }
+        compose.onNodeWithContentDescription("Scanning for package files…").assertDoesNotExist()
+        compose.onNode(hasText(system.name) and androidx.compose.ui.test.hasClickAction()).assertIsDisplayed().assertIsFocused()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNode(hasText(matching.name) and androidx.compose.ui.test.hasClickAction()).assertIsFocused()
+        compose.onNodeWithText("Installed").assertDoesNotExist()
+        compose.onNodeWithText("Old version").assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = (state.value as ProductPage.Files).copy(files = completeFiles,
+                deviceAccess = DeviceAccess.Ready, initialScanInProgress = false)
+        }
+        compose.onNodeWithContentDescription("Scanning for package files…").assertDoesNotExist()
         compose.onNodeWithText("System").assertDoesNotExist()
         compose.onNode(hasText(system.name) and hasText("Installed")).assertIsDisplayed()
-        compose.onNode(hasText(matching.name) and hasText("Installed")).assertIsDisplayed()
+        compose.onNode(hasText(matching.name) and hasText("Installed")).assertIsDisplayed().assertIsFocused()
         compose.onNode(hasText(old.name) and hasText("Old version")).assertIsDisplayed()
         compose.onNode(hasText(fresh.name) and hasText("Installed")).assertDoesNotExist()
         compose.runOnIdle {
@@ -913,6 +1021,7 @@ class ProductTvTest {
             remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
             compose.waitForIdle()
             compose.onNodeWithText(label).assertIsFocused()
+            compose.onNodeWithText("Choose a file").assertDoesNotExist()
             compose.onNodeWithContentDescription("Library").assertIsNotFocused()
         }
     }
@@ -938,6 +1047,7 @@ class ProductTvTest {
         val fileAccess = compose.onNodeWithText("Allow file access")
         fileAccess.performSemanticsAction(SemanticsActions.RequestFocus)
         fileAccess.assertIsFocused().performClick()
+        confirmTvFileAccess()
         compose.runOnIdle {
             assertEquals(ProductAction.RequestDeviceAccess, actions.last())
             state.value = initial.copy(deviceAccess = DeviceAccess.Ready)
@@ -952,6 +1062,7 @@ class ProductTvTest {
         compose.runOnIdle { state.value = initial.copy(installAccessGranted = true) }
         fileAccess.performSemanticsAction(SemanticsActions.RequestFocus)
         fileAccess.performClick()
+        confirmTvFileAccess()
         compose.runOnIdle { state.value = initial.copy(deviceAccess = DeviceAccess.Ready, installAccessGranted = true) }
         compose.onNodeWithText("Show APKs").assertIsFocused()
     }
@@ -1022,7 +1133,7 @@ class ProductTvTest {
             }
         }
         fun focusedColors(label: String): Pair<Int, Int> {
-            val pixels = compose.onNodeWithText(label).assertIsFocused().captureToImage().toPixelMap()
+            val pixels = compose.onNodeWithText(label).assertIsFocused().captureOnDevice().toPixelMap()
             return pixels[pixels.width / 8, pixels.height / 2].toArgb() to pixels[pixels.width / 2, 1].toArgb()
         }
         val primaryColors = focusedColors("Select APK file")
@@ -1059,6 +1170,7 @@ class ProductTvTest {
         compose.onNodeWithText("Allow file access").assertIsFocused()
         compose.runOnIdle { assertEquals(ProductAction.SelectTab(ProductTab.Apks), actions.last()) }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        confirmTvFileAccess()
         compose.runOnIdle { assertEquals(ProductAction.RequestDeviceAccess, actions.last()) }
         compose.runOnIdle { state.value = (state.value as ProductPage.Files).copy(deviceAccess = DeviceAccess.Ready) }
         compose.onNodeWithContentDescription("Library").performSemanticsAction(SemanticsActions.RequestFocus)
@@ -1210,7 +1322,7 @@ class ProductTvTest {
             when (index) {
                 0 -> compose.onNodeWithText("Select APK file").assertIsFocused()
                 1 -> compose.onAllNodesWithText("Notes.apk")[0].assertIsFocused()
-                2 -> compose.onNodeWithText("Refresh receiver").assertIsFocused()
+                2 -> compose.onNodeWithContentDescription("Receiver status").assertIsFocused()
                 3 -> compose.onAllNodesWithText("Latest App")[0].assertIsFocused()
             }
             if (index < labels.lastIndex) {
@@ -1445,7 +1557,7 @@ class ProductTvTest {
         }
         fun scrollIndicatorVisible(): Boolean {
             val pixels = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
-                useUnmergedTree = true).captureToImage().toPixelMap()
+                useUnmergedTree = true).captureOnDevice().toPixelMap()
             val thumbInset = with(compose.density) { 5.5.dp.roundToPx() }
             val backgroundInset = with(compose.density) { 12.dp.roundToPx() }
             return (0 until pixels.height).count { y ->
@@ -1540,7 +1652,7 @@ class ProductTvTest {
             val bounds = question.fetchSemanticsNode().boundsInRoot
             assertTrue("Question focus outline needs room on the left", bounds.left >= cardBounds.left + inset)
             assertTrue("Question focus outline needs room on the right", bounds.right <= cardBounds.right - inset)
-            val pixels = question.captureToImage().toPixelMap()
+            val pixels = question.captureOnDevice().toPixelMap()
             val border = pixels[pixels.width / 2, 1].toArgb()
             assertEquals("Left focus border should be fully visible", border, pixels[1, pixels.height / 2].toArgb())
             assertEquals("Right focus border should be fully visible", border, pixels[pixels.width - 2, pixels.height / 2].toArgb())
@@ -1570,7 +1682,7 @@ class ProductTvTest {
                 val button = compose.onNodeWithContentDescription(label).assertIsDisplayed()
                 button.performSemanticsAction(SemanticsActions.RequestFocus)
                 button.assertIsFocused()
-                val pixels = button.captureToImage().toPixelMap()
+                val pixels = button.captureOnDevice().toPixelMap()
                 val inset = with(compose.density) { 4.dp.roundToPx() }
                 assertEquals("$label top", fill, pixels[pixels.width / 2, inset].toArgb())
                 assertEquals("$label bottom", fill, pixels[pixels.width / 2, pixels.height - inset - 1].toArgb())
@@ -1973,7 +2085,7 @@ class ProductTvTest {
         val done = compose.onNodeWithText("Done").assertIsDisplayed()
         done.performSemanticsAction(SemanticsActions.RequestFocus)
         done.assertIsFocused()
-        val pixels = done.captureToImage().toPixelMap()
+        val pixels = done.captureOnDevice().toPixelMap()
         val inset = with(compose.density) { 4.dp.roundToPx() }
         assertEquals(focusFill, pixels[pixels.width / 2, inset].toArgb())
         assertEquals(focusFill, pixels[pixels.width / 2, pixels.height - inset - 1].toArgb())
@@ -2003,7 +2115,7 @@ class ProductTvTest {
         compose.onNodeWithText("base.apk", substring = true).performClick()
         compose.onNodeWithText("Copy path").assertDoesNotExist()
         val done = compose.onNodeWithText("Done").assertIsDisplayed().assertIsFocused()
-        val pixels = done.captureToImage().toPixelMap()
+        val pixels = done.captureOnDevice().toPixelMap()
         val inset = with(compose.density) { 4.dp.roundToPx() }
         assertEquals("Done focus fill reaches the top", focusFill, pixels[pixels.width / 2, inset].toArgb())
         assertEquals("Done focus fill reaches the bottom", focusFill, pixels[pixels.width / 2, pixels.height - inset - 1].toArgb())
@@ -2091,8 +2203,98 @@ class ProductTvTest {
         compose.runOnIdle { assertEquals(listOf(ProductAction.Install), actions) }
     }
 
+    // Capture the displayed frame. Software View.draw misses RenderThread animation
+    // on API 24 and 25, where window PixelCopy is also unavailable.
+    private fun spinnerSampler(): () -> IntArray {
+        val bounds = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
+            androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate), useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val decor = compose.activity.window.decorView
+        val origin = IntArray(2)
+        compose.runOnIdle { decor.getLocationOnScreen(origin) }
+        return {
+            val frame = checkNotNull(automation.takeScreenshot())
+            val width = bounds.width.roundToInt()
+            val height = bounds.height.roundToInt()
+            IntArray(width * height).also {
+                frame.getPixels(it, 0, width, origin[0] + bounds.left.roundToInt(),
+                    origin[1] + bounds.top.roundToInt(), width, height)
+                frame.recycle()
+            }
+        }
+    }
+
+    @Test
+    fun tvInstallingSpinnerMovesWhileMainThreadIsBusy() {
+        val review = ProductReview("Notes", "Notes.apkm", "com.example.notes", "APKM", 1000L)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(ProductPage.Progress(review.appLabel, ProductPhase.Installing, review = review), {})
+                    }
+                }
+            }
+        }
+        val pixels = spinnerSampler()
+        val decor = compose.activity.window.decorView
+        val blocked = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        android.os.SystemClock.sleep(350)
+        decor.post {
+            blocked.countDown()
+            if (!release.await(3, java.util.concurrent.TimeUnit.SECONDS)) release.countDown()
+        }
+        try {
+            assertTrue(blocked.await(1, java.util.concurrent.TimeUnit.SECONDS))
+            android.os.SystemClock.sleep(100)
+            val before = pixels()
+            android.os.SystemClock.sleep(220)
+            assertTrue("Installing spinner froze during main-thread work", !before.contentEquals(pixels()))
+            assertTrue("Test must sample while the main thread is busy", release.count == 1L)
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun tvApkmConfirmationSpinnerMovesWhileComposeClockIsPaused() {
+        val review = ProductReview("Notes", "Notes.apkm", "com.example.notes", "APKM", 1000L)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = false) {
+                        ProductScreen(ProductPage.Progress(review.appLabel, ProductPhase.AwaitingConfirmation,
+                            review = review), {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Installing").assertIsNotEnabled()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.mainClock.advanceTimeBy(64)
+            val pixels = spinnerSampler()
+            android.os.SystemClock.sleep(350)
+            val before = pixels()
+            compose.waitUntil(timeoutMillis = 2_000) {
+                !before.contentEquals(pixels())
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
     @Test
     fun tvPackageReviewFocusesInstallWhenAvailable() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         val review = ProductReview("Notes", "Notes.apk", "com.example.notes", "APK", 1000L)
         val state = mutableStateOf<ProductPage>(ProductPage.Review(review, inspecting = true))
         compose.runOnUiThread {
@@ -2387,7 +2589,7 @@ class ProductTvTest {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.waitForIdle()
         compose.onAllNodesWithText("Preview App 2")[0].assertIsFocused()
-        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val pixels = compose.onRoot().captureOnDevice().toPixelMap()
         fun dividerIsVisible(index: Int): Boolean {
             val row = compose.onAllNodesWithText("Preview App $index")[0].fetchSemanticsNode().boundsInRoot
             val x = (row.right - with(compose.density) { 20.dp.toPx() }).toInt()
@@ -2398,6 +2600,65 @@ class ProductTvTest {
         assertTrue("Divider above selected app must be hidden", !dividerIsVisible(1))
         assertTrue("Divider below selected app must be hidden", !dividerIsVisible(2))
         assertTrue("Other app dividers should stay visible", dividerIsVisible(3))
+    }
+
+    @Test
+    fun tvReturnFromApkDetailsRestoresSelectionWhileScanRestarts() {
+        val remote = InstrumentationRegistry.getInstrumentation()
+        remote.setInTouchMode(false)
+        val first = ProductFile("first", "First.apk", "APK", 1000L, 2L, addedAtMillis = 2L)
+        val second = ProductFile("second", "Second.apkm", "APKM", 1000L, 1L, addedAtMillis = 1L)
+        val library = ProductPage.Files(listOf(first, second), deviceAccess = DeviceAccess.Loading,
+            initialScanInProgress = true, tab = ProductTab.Apks)
+        val review = ProductReview("Second", second.name, "com.example.second", "APKM", 1000L)
+        val state = mutableStateOf<ProductPage>(library)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val tv = Configuration(LocalConfiguration.current).apply {
+                    uiMode = Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_NO
+                }
+                CompositionLocalProvider(LocalConfiguration provides tv) {
+                    PureAppsTheme(darkTheme = true) {
+                        ProductScreen(state.value, onAction = { action ->
+                            when (action) {
+                                ProductAction.OpenFile(second.id) -> state.value = ProductPage.Review(review,
+                                    inspecting = true, unpackingBundle = true)
+                                ProductAction.Back -> state.value = library.copy(files = emptyList())
+                                else -> Unit
+                            }
+                        })
+                    }
+                }
+            }
+        }
+        val sidebar = compose.onNodeWithContentDescription("Library")
+        val width = sidebar.fetchSemanticsNode().boundsInRoot.width
+        val selectedApk = compose.onNode(hasText(second.name) and androidx.compose.ui.test.hasClickAction())
+        selectedApk.performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        selectedApk.assertIsFocused()
+        remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("App details").assertIsDisplayed()
+        assertEquals(width, sidebar.fetchSemanticsNode().boundsInRoot.width, 2f)
+        compose.runOnIdle { state.value = ProductPage.Review(review) }
+        compose.onNodeWithText("Install").assertIsFocused()
+        compose.onNodeWithContentDescription("Back").performClick()
+        sidebar.assertIsNotFocused()
+        compose.runOnIdle { state.value = library.copy(files = listOf(first)) }
+        sidebar.assertIsNotFocused()
+        compose.runOnIdle { state.value = library }
+        compose.onNode(hasText(second.name) and androidx.compose.ui.test.hasClickAction()).assertIsFocused()
+        compose.runOnIdle { state.value = library.copy(deviceAccess = DeviceAccess.Ready, initialScanInProgress = false) }
+        compose.onNode(hasText(second.name) and androidx.compose.ui.test.hasClickAction()).assertIsFocused()
+        assertEquals(width, sidebar.fetchSemanticsNode().boundsInRoot.width, 2f)
+
+        // The clicked row must be remembered even if focus was on a different row.
+        compose.onNode(hasText(first.name) and androidx.compose.ui.test.hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNode(hasText(second.name) and androidx.compose.ui.test.hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.runOnIdle { state.value = library }
+        compose.onNode(hasText(second.name) and androidx.compose.ui.test.hasClickAction()).assertIsFocused()
     }
 
     @Test

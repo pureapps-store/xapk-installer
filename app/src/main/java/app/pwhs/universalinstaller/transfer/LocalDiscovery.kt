@@ -11,8 +11,36 @@ import java.io.Closeable
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.util.ArrayDeque
+import kotlin.io.encoding.Base64
 
 private const val SERVICE = "_pureapps-tv._tcp."
+// API 22 drops TXT records on resolve. Preserve the complete SHA-256 pin in the
+// 63-byte DNS label too. Newer devices still use TXT for the full TV name.
+private const val PIN_SEPARATOR = "~pa~"
+private val pinEncoding = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+private val pinPattern = Regex("[a-f0-9]{64}")
+
+internal fun discoveryLabel(name: String, pin: String): String {
+    require(pinPattern.matches(pin))
+    var prefix = name.take(16).dropLastWhile(Char::isHighSurrogate)
+    while (prefix.toByteArray().size > 16) prefix = prefix.dropLast(1).dropLastWhile(Char::isHighSurrogate)
+    return prefix + PIN_SEPARATOR + pinEncoding.encode(pin.hexToByteArray())
+}
+
+internal fun discoveryPin(name: String, txt: String?): String? {
+    if (txt != null && !pinPattern.matches(txt)) return null
+    if (PIN_SEPARATOR !in name) return txt
+    val encoded = name.substringAfterLast(PIN_SEPARATOR)
+    if (encoded.length != 43) return null
+    val bytes = try {
+        pinEncoding.decode(encoded)
+    } catch (_: IllegalArgumentException) {
+        return null
+    }
+    if (bytes.size != 32 || pinEncoding.encode(bytes) != encoded) return null
+    return bytes.toHexString().takeIf { txt == null || it == txt }
+}
+
 internal val deviceLabel get() = safeDisplayFileName(Build.MODEL)?.take(42) ?: "Android"
 // Only addresses on the same connected Wi-Fi or Ethernet link qualify. Do not use a VPN
 // or cellular private address just because its address is in the RFC 1918 range.
@@ -36,7 +64,7 @@ internal fun lanAddress(peer: InetAddress? = null): InetAddress? {
 
 /** Resolve one service at a time for Android versions with a single outstanding resolve slot. */
 internal class LocalDiscovery(context: Context) : Closeable {
-    private val nsd = context.getSystemService(NsdManager::class.java)
+    private val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val pending = ArrayDeque<NsdServiceInfo>()
     private val present = mutableMapOf<String, NsdServiceInfo>()
     private var resolving = false
@@ -46,7 +74,8 @@ internal class LocalDiscovery(context: Context) : Closeable {
     fun advertise(pin: String, status: (Boolean) -> Unit) {
         val info = NsdServiceInfo().apply {
             serviceType = SERVICE
-            serviceName = deviceLabel
+            serviceName = discoveryLabel(deviceLabel, pin)
+            setAttribute("label", deviceLabel)
             port = TV_PORT
             setAttribute("pin", pin)
         }
@@ -69,13 +98,14 @@ internal class LocalDiscovery(context: Context) : Closeable {
             resolving = true
             val listener = object : NsdManager.ResolveListener {
                 override fun onServiceResolved(info: NsdServiceInfo) {
-                    val pin = info.attributes["pin"]?.decodeToString().orEmpty()
+                    val pin = discoveryPin(info.serviceName, info.attributes["pin"]?.decodeToString())
                     val host = info.host
                     if (!closed && present[next.serviceName] === next && info.port == TV_PORT &&
                         host != null && (host.isSiteLocalAddress || host.isLinkLocalAddress ||
                             (host.address.size == 16 && host.address[0].toInt() and 254 == 252)) &&
-                        pin.matches(Regex("[a-f0-9]{64}"))) {
-                        update(next.serviceName, TvPeer(safeDisplayFileName(info.serviceName) ?: "TV", host, pin))
+                        pin != null) {
+                        val label = info.attributes["label"]?.decodeToString() ?: info.serviceName.substringBeforeLast(PIN_SEPARATOR)
+                        update(next.serviceName, TvPeer(safeDisplayFileName(label)?.take(42) ?: "TV", host, pin))
                     }
                     resolving = false
                     resolveNext()

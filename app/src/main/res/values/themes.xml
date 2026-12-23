@@ -3,7 +3,6 @@
     <color name="product_starting_background">#FAFAF7</color>
     <style name="Theme.PureAppsInstaller" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/product_starting_background</item>
-        <item name="android:windowLightStatusBar">true</item>
         <item name="android:colorAccent">#216443</item>
     </style>
     <style name="Theme.PureAppsInstaller.Starting" parent="Theme.PureAppsInstaller">

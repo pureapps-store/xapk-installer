@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.pm.PackageManager
+import android.os.Build
+import app.pwhs.core.install.isTelevisionDevice
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -47,6 +49,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -66,6 +73,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.pwhs.universalinstaller.R
 import app.pwhs.universalinstaller.transfer.TV_PORT
 import app.pwhs.universalinstaller.transfer.TransferState
@@ -82,7 +91,7 @@ import kotlinx.coroutines.withContext
 internal fun Configuration.isTvMode() = uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
 
 internal fun Context.productLaunchIntent(packageName: String): Intent? =
-    if (resources.configuration.isTvMode()) {
+    if (isTelevisionDevice()) {
         packageManager.getLeanbackLaunchIntentForPackage(packageName) ?: packageManager.getLaunchIntentForPackage(packageName)
     } else packageManager.getLaunchIntentForPackage(packageName)
 
@@ -135,7 +144,17 @@ internal fun ProductTvScreen(
 ) {
     val pageKey = page.tvFocusKey()
     var showExitConfirmation by rememberSaveable(pageKey) { mutableStateOf(false) }
+    var showFileAccessInstructions by rememberSaveable(pageKey) { mutableStateOf(false) }
     BackHandler(enabled = page.isTopLevel) { showExitConfirmation = true }
+    if (showFileAccessInstructions) {
+        TvFileAccessDialog(
+            onDismiss = { showFileAccessInstructions = false },
+            onConfirm = {
+                showFileAccessInstructions = false
+                onAction(ProductAction.RequestDeviceAccess)
+            },
+        )
+    }
     val savedFocus = remember { mutableMapOf<String, String>() }
     val memory = remember(pageKey) { TvReturnFocus(savedFocus.remove(pageKey)) }
     val pageStates = rememberSaveableStateHolder()
@@ -149,9 +168,15 @@ internal fun ProductTvScreen(
             is ProductAction.SelectTab -> page is ProductPage.Home
             else -> false
         }
-        if (opensPage) memory.focused?.let { savedFocus[pageKey] = it }
+        if (opensPage) {
+            val sourceFocus = if (page is ProductPage.Files && action is ProductAction.OpenFile) {
+                "library-file/${action.id}"
+            } else memory.focused
+            sourceFocus?.let { savedFocus[pageKey] = it }
+        }
         if (page is ProductPage.Files && action is ProductAction.SelectTab && action.tab != page.tab) pageStates.removeState(pageKey)
-        onAction(action)
+        if (action == ProductAction.RequestDeviceAccess) showFileAccessInstructions = true
+        else onAction(action)
     }
     val supported = page is ProductPage.Home || page is ProductPage.Files || page is ProductPage.History ||
         page is ProductPage.Settings || page is ProductPage.Review || page is ProductPage.Transfer ||
@@ -315,6 +340,53 @@ internal fun ProductTvScreen(
 }
 
 @Composable
+private fun TvFileAccessDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    val confirmFocus = remember { FocusRequester() }
+    val settingsAccess = Build.VERSION.SDK_INT >= 30
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp), contentAlignment = Alignment.Center) {
+            Surface(
+                Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(max = maxHeight),
+                color = MaterialTheme.colorScheme.surface,
+                shape = MaterialTheme.shapes.large,
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(painterResource(R.drawable.library_folder), null, Modifier.size(38.dp), tint = tvFocus())
+                        Text(stringResource(R.string.device_access_grant), style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold)
+                    }
+                    Text(stringResource(if (settingsAccess) R.string.tv_file_access_intro else R.string.tv_file_access_legacy_intro),
+                        style = MaterialTheme.typography.bodyLarge)
+                    if (settingsAccess) {
+                        val steps = listOf(R.string.tv_file_access_step_permissions,
+                            R.string.tv_file_access_step_media, R.string.tv_file_access_step_allow)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            steps.forEachIndexed { index, step ->
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Box(Modifier.size(28.dp).border(1.5.dp, tvFocus(), CircleShape), contentAlignment = Alignment.Center) {
+                                        Text((index + 1).toString(), fontWeight = FontWeight.Bold, color = tvFocus())
+                                    }
+                                    Text(stringResource(step), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                        Text(stringResource(R.string.tv_file_access_return), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TvButton(R.string.product_cancel, Modifier.weight(1f), onClick = onDismiss)
+                        TvButton(if (settingsAccess) R.string.tv_file_access_open_settings else R.string.tv_file_access_continue,
+                            Modifier.weight(1f).focusRequester(confirmFocus), filled = true, onClick = onConfirm)
+                    }
+                    LaunchedEffect(Unit) { confirmFocus.requestFocus() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TvExitConfirmation(onDismiss: () -> Unit, onExit: () -> Unit) {
     val cancelFocus = remember { FocusRequester() }
     AlertDialog(
@@ -456,17 +528,20 @@ private fun TvReceive(wifi: TransferState, entryFocus: FocusRequester, onAction:
     val phase = wifi.phase
     val reset = { onAction(ProductAction.ResetTransfer) }
     val idle = phase == TransferPhase.Ready || phase == TransferPhase.Starting
-    val code = wifi.code.uppercase().chunked(4).joinToString(" ")
     val entry = Modifier.focusRequester(entryFocus)
+    var restoreReceiverFocus by remember { mutableStateOf(false) }
     LaunchedEffect(phase) {
-        if (!idle) entryFocus.requestFocus()
+        // Decline removes the focused button. Hand focus to the waiting row once,
+        // without stealing focus from the sidebar during initial discovery.
+        if (!idle || restoreReceiverFocus) entryFocus.requestFocus()
+        restoreReceiverFocus = false
     }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TvHeader(R.string.product_receive)
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = if (idle) Alignment.TopCenter else Alignment.Center) {
             if (idle) {
-                Row(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.Top) {
                     val colors = MaterialTheme.colorScheme
                     val available = phase == TransferPhase.Ready && !wifi.discoveryFailed
                     Column(Modifier.weight(1.08f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -479,7 +554,16 @@ private fun TvReceive(wifi: TransferState, entryFocus: FocusRequester, onAction:
                         if (wifi.discoveryFailed) {
                             Text(stringResource(R.string.wifi_unavailable), style = MaterialTheme.typography.bodyMedium)
                         }
-                        TvButton(R.string.wifi_receiver_refresh, entry.fillMaxWidth(), onClick = reset)
+                        val receiverStatus = stringResource(R.string.wifi_receiver_status)
+                        Row(entry.fillMaxWidth().heightIn(min = 50.dp)
+                            .semantics { contentDescription = receiverStatus }.focusable(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            ProductAnimatedSpinner(size = 24.dp, color = tvFocus())
+                            Text(stringResource(if (phase == TransferPhase.Starting)
+                                R.string.wifi_preparing_receiver else R.string.wifi_waiting),
+                                style = MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant)
+                        }
                     }
                     Surface(Modifier.weight(1f), shape = tvShape,
                         color = colors.primaryContainer.copy(alpha = .42f),
@@ -493,19 +577,25 @@ private fun TvReceive(wifi: TransferState, entryFocus: FocusRequester, onAction:
                                 textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (available) Box(Modifier.size(10.dp).background(tvFocus(), CircleShape))
-                                else if (!wifi.discoveryFailed) ProductAnimatedSpinner(size = 18.dp)
+                                Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                                    if (available) Box(Modifier.size(10.dp).background(tvFocus(), CircleShape))
+                                    else if (!wifi.discoveryFailed) ProductAnimatedSpinner(size = 18.dp)
+                                }
                                 Text(stringResource(if (available) R.string.wifi_available
                                     else if (wifi.discoveryFailed) R.string.wifi_manual
                                     else R.string.wifi_connecting),
-                                    style = MaterialTheme.typography.titleMedium)
+                                    style = MaterialTheme.typography.titleMedium, maxLines = 1)
                             }
-                            if (code.isNotEmpty()) Text(stringResource(R.string.wifi_code) + "  " + code,
-                                color = tvFocus(), style = MaterialTheme.typography.bodyMedium)
-                            if (wifi.address.isNotEmpty()) Text(
-                                stringResource(R.string.wifi_address) + "  " + wifi.address + "  ·  " +
-                                    stringResource(R.string.wifi_port) + "  " + TV_PORT,
-                                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                            // Reserve the same space before and after discovery provides the address.
+                            Column(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+                                Text(stringResource(R.string.wifi_address) + "  " + wifi.address.ifBlank { "—" },
+                                    style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                Text(stringResource(R.string.wifi_port) + "  " + TV_PORT,
+                                    style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -524,10 +614,12 @@ private fun TvReceive(wifi: TransferState, entryFocus: FocusRequester, onAction:
                     }
                     when (phase) {
                         TransferPhase.Pending -> {
-                            Text(stringResource(R.string.wifi_code) + "  " + code, color = tvFocus())
                             Text(stringResource(R.string.wifi_approval))
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                TvButton(R.string.wifi_decline, entry.weight(1f)) { onAction(ProductAction.AnswerTransfer(false)) }
+                                TvButton(R.string.wifi_decline, entry.weight(1f)) {
+                                    restoreReceiverFocus = true
+                                    onAction(ProductAction.AnswerTransfer(false))
+                                }
                                 TvButton(R.string.wifi_accept, Modifier.weight(1f), filled = true) { onAction(ProductAction.AnswerTransfer(true)) }
                             }
                         }
@@ -548,6 +640,7 @@ private fun TvReceive(wifi: TransferState, entryFocus: FocusRequester, onAction:
             }
         }
     }
+
 }
 
 @Composable
@@ -590,7 +683,7 @@ private fun TvHome(page: ProductPage.Home, width: Dp, sidebarFocused: Boolean,
                 TvCard(Modifier.width(right)) {
                     TvHeading(stringResource(R.string.home_storage))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (page.storage.hasDeviceScan) TvStorage(R.string.home_installer_downloads, page.storage.installers,
+                        if (page.storage.hasDeviceScan || page.storage.installers != null) TvStorage(R.string.home_installer_downloads, page.storage.installers,
                             packageFileGlyph("APK"), Modifier.weight(1f), page.storage.needsDeviceAccess,
                             grantAccessModifier = Modifier.focusRequester(installerGrantFocus)) { onAction(ProductAction.SelectTab(ProductTab.Apks)) }
                         TvStorage(R.string.home_installed_files, page.storage.installed, R.drawable.library_apps, Modifier.weight(1f), false) {
@@ -611,7 +704,7 @@ private fun TvHome(page: ProductPage.Home, width: Dp, sidebarFocused: Boolean,
             Spacer(Modifier.height(6.dp))
             HorizontalDivider()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                TvHeading(stringResource(R.string.product_recents))
+                TvHeading(stringResource(if (page.storage.hasDeviceScan) R.string.product_recents else R.string.home_recent_selected_files))
                 if (page.recent.isNotEmpty()) {
                     TvTarget(Modifier.tvReturnFocus("home-view-all"), onClick = { onAction(ProductAction.SelectTab(ProductTab.Apks)) }) {
                         Text(stringResource(R.string.tv_view_all), color = MaterialTheme.colorScheme.primary)
@@ -693,11 +786,11 @@ private fun TvStorage(@StringRes title: Int, summary: StorageSummary?, @Drawable
 }
 
 @Composable
-private fun TvTool(icon: ImageVector, label: String, modifier: Modifier = Modifier, action: () -> Unit) {
-    ProductHeaderIconButton(onClick = action, modifier = modifier) { Icon(icon, label) }
+private fun TvTool(icon: ImageVector, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, action: () -> Unit) {
+    ProductHeaderIconButton(onClick = action, modifier = modifier, enabled = enabled) { Icon(icon, label) }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolean,
                       sidebarFocus: FocusRequester, permissionEntryFocus: FocusRequester,
@@ -726,8 +819,11 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
     var reviewReturnOffset by rememberSaveable(page.tab) { mutableIntStateOf(0) }
     var pendingListReset by remember(page.tab) { mutableStateOf<FileTypeFilter?>(null) }
     val installed = page.tab == ProductTab.Files
-    val files = remember(page.files, page.typeFilter, query, sortedBy, installed) {
-        val filtered = page.files.filter {
+    val waitingForArchives = !installed && page.showsLoadingIndicator && !page.canBrowseEarlyOnTv
+    val files = remember(page.files, page.typeFilter, query, sortedBy, installed, waitingForArchives) {
+        // A scan publishes filenames before their package and installed-version metadata is ready.
+        val readyFiles = if (waitingForArchives) emptyList() else page.files
+        val filtered = readyFiles.filter {
             (installed || page.typeFilter.format == null || it.format == page.typeFilter.format) &&
             (query.isBlank() || it.name.contains(query, true) || it.appsDisplayName.contains(query, true) || (!installed && it.format.contains(query, true)))
         }
@@ -766,7 +862,14 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
                 else normalBringIntoView.calculateScrollDistance(offset, size, containerSize)
         }
     }
-    val showSearch = searching && !page.showPermissionSetup
+    val showSearch = searching && !page.showPermissionSetup && !waitingForArchives
+    val waitingForReturningFile = !installed && returningFile != null && page.loading &&
+        files.none { it.id == returningFile }
+    LaunchedEffect(waitingForArchives, waitingForReturningFile, showSearch) {
+        if (!showSearch && (waitingForReturningFile || (waitingForArchives && !sidebarOwnsFocus))) {
+            permissionHeaderFocus.requestFocus()
+        }
+    }
     val focusSearchOnEntry = remember(page.tab, showSearch) { returningFile == null && !resetAfterUninstall && !sidebarOwnsFocus }
     LaunchedEffect(resetAfterUninstall, showSearch, query, files, page.loading, page.showPermissionSetup) {
         if (resetAfterUninstall) {
@@ -868,7 +971,14 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
             if (showSearch) {
                 PackageSearchHeader(search, AnalyticsScreen.FILES, requestFocus = focusSearchOnEntry,
                     labelResource = if (installed) R.string.library_search_by_name else R.string.picker_search,
-                    focusModifier = if (files.isEmpty()) Modifier.focusRequester(libraryEntryFocus) else Modifier,
+                    // Back can arrive before the keyboard publishes its first visible inset.
+                    focusModifier = Modifier.onPreInterceptKeyBeforeSoftKeyboard { event ->
+                        if (event.key != Key.Back || search.text.isNotBlank()) false
+                        else {
+                            if (event.type == KeyEventType.KeyUp) closeSearch()
+                            true
+                        }
+                    }.then(if (files.isEmpty()) Modifier.focusRequester(libraryEntryFocus) else Modifier),
                     onClose = ::closeSearch) {}
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -876,6 +986,7 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
                         val active = page.tab == tab
                         TvTarget(Modifier.widthIn(min = 72.dp).semantics { selected = active }
                             .then(if (tab == ProductTab.Apks) Modifier.focusRequester(permissionHeaderFocus) else Modifier)
+                            .then(if (active && waitingForArchives) Modifier.focusRequester(libraryEntryFocus) else Modifier)
                             .focusProperties { if (page.showPermissionSetup) down = permissionEntryFocus },
                             selected = active,
                             onClick = { if (!active) onAction(ProductAction.SelectTab(tab)) }) {
@@ -889,6 +1000,11 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
                     }
                 }
                 Spacer(Modifier.weight(1f))
+                if (page.manualFileSelection && !page.showPermissionSetup) {
+                    ProductHeaderIconButton(onClick = { onAction(ProductAction.ChooseFile) }, enabled = !page.loading) {
+                        Icon(painterResource(R.drawable.library_folder), stringResource(R.string.product_choose_file))
+                    }
+                }
                 ProductHeaderIconButton(
                     onClick = {
                         if (page.showPermissionSetup) permissionEntryFocus.requestFocus()
@@ -898,13 +1014,14 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
                         }
                     },
                     modifier = Modifier.focusRequester(searchButtonFocus)
-                        .then(if (files.isEmpty()) Modifier.focusRequester(libraryEntryFocus) else Modifier),
+                        .then(if (files.isEmpty() && !waitingForArchives) Modifier.focusRequester(libraryEntryFocus) else Modifier),
+                    enabled = !waitingForArchives,
                 ) {
                     Icon(Icons.Outlined.Search, stringResource(R.string.library_search))
                 }
-                TvTool(Icons.Outlined.Refresh, stringResource(R.string.device_access_refresh)) { onAction(ProductAction.RefreshDeviceFiles) }
+                TvTool(Icons.Outlined.Refresh, stringResource(R.string.device_access_refresh), enabled = !waitingForArchives) { onAction(ProductAction.RefreshDeviceFiles) }
                 Box {
-                    ProductHeaderIconButton(onClick = { menu = true }) {
+                    ProductHeaderIconButton(onClick = { menu = true }, enabled = !waitingForArchives) {
                         Icon(painterResource(R.drawable.library_sort), stringResource(R.string.library_sort_files))
                     }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
@@ -953,6 +1070,10 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
                     )
                 }
             }
+        } else if (waitingForArchives) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                AppsRefreshIndicator(Modifier, initialScan = page.initialScanInProgress)
+            }
         } else if (chosen == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {
@@ -967,6 +1088,15 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
                             textAlign = TextAlign.Center)
                     }
                     page.loading -> ProductAnimatedSpinner()
+                    page.manualFileSelection && query.isBlank() -> Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(stringResource(R.string.library_no_recent_files))
+                        TvButton(R.string.product_choose_file, Modifier.width(220.dp), filled = true) {
+                            onAction(ProductAction.ChooseFile)
+                        }
+                    }
                     else -> Text(stringResource(if (query.isNotBlank()) R.string.product_no_matching_files else if (installed) R.string.library_no_installed_apps else R.string.library_no_recent_files))
                 }
             }
@@ -978,10 +1108,12 @@ private fun TvLibrary(page: ProductPage.Files, width: Dp, sidebarFocused: Boolea
                         verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         itemsIndexed(files, key = { _, file -> file.id }) { index, file ->
                             // Enter from the sidebar at the first visible row. A newly opened Library starts at index zero.
-                            val entryIndex = listState.firstVisibleItemIndex.coerceAtMost(files.lastIndex)
+                            val atEntry by remember(listState, index, files.lastIndex) {
+                                derivedStateOf { index == listState.firstVisibleItemIndex.coerceAtMost(files.lastIndex) }
+                            }
                             TvTarget(Modifier.fillMaxWidth()
                                 .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
-                                .then(if (index == entryIndex) Modifier.focusRequester(libraryEntryFocus) else Modifier)
+                                .then(if (atEntry) Modifier.focusRequester(libraryEntryFocus) else Modifier)
                                 .tvReturnFocus("library-file/${file.id}"),
                                 selected = chosen.id == file.id, onFocus = {
                                     if (file.id != restoredFile) preserveRestoredViewport = false
@@ -1221,6 +1353,7 @@ private fun TvHistory(page: ProductPage.History, width: Dp, entryFocus: FocusReq
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TvSettings(page: ProductPage.Settings, width: Dp, sidebarFocus: FocusRequester,
                        onAction: (ProductAction) -> Unit,
@@ -1230,44 +1363,47 @@ private fun TvSettings(page: ProductPage.Settings, width: Dp, sidebarFocus: Focu
     val moveToUpdates = if (checkUpdates != null) Modifier.focusProperties { right = checkUpdatesFocus } else Modifier
     var localData by rememberSaveable { mutableStateOf(false) }
     if (localData) LocalAppDataDialog { localData = false }
+    // Only bring a focused setting into view when it is outside the visible area.
+    val settingsBringIntoView = remember { object : BringIntoViewSpec {} }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         TvHeader(R.string.product_settings)
-        Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(Modifier.width(width * .51f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TvHeading(stringResource(R.string.product_settings_appearance))
-                ThemeChoices(page.theme, systemChoiceModifier = Modifier.focusRequester(systemThemeFocus)) { onAction(ProductAction.SetTheme(it)) }
-                TvCard(Modifier.focusProperties { left = sidebarFocus }, verticalPadding = 14.dp, spacing = 6.dp) {
-                    Column {
-                        SettingsToggleRow(R.string.product_show_installed_apps, page.showInstalledApps) { onAction(ProductAction.SetShowInstalledApps(it)) }
-                        SettingsToggleRow(R.string.product_show_system_apps, page.showSystemApps, modifier = moveToUpdates) { onAction(ProductAction.SetShowSystemApps(it)) }
-                    }
-                    AnalyticsPreference()
-                }
-                TvHeading(stringResource(R.string.tv_help_feedback))
-                TvCard(Modifier.focusProperties { left = sidebarFocus }, verticalPadding = 14.dp, spacing = 6.dp) {
-                    TvSetting(R.string.product_settings_rate, modifier = moveToUpdates, action = onRate)
-                    TvSetting(R.string.product_help, dividerAfter = ProductLink.Support in page.links, modifier = moveToUpdates) { onAction(ProductAction.ShowHelp) }
-                    if (ProductLink.Support in page.links) TvSetting(R.string.product_support, dividerAfter = false) { onAction(ProductAction.OpenLink(ProductLink.Support)) }
-                }
-            }
-            Column(Modifier.width(width * .46f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TvHeading(stringResource(R.string.library_settings_about))
-                TvCard(Modifier.focusProperties { left = systemThemeFocus }, verticalPadding = 14.dp, spacing = 6.dp) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ProductMark(44.dp)
+        CompositionLocalProvider(LocalBringIntoViewSpec provides settingsBringIntoView) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.width(width * .51f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TvHeading(stringResource(R.string.product_settings_appearance))
+                    ThemeChoices(page.theme, systemChoiceModifier = Modifier.focusRequester(systemThemeFocus)) { onAction(ProductAction.SetTheme(it)) }
+                    TvCard(Modifier.focusProperties { left = sidebarFocus }, verticalPadding = 14.dp, spacing = 6.dp) {
                         Column {
-                            Text(stringResource(R.string.product_name), fontWeight = FontWeight.Bold)
-                            Text(stringResource(R.string.product_version, page.version), style = MaterialTheme.typography.bodySmall)
+                            SettingsToggleRow(R.string.product_show_installed_apps, page.showInstalledApps) { onAction(ProductAction.SetShowInstalledApps(it)) }
+                            SettingsToggleRow(R.string.product_show_system_apps, page.showSystemApps, modifier = moveToUpdates) { onAction(ProductAction.SetShowSystemApps(it)) }
                         }
                     }
-                    checkUpdates?.let {
-                        TvSetting(R.string.update_check, modifier = Modifier.padding(top = 8.dp).focusRequester(checkUpdatesFocus), action = it)
+                    TvHeading(stringResource(R.string.tv_help_feedback))
+                    TvCard(Modifier.focusProperties { left = sidebarFocus }, verticalPadding = 14.dp, spacing = 6.dp) {
+                        TvSetting(R.string.product_settings_rate, modifier = moveToUpdates, action = onRate)
+                        TvSetting(R.string.product_help, dividerAfter = ProductLink.Support in page.links, modifier = moveToUpdates) { onAction(ProductAction.ShowHelp) }
+                        if (ProductLink.Support in page.links) TvSetting(R.string.product_support, dividerAfter = false) { onAction(ProductAction.OpenLink(ProductLink.Support)) }
                     }
-                    TvSetting(R.string.product_open_source) { onAction(ProductAction.ShowLicenses) }
-                    TvSetting(R.string.local_privacy_heading) { localData = true }
-                    if (ProductLink.Privacy in page.links) TvSetting(R.string.product_privacy) { onAction(ProductAction.OpenLink(ProductLink.Privacy)) }
-                    TvSetting(R.string.product_terms, dividerAfter = ProductLink.Source in page.links) { onAction(ProductAction.ShowTerms) }
-                    if (ProductLink.Source in page.links) TvSetting(R.string.product_source, dividerAfter = false) { onAction(ProductAction.OpenLink(ProductLink.Source)) }
+                }
+                Column(Modifier.width(width * .46f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TvHeading(stringResource(R.string.library_settings_about))
+                    TvCard(Modifier.focusProperties { left = systemThemeFocus }, verticalPadding = 14.dp, spacing = 6.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ProductMark(44.dp)
+                            Column {
+                                Text(stringResource(R.string.product_name), fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.product_version, page.version), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        checkUpdates?.let {
+                            TvSetting(R.string.update_check, modifier = Modifier.padding(top = 8.dp).focusRequester(checkUpdatesFocus), action = it)
+                        }
+                        TvSetting(R.string.product_open_source) { onAction(ProductAction.ShowLicenses) }
+                        TvSetting(R.string.local_privacy_heading) { localData = true }
+                        if (ProductLink.Privacy in page.links) TvSetting(R.string.product_privacy) { onAction(ProductAction.OpenLink(ProductLink.Privacy)) }
+                        TvSetting(R.string.product_terms, dividerAfter = ProductLink.Source in page.links) { onAction(ProductAction.ShowTerms) }
+                        if (ProductLink.Source in page.links) TvSetting(R.string.product_source, dividerAfter = false) { onAction(ProductAction.OpenLink(ProductLink.Source)) }
+                    }
                 }
             }
         }

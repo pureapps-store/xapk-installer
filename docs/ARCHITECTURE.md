@@ -1,6 +1,6 @@
 # Architecture
 
-The product keeps Universal Installer's `:app` and `:core` separation, pinned platform toolchain, upstream adaptive layout primitives and Ackpine system-session backend. The public product contains one launcher and no TV, Wear or remote update modules.
+The product keeps Universal Installer's `:app` and `:core` separation, pinned platform toolchain, upstream adaptive layout primitives and Ackpine system-session backend. The public product is one application with a phone and tablet interface and an Android TV interface behind the same activity. It has no Wear module.
 
 ## Install and file flow
 

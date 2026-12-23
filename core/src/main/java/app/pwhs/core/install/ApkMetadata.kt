@@ -2,6 +2,7 @@ package app.pwhs.core.install
 
 import com.android.apksig.internal.apk.AndroidBinXmlParser
 import java.nio.ByteBuffer
+import java.util.Locale
 
 internal const val APK_MANIFEST = "AndroidManifest.xml"
 internal const val MANIFEST_BYTES = 2 * 1024 * 1024
@@ -216,6 +217,34 @@ internal fun supportsNativePayloads(selected: List<ApkMetadata>, deviceAbis: Set
 internal fun reportedAbiNames(abis: Iterable<String>): List<String> =
     abis.filter { it in setOf("armeabi", "armeabi-v7a", "arm64-v8a", "x86", "x86_64", "mips", "mips64", "riscv64") }
         .distinct().sorted()
+
+private val abiSplitNames = setOf("armeabi", "armeabi_v7a", "arm64_v8a", "x86", "x86_64", "mips", "mips64", "riscv64")
+
+/** The CPU type an `…config.<abi>.apk` bundle member is named for, in Android's split spelling. */
+internal fun namedSplitAbi(member: String): String? {
+    val name = member.substringAfterLast('/').lowercase(Locale.ROOT).removeSuffix(".apk")
+    return name.substringAfterLast('.').takeIf { it in abiSplitNames && name.substringBeforeLast('.').endsWith("config") }
+}
+
+/**
+ * Maps each bundle member Android would not use on this device to the sibling it would use instead.
+ * Only one CPU split per module is installed, so the others need not be extracted. Names are a
+ * hint: the caller confirms that the retained sibling is the split its name claims.
+ */
+internal fun redundantAbiMembers(members: List<String>, deviceAbis: List<String>): Map<Int, Int> {
+    val preference = deviceAbis.map { it.lowercase(Locale.ROOT).replace('-', '_') }
+    val redundant = HashMap<Int, Int>()
+    members.indices.filter { namedSplitAbi(members[it]) != null }
+        .groupBy { members[it].substringAfterLast('/').lowercase(Locale.ROOT).removeSuffix(".apk").substringBeforeLast('.') }
+        .values.forEach { siblings ->
+            val best = siblings.filter { namedSplitAbi(members[it]) in preference }
+                .minByOrNull { preference.indexOf(namedSplitAbi(members[it])) } ?: return@forEach
+            // Two members claiming the preferred CPU type are ambiguous. Leave the whole module alone.
+            if (siblings.count { namedSplitAbi(members[it]) == namedSplitAbi(members[best]) } != 1) return@forEach
+            for (index in siblings) if (index != best) redundant[index] = best
+        }
+    return redundant
+}
 
 internal fun validateNativeCompatibility(
     selected: List<ApkMetadata>, incompatibleSplitAbis: List<String>, deviceAbis: List<String>,

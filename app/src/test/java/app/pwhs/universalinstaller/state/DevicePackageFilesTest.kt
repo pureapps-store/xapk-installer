@@ -3,6 +3,7 @@ package app.pwhs.universalinstaller.state
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -10,6 +11,15 @@ import java.io.File
 
 class DevicePackageFilesTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    fun modifiedTimesMatchAcrossSecondAndMillisecondSources() {
+        // Android 16 lists a file as 1798026294000 through NIO and reports 1798026294388 through File.
+        assertTrue(sameModifiedTime(1_798_026_294_000, 1_798_026_294_388))
+        assertTrue(sameModifiedTime(null, null))
+        assertFalse(sameModifiedTime(1_798_026_294_000, 1_798_026_295_000))
+        assertFalse(sameModifiedTime(1_798_026_294_000, null))
+    }
 
     @Test
     fun mediaRelativeDirectoryRequiresExplicitValidMetadata() {

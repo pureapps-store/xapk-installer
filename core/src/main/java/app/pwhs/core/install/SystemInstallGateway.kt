@@ -67,6 +67,9 @@ class SystemInstallGateway(context: Context) {
             return legacySessionsEnded(incompatible)
         }
         for (session in sessions) {
+            // Terminal sessions cannot become active again. Subscribing to each one's
+            // state waits for a main-thread callback per historical install on slow TVs.
+            if (session.isCompleted || session.isCancelled) continue
             val state = session.state.first()
             if (state == Session.State.Pending) session.cancel()
             else if (!state.isTerminal) return false

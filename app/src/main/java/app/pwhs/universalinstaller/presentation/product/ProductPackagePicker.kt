@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -69,6 +70,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -80,6 +84,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -132,8 +137,12 @@ internal fun ProductPackagePicker(
         restoreSearchFocus = tv
         searchOpen = false
     }
+    val hostView = LocalView.current
     BackHandler(enabled = showSearch) {
-        if (imeVisible) keyboard?.hide() else closeSearch()
+        // On TV, a second Back can precede recomposition after IME dismissal.
+        val visibleNow = if (tv) ViewCompat.getRootWindowInsets(hostView)
+            ?.isVisible(WindowInsetsCompat.Type.ime()) ?: imeVisible else imeVisible
+        if (visibleNow) keyboard?.hide() else closeSearch()
     }
     LaunchedEffect(showSearch, restoreSearchFocus) {
         if (!showSearch && restoreSearchFocus) {
@@ -144,7 +153,7 @@ internal fun ProductPackagePicker(
     var focused by remember { mutableStateOf(false) }
     val compactSearch = focused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val term = if (showSearch) search.text.toString().trim() else ""
-    val locale = LocalConfiguration.current.locales[0]
+    val locale = (androidx.core.os.ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: java.util.Locale.getDefault())
     val allFiles = remember(folder.files, locale, sort) {
         val names = Collator.getInstance(locale)
         val byName = compareBy(names, PickerFolderFile::name).thenBy(PickerFolderFile::id)
@@ -510,32 +519,50 @@ internal fun RowScope.PackageSearchHeader(
     val colors = MaterialTheme.colorScheme
     val textStyle = MaterialTheme.typography.bodyLarge
     val fieldHeight = maxOf(50.dp, with(LocalDensity.current) { textStyle.lineHeight.toDp() } + 20.dp)
-    OutlinedTextField(
-        state = state,
-        modifier = Modifier.weight(1f).heightIn(max = fieldHeight).then(focusModifier).focusRequester(focusRequester)
-            .onFocusChanged { currentFocus(it.isFocused) }
-            .semantics { contentDescription = label },
-        placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        shape = CircleShape, lineLimits = TextFieldLineLimits.SingleLine,
-        textStyle = textStyle,
-        contentPadding = OutlinedTextFieldDefaults.contentPadding(top = 10.dp, bottom = 10.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = colors.surfaceContainerLow, unfocusedContainerColor = colors.surfaceContainerLow,
-            focusedBorderColor = colors.primary, unfocusedBorderColor = Color.Transparent,
-        ),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = true),
-        onKeyboardAction = { focus.clearFocus() },
-        leadingIcon = {
-            ProductHeaderIconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.library_close_search))
-            }
-        },
-        trailingIcon = if (state.text.isEmpty()) null else {{
-            ProductHeaderIconButton(onClick = { state.clearText() }) {
-                Icon(Icons.Outlined.Clear, stringResource(R.string.library_clear_search))
-            }
-        }},
+    val field = Modifier.weight(1f).heightIn(max = fieldHeight).then(focusModifier).focusRequester(focusRequester)
+        .onFocusChanged { currentFocus(it.isFocused) }
+        .semantics { contentDescription = label }
+    val placeholder: @Composable () -> Unit = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    val palette = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.surfaceContainerLow, unfocusedContainerColor = colors.surfaceContainerLow,
+        focusedBorderColor = colors.primary, unfocusedBorderColor = Color.Transparent,
     )
+    val options = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = true)
+    val back: @Composable () -> Unit = {
+        ProductHeaderIconButton(onClick = onClose) {
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.library_close_search))
+        }
+    }
+    val clear: (@Composable () -> Unit)? = if (state.text.isEmpty()) null else {{
+        ProductHeaderIconButton(onClick = { state.clearText() }) {
+            Icon(Icons.Outlined.Clear, stringResource(R.string.library_clear_search))
+        }
+    }}
+    if (android.os.Build.VERSION.SDK_INT < 26 && screen == AnalyticsScreen.FILES && !LocalConfiguration.current.isTvMode()) {
+        // Legacy Compose IMEs can resume a detached state-based editor after a tab switch.
+        // Keep composing spans locally and the durable query/selection in the shared state.
+        var input by remember(state) { mutableStateOf(TextFieldValue(state.text.toString(), state.selection)) }
+        OutlinedTextField(
+            value = input.takeIf { it.text == state.text.toString() } ?: TextFieldValue(state.text.toString(), state.selection),
+            onValueChange = { next ->
+                input = next
+                state.edit {
+                    replace(0, length, next.text)
+                    selection = next.selection
+                }
+            },
+            modifier = field, singleLine = true, textStyle = textStyle, placeholder = placeholder,
+            shape = CircleShape, colors = palette, leadingIcon = back, trailingIcon = clear,
+            keyboardOptions = options, keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        )
+    } else {
+        OutlinedTextField(
+            state = state, modifier = field, lineLimits = TextFieldLineLimits.SingleLine, textStyle = textStyle,
+            contentPadding = OutlinedTextFieldDefaults.contentPadding(top = 10.dp, bottom = 10.dp),
+            placeholder = placeholder, shape = CircleShape, colors = palette, leadingIcon = back, trailingIcon = clear,
+            keyboardOptions = options, onKeyboardAction = { focus.clearFocus() },
+        )
+    }
 }
 
 @Composable

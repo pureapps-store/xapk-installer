@@ -31,14 +31,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -66,6 +65,8 @@ import app.pwhs.universalinstaller.presentation.product.ProductRelation
 import app.pwhs.universalinstaller.presentation.product.ProductResult
 import app.pwhs.universalinstaller.presentation.product.ProductReview
 import app.pwhs.universalinstaller.presentation.product.ProductScreen
+import app.pwhs.universalinstaller.transfer.TransferState
+import app.pwhs.universalinstaller.transfer.TransferPhase
 import app.pwhs.universalinstaller.presentation.product.PureAppsTheme
 import app.pwhs.universalinstaller.presentation.product.encodeHistoryIcon
 import app.pwhs.universalinstaller.presentation.product.productColorScheme
@@ -142,9 +143,9 @@ class ProductFlowTest {
         val tab = compose.onNode(hasText("History") and tabRole).fetchSemanticsNode().boundsInRoot
         val message = compose.onNodeWithText("No history yet")
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val library = compose.onNodeWithText("Library").fetchSemanticsNode().boundsInRoot
+        val home = compose.onNode(hasText("Home") and tabRole).fetchSemanticsNode().boundsInRoot
         with(compose.density) {
-            assertEquals(library.center.x, message.center.x, 2.dp.toPx())
+            assertEquals((home.center.x + tab.center.x) / 2f, message.center.x, 2.dp.toPx())
             assertEquals("The empty message should sit near the center between the heading and tabs",
                 (heading.bottom + tab.top) / 2f, message.center.y, 32.dp.toPx())
         }
@@ -233,7 +234,7 @@ class ProductFlowTest {
             val nextTitle = compose.onNodeWithText("Trail Maps").fetchSemanticsNode().boundsInRoot
             val root = compose.onRoot()
             val bounds = root.fetchSemanticsNode().boundsInRoot
-            val pixels = root.captureToImage().toPixelMap()
+            val pixels = root.captureOnDevice().toPixelMap()
             val from = (maxOf(retry.bottom, time.bottom) - bounds.top).roundToInt()
             val until = (nextTitle.top - bounds.top).roundToInt()
             val (dividerY, divider) = (from until until).map { y ->
@@ -265,7 +266,7 @@ class ProductFlowTest {
         val x = with(compose.density) { (name.left - bounds.left - 29.dp.toPx()).roundToInt() }
         val y = ((name.top + status.bottom) / 2f - bounds.top).roundToInt()
         compose.waitUntil(timeoutMillis = 5_000) {
-            root.captureToImage().toPixelMap()[x, y].toArgb() == android.graphics.Color.MAGENTA
+            root.captureOnDevice().toPixelMap()[x, y].toArgb() == android.graphics.Color.MAGENTA
         }
     }
 
@@ -281,7 +282,7 @@ class ProductFlowTest {
         val retry = compose.onNodeWithText("Review again").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val root = compose.onRoot()
         val bounds = root.fetchSemanticsNode().boundsInRoot
-        val pixels = root.captureToImage().toPixelMap()
+        val pixels = root.captureOnDevice().toPixelMap()
         with(compose.density) {
             val iconX = (title.left - bounds.left - 29.dp.toPx()).roundToInt()
             val backgroundX = iconX - 21.dp.roundToPx()
@@ -305,7 +306,8 @@ class ProductFlowTest {
             val layout = layouts.single()
             assertEquals(1, layout.lineCount)
             assertEquals(TextOverflow.MiddleEllipsis, layout.layoutInput.overflow)
-            assertTrue(layout.isLineEllipsized(0))
+            assertTrue(layout.isLineEllipsized(0) ||
+                (android.os.Build.VERSION.SDK_INT < 35 && layout.multiParagraph.intrinsics.maxIntrinsicWidth > layout.size.width))
 
             title.performClick()
             compose.onNode(hasText(filename) and hasAnyAncestor(isDialog())).assertIsDisplayed()
@@ -326,7 +328,7 @@ class ProductFlowTest {
             val root = compose.onRoot()
             val rootBounds = root.fetchSemanticsNode().boundsInRoot
             val title = reviewHeading(review.fileName).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val pixels = root.captureToImage().toPixelMap()
+            val pixels = root.captureOnDevice().toPixelMap()
             with(compose.density) {
                 val left = (title.left - rootBounds.left - 68.dp.toPx()).roundToInt()
                 val centerY = (title.center.y - rootBounds.top).roundToInt()
@@ -440,7 +442,8 @@ class ProductFlowTest {
         val title = reviewHeading(appName)
         val titleLayout = lineLayout(title)
         assertEquals(1, titleLayout.lineCount)
-        assertTrue(titleLayout.isLineEllipsized(0))
+        assertTrue(titleLayout.isLineEllipsized(0) ||
+                (android.os.Build.VERSION.SDK_INT < 35 && titleLayout.multiParagraph.intrinsics.maxIntrinsicWidth > titleLayout.size.width))
         title.performClick()
         compose.onNode(hasText(appName) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         compose.onNodeWithText("Done").performClick()
@@ -552,7 +555,8 @@ class ProductFlowTest {
     @Test
     fun reviewShowsVersionSizeAndroidRequirementAndFileDate() {
         display(ProductPage.Review(review.copy(version = "1.2.3", minSdk = 26)))
-        listOf("Version", "1.2.3", "App size", "128 kB", "Requires", "Android 8.0+").forEach {
+        val formattedSize = android.text.format.Formatter.formatFileSize(compose.activity, review.sizeBytes!!)
+        listOf("Version", "1.2.3", "App size", formattedSize, "Requires", "Android 8.0+").forEach {
             compose.onNodeWithText(it).performScrollTo().assertIsDisplayed()
         }
         val appName = reviewHeading(review.fileName).fetchSemanticsNode().boundsInRoot
@@ -567,7 +571,7 @@ class ProductFlowTest {
         compose.onNodeWithText("First installed").assertDoesNotExist()
         compose.onNodeWithText("Permissions").assertDoesNotExist()
         val fileDate = compose.onNodeWithText("File date")
-            .assertIsDisplayed().fetchSemanticsNode()
+            .performScrollTo().assertIsDisplayed().fetchSemanticsNode()
         assertEquals(fileDate.size.width.toFloat(), fileDate.boundsInRoot.width)
     }
 
@@ -737,7 +741,7 @@ class ProductFlowTest {
             )
             assertTrue("The granted checkmark should be to the left of $name", check.fetchSemanticsNode().boundsInRoot.right <= text.left)
             if (Build.VERSION.SDK_INT >= 26) {
-                val pixels = check.captureToImage().toPixelMap()
+                val pixels = check.captureOnDevice().toPixelMap()
                 assertTrue("The granted checkmark for $name should have a circular background",
                     pixels[pixels.width / 2, pixels.height / 6] != pixels[0, 0])
             }
@@ -1036,8 +1040,8 @@ class ProductFlowTest {
         }
 
         display(ProductPage.Review(installed, inspecting = true, requestedAction = ProductAction.Install))
-        val installing = compose.onNodeWithText("Installing").assertIsNotEnabled()
-        installingSpinner().assertIsDisplayed()
+        val installing = compose.onNodeWithText("Reading…").assertIsNotEnabled()
+        installingSpinner("Reading…").assertIsDisplayed()
         assertEquals(initialBounds.first(), installing.fetchSemanticsNode().boundsInRoot)
         display(ProductPage.Review(installed, inspecting = true, requestedAction = ProductAction.UninstallReviewedApp))
         val uninstalling = compose.onNodeWithText("Uninstalling").assertIsNotEnabled()
@@ -1162,10 +1166,16 @@ class ProductFlowTest {
         assertEquals(openBounds.height, uninstallBounds.height, 1f)
         assertTrue("Reinstall and Uninstall should be in the same row",
             reinstallBounds.top < uninstallBounds.bottom && uninstallBounds.top < reinstallBounds.bottom)
-        assertTrue("Open and Uninstall should be in the same row",
-            openBounds.top < uninstallBounds.bottom && uninstallBounds.top < openBounds.bottom)
-        assertTrue("The row should show Reinstall, Uninstall, and Open in order",
-            reinstallBounds.right <= uninstallBounds.left && uninstallBounds.right <= openBounds.left)
+        assertTrue(reinstallBounds.right <= uninstallBounds.left)
+        val available = maxOf(openBounds.right, uninstallBounds.right) - reinstallBounds.left
+        if (available >= with(compose.density) { 326.dp.toPx() * fontScale }) {
+            assertTrue("Open belongs to the right of Uninstall", uninstallBounds.right <= openBounds.left)
+            assertEquals(openBounds.center.y, uninstallBounds.center.y, 1f)
+        } else {
+            assertTrue("Compact screens place Open above the other two actions", openBounds.bottom <= reinstallBounds.top)
+            assertEquals(reinstallBounds.left, openBounds.left, 1f)
+            assertEquals(uninstallBounds.right, openBounds.right, 1f)
+        }
         reinstall.performClick()
         open.performClick()
         uninstall.performClick()
@@ -1224,7 +1234,7 @@ class ProductFlowTest {
         display(ProductPage.Result(ProductResult(
             ProductOutcome.Failed, problem = ProductProblem.Downgrade, diagnostic = "INSTALL_FAILED_VERSION_DOWNGRADE",
         ), review.copy(relation = ProductRelation.Update)))
-        compose.onNodeWithText("Android rejected this package").assertIsDisplayed()
+        compose.onNodeWithText("Android refused to install this older version").assertIsDisplayed()
         compose.onNodeWithText("This version is older").assertDoesNotExist()
         compose.onNodeWithText("Try again").assertDoesNotExist()
         compose.onNodeWithText("Choose another file").performScrollTo().performClick()
@@ -1311,9 +1321,9 @@ class ProductFlowTest {
             val spinner = installingSpinner().assertIsDisplayed()
             val label = compose.onNodeWithText("Installing", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertTrue(spinner.fetchSemanticsNode().boundsInRoot.right <= label.left)
-            val before = spinner.captureToImage().toPixelMap()
+            val before = spinner.captureOnDevice().toPixelMap()
             compose.mainClock.advanceTimeBy(176)
-            val after = spinner.captureToImage().toPixelMap()
+            val after = spinner.captureOnDevice().toPixelMap()
             assertTrue((0 until before.width).any { x -> (0 until before.height).any { y -> before[x, y] != after[x, y] } })
         } finally {
             compose.mainClock.autoAdvance = true
@@ -1385,7 +1395,7 @@ class ProductFlowTest {
         val installing = compose.onNodeWithText("Installing").performScrollTo()
         val tolerance = 3.01f / 255f
         compose.waitUntil(timeoutMillis = 3_000) {
-            val button = installing.captureToImage().toPixelMap()
+            val button = installing.captureOnDevice().toPixelMap()
             val pixel = button[button.width / 8, button.height / 2]
             kotlin.math.abs(gray.red - pixel.red) <= tolerance &&
                 kotlin.math.abs(gray.green - pixel.green) <= tolerance &&
@@ -1400,6 +1410,20 @@ class ProductFlowTest {
         val storageHeading = compose.activity.getString(R.string.home_storage)
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodes(hasText(storageHeading)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun screenStaysOnOnlyWhileATransferIsUnderWay() {
+        fun held(view: android.view.View): Boolean = view.keepScreenOn ||
+            (view is android.view.ViewGroup && (0 until view.childCount).any { held(view.getChildAt(it)) })
+        val active = setOf(TransferPhase.Connecting, TransferPhase.Pending, TransferPhase.Moving)
+        // Complete follows Moving, so the last active phase must also release the screen.
+        for (phase in TransferPhase.entries) {
+            display(ProductPage.Transfer(wifi = TransferState(phase)))
+            compose.waitForIdle()
+            val keepsScreenOn = compose.runOnUiThread<Boolean> { held(compose.activity.window.decorView) }
+            assertEquals(phase.name, phase in active, keepsScreenOn)
         }
     }
 

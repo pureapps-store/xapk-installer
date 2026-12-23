@@ -7,8 +7,10 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.Context
 import app.pwhs.universalinstaller.presentation.product.productLaunchIntent
 import app.pwhs.universalinstaller.presentation.product.isTvMode
+import app.pwhs.core.install.isTelevisionDevice
 import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -33,6 +35,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -116,7 +120,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private val installSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        model.onForeground()
+        // Some TV settings panels deliver a result while still closing. onResume refreshes
+        // the actual permission once the installer is visible again.
+        if (!isTelevisionDevice() || lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            model.onForeground()
+        }
     }
 
     private val uninstallApp = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -132,7 +140,7 @@ class MainActivity : ComponentActivity() {
         val dark = when (theme) {
             ProductTheme.Dark -> true
             ProductTheme.Light -> false
-            ProductTheme.System -> uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION ||
+            ProductTheme.System -> isTelevisionDevice() ||
                 uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         }
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -168,7 +176,7 @@ class MainActivity : ComponentActivity() {
         })
         lifecycleScope.launch {
             model.theme.filterNotNull().collect { theme ->
-                val television = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+                val television = isTelevisionDevice()
                 if (Build.VERSION.SDK_INT >= 31) {
                     // Android remembers the app preference for the next system-managed splash.
                     val nightMode = when (theme) {
@@ -194,72 +202,86 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val showLogo = showStartup && !contentReady
-            Box(Modifier.fillMaxSize()) {
-                if (savedAppearance != null && launchReady) {
-                    val currentPage by model.page.collectAsStateWithLifecycle()
-                    val pickerPage by model.pickerPage.collectAsStateWithLifecycle()
-                    val page = pickerPage ?: currentPage
-                    val analyticsEnabled by model.analytics.enabled.collectAsStateWithLifecycle()
-                    val showAnalyticsPrompt by model.analytics.shouldPromptOnLaunch.collectAsStateWithLifecycle()
-                    val started by model.initialized.collectAsStateWithLifecycle()
-                    val lifecycleState by lifecycle.currentStateAsState()
-                    val screen = page.analyticsScreen()
-                    LaunchedEffect(screen, analyticsEnabled, started, lifecycleState, showLogo) {
-                        if (!showLogo && (started || page is ProductPage.Result) && lifecycleState == Lifecycle.State.RESUMED) {
-                            model.visibleScreen(screen, analyticsEnabled)
-                        }
-                    }
-                    val finishingUninstall by model.finishingUninstall.collectAsStateWithLifecycle()
-                    val screenModifier = if (showLogo) Modifier.onGloballyPositioned { contentPlaced = true }
-                        .clearAndSetSemantics {} else Modifier
-                    val updates = model.updates
-                    PureAppsTheme(darkTheme = savedAppearance) {
-                        ProvideAdaptiveLayoutInfo(this@MainActivity) {
-                            BackHandler(enabled = !showLogo && page !is ProductPage.Home) { model.action(ProductAction.Back) }
-                            val presented = if (page is ProductPage.Transfer) {
-                                val wifi by model.transfer.state.collectAsStateWithLifecycle()
-                                val tv = resources.configuration.isTvMode()
-                                LifecycleStartEffect(model, tv) {
-                                    model.transfer.start(tv)
-                                    onStopOrDispose { model.transfer.stop() }
-                                }
-                                page.copy(wifi = wifi)
-                            } else page
-                            ProductScreen(
-                                presented, model::action, modifier = screenModifier,
-                                finishingUninstall = finishingUninstall,
-                                onCheckForUpdates = if (updates != null) ::checkForUpdates else null,
-                            )
-                        }
-                        val notice = updates?.state?.collectAsStateWithLifecycle()?.value?.notice?.takeIf {
-                            !showLogo && page !is ProductPage.Progress && !finishingUninstall
-                        }
-                        if (showAnalyticsPrompt && started && !showLogo && page is ProductPage.Home && notice?.required != true) {
-                            AnalyticsConsentDialog(
-                                onKeepOff = { model.analytics.setEnabled(false) },
-                                onAllow = { model.analytics.setEnabled(true) },
-                            )
-                        } else if (notice != null) {
-                            ProductUpdateDialog(
-                                notice = notice,
-                                onPlayStore = { runEffect(ProductEffect.OpenPlayStore(packageName)) },
-                                onHelp = { runEffect(ProductEffect.EmailFeedback) },
-                                onLater = { lifecycleScope.launch { updates.dismissSuggested() } },
-                                onExit = ::finishAndRemoveTask,
-                                showArtifactSize = BuildConfig.BUILD_TYPE == "direct",
-                            )
-                        }
+            val platformConfiguration = LocalConfiguration.current
+            val deviceConfiguration = if (isTelevisionDevice() && !platformConfiguration.isTvMode()) {
+                remember(platformConfiguration) {
+                    Configuration(platformConfiguration).apply {
+                        uiMode = (uiMode and Configuration.UI_MODE_TYPE_MASK.inv()) or Configuration.UI_MODE_TYPE_TELEVISION
                     }
                 }
-                if (showLogo && savedAppearance != null) {
-                    PureAppsTheme(darkTheme = savedAppearance) {
-                        ProductStartup(
-                            modifier = Modifier.pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
+            } else platformConfiguration
+            CompositionLocalProvider(LocalConfiguration provides deviceConfiguration) {
+                Box(Modifier.fillMaxSize()) {
+                    if (savedAppearance != null && launchReady) {
+                        val currentPage by model.page.collectAsStateWithLifecycle()
+                        val pickerPage by model.pickerPage.collectAsStateWithLifecycle()
+                        val page = pickerPage ?: currentPage
+                        val analyticsEnabled by model.analytics.enabled.collectAsStateWithLifecycle()
+                        val showAnalyticsPrompt by model.analytics.shouldPromptOnLaunch.collectAsStateWithLifecycle()
+                        val started by model.initialized.collectAsStateWithLifecycle()
+                        val lifecycleState by lifecycle.currentStateAsState()
+                        val screen = page.analyticsScreen()
+                        LaunchedEffect(screen, analyticsEnabled, started, lifecycleState, showLogo) {
+                            if (!showLogo && (started || page is ProductPage.Result) && lifecycleState == Lifecycle.State.RESUMED) {
+                                model.visibleScreen(screen, analyticsEnabled)
+                            }
+                        }
+                        val finishingUninstall by model.finishingUninstall.collectAsStateWithLifecycle()
+                        val screenModifier = if (showLogo) Modifier.onGloballyPositioned { contentPlaced = true }
+                            .clearAndSetSemantics {} else Modifier
+                        val updates = model.updates
+                        PureAppsTheme(darkTheme = savedAppearance) {
+                            ProvideAdaptiveLayoutInfo(this@MainActivity) {
+                                BackHandler(enabled = !showLogo && page !is ProductPage.Home) { model.action(ProductAction.Back) }
+                                val tv = isTelevisionDevice()
+                                // The internal directory is an overlay of the sender's transfer workflow.
+                                // Keep discovery and the selected receiver alive while choosing a file.
+                                if (currentPage is ProductPage.Transfer && (page is ProductPage.Transfer || !tv && page is ProductPage.Picker)) {
+                                    LifecycleStartEffect(model, tv) {
+                                        model.transfer.start(tv)
+                                        onStopOrDispose { model.transfer.stop() }
+                                    }
                                 }
-                            },
-                        )
+                                val presented = if (page is ProductPage.Transfer) {
+                                    val wifi by model.transfer.state.collectAsStateWithLifecycle()
+                                    page.copy(wifi = wifi)
+                                } else page
+                                ProductScreen(
+                                    presented, model::action, modifier = screenModifier,
+                                    finishingUninstall = finishingUninstall,
+                                    onCheckForUpdates = if (updates != null) ::checkForUpdates else null,
+                                )
+                            }
+                            val notice = updates?.state?.collectAsStateWithLifecycle()?.value?.notice?.takeIf {
+                                !showLogo && page !is ProductPage.Progress && !finishingUninstall
+                            }
+                            if (showAnalyticsPrompt && started && !showLogo && page is ProductPage.Home && notice?.required != true) {
+                                AnalyticsConsentDialog(
+                                    onKeepOff = { model.analytics.setEnabled(false) },
+                                    onAllow = { model.analytics.setEnabled(true) },
+                                )
+                            } else if (notice != null) {
+                                ProductUpdateDialog(
+                                    notice = notice,
+                                    onPlayStore = { runEffect(ProductEffect.OpenPlayStore(packageName)) },
+                                    onHelp = { runEffect(ProductEffect.EmailFeedback) },
+                                    onLater = { lifecycleScope.launch { updates.dismissSuggested() } },
+                                    onExit = ::finishAndRemoveTask,
+                                    showArtifactSize = BuildConfig.BUILD_TYPE == "direct",
+                                )
+                            }
+                        }
+                    }
+                    if (showLogo && savedAppearance != null) {
+                        PureAppsTheme(darkTheme = savedAppearance) {
+                            ProductStartup(
+                                modifier = Modifier.pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -328,7 +350,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncoming(intent)
-        if (intent.action == Intent.ACTION_MAIN && resources.configuration.isTvMode()) {
+        if (intent.action == Intent.ACTION_MAIN && isTelevisionDevice()) {
             // A launcher may deliver the existing Activity a new intent after Settings returns.
             model.onForeground(activityResumed = true)
         }
@@ -367,7 +389,7 @@ class MainActivity : ComponentActivity() {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 })
                 ProductEffect.ChooseDocument -> {
-                    if (resources.configuration.isTvMode()) {
+                    if (isTelevisionDevice()) {
                         if (!launchTvPackagePicker(chooseDocument::launch)) {
                             model.document(null, 0, fromPicker = true)
                             Toast.makeText(this, R.string.product_tv_picker_unavailable, Toast.LENGTH_LONG).show()
@@ -383,10 +405,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 ProductEffect.RequestDeviceAccess -> if (Build.VERSION.SDK_INT >= 30) {
-                    val tv = resources.configuration.isTvMode()
-                    launchFileAccessSettings(packageName, storageSettings::launch, showInstructionsImmediately = tv) {
-                        val message = if (tv) R.string.product_tv_file_access_manual else R.string.product_file_access_manual
-                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    val tv = isTelevisionDevice()
+                    launchFileAccessSettings(packageName, storageSettings::launch) {
+                        if (!tv) Toast.makeText(this, R.string.product_file_access_manual, Toast.LENGTH_LONG).show()
                     }
                 } else {
                     storagePermission.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
@@ -407,10 +428,13 @@ class MainActivity : ComponentActivity() {
                 }
                 ProductEffect.InstallSettings -> if (Build.VERSION.SDK_INT >= 26) {
                     val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null))
-                    // TV Settings manages its own navigation. Recheck permission in onResume;
-                    // this settings action has no meaningful activity result.
-                    if (resources.configuration.isTvMode()) startActivity(settings)
-                    else installSettings.launch(settings)
+                    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R && isTelevisionDevice()) {
+                        // Some Android 11 TV panels close their entire task on Back. Keep
+                        // Library in its own task and read the grant in onResume.
+                        startActivity(settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } else {
+                        installSettings.launch(settings)
+                    }
                 } else {
                     installSettings.launch(Intent(Settings.ACTION_SECURITY_SETTINGS))
                 }
@@ -445,8 +469,8 @@ class MainActivity : ComponentActivity() {
                 }
                 is ProductEffect.OpenApp -> openApp(effect.packageName, effect.activityName)
                 is ProductEffect.UninstallApp -> openUninstall(effect.packageName)
-                is ProductEffect.CopyDiagnostic -> getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText(getString(R.string.product_diagnostic_label), effect.diagnostic))
+                is ProductEffect.CopyDiagnostic -> (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                    ?.setPrimaryClip(ClipData.newPlainText(getString(R.string.product_diagnostic_label), effect.diagnostic))
             }
             launchedExternalUi = when (effect) {
                 ProductEffect.ChooseFolder, ProductEffect.ChooseDocument, ProductEffect.ChooseTransferDocument, ProductEffect.RequestDeviceAccess, ProductEffect.InstallSettings,
@@ -500,7 +524,13 @@ class MainActivity : ComponentActivity() {
     private fun openUninstall(target: String) {
         val intent = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", target, null))
             .putExtra(Intent.EXTRA_RETURN_RESULT, true)
-        val handler = packageManager.resolveActivity(intent, PackageManager.MATCH_SYSTEM_ONLY)?.activityInfo
+        val handler = if (Build.VERSION.SDK_INT >= 24) {
+            packageManager.resolveActivity(intent, PackageManager.MATCH_SYSTEM_ONLY)?.activityInfo
+        } else {
+            packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                .mapNotNull { it.activityInfo }
+                .firstOrNull { it.exported && it.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0 }
+        }
         if (handler == null) {
             showMessage(R.string.product_action_unavailable)
         } else if (model.beginUninstallConfirmation(target)) {
@@ -530,7 +560,7 @@ class MainActivity : ComponentActivity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(send, getString(R.string.product_share_chooser)).apply {
-            putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(componentName))
+            if (Build.VERSION.SDK_INT >= 24) putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(componentName))
         })
     }
 
@@ -567,7 +597,6 @@ class MainActivity : ComponentActivity() {
 internal fun launchFileAccessSettings(
     packageName: String,
     launch: (Intent) -> Unit,
-    showInstructionsImmediately: Boolean = false,
     showManualInstructions: () -> Unit,
 ) {
     val packageUri = Uri.fromParts("package", packageName, null)
@@ -580,13 +609,11 @@ internal fun launchFileAccessSettings(
         false
     }
 
-    if (showInstructionsImmediately) showManualInstructions()
-
     if (tryLaunch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri)) ||
         tryLaunch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
     ) return
 
-    if (!showInstructionsImmediately) showManualInstructions()
+    showManualInstructions()
     if (!tryLaunch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))) {
         tryLaunch(Intent(Settings.ACTION_SETTINGS))
     }
@@ -600,7 +627,7 @@ internal fun launchTvPackagePicker(launch: (Intent) -> Unit): Boolean {
         addCategory(Intent.CATEGORY_OPENABLE)
         type = "*/*"
         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        putExtra(DocumentsContract.EXTRA_INITIAL_URI, downloads)
+        if (Build.VERSION.SDK_INT >= 26) putExtra(DocumentsContract.EXTRA_INITIAL_URI, downloads)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (action == Intent.ACTION_OPEN_DOCUMENT) addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
     }

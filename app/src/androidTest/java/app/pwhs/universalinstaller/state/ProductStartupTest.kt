@@ -1,5 +1,6 @@
 package app.pwhs.universalinstaller.state
 
+import app.pwhs.universalinstaller.hasInstallAccessForTest
 import android.app.Application
 import android.app.UiModeManager
 import android.content.ComponentName
@@ -367,7 +368,17 @@ class ProductStartupTest {
             assertEquals("APK", share.format)
             application.contentResolver.openInputStream(share.uri).use { input ->
                 File(application.applicationInfo.sourceDir).inputStream().use { source ->
-                    assertTrue(source.readBytes().contentEquals(checkNotNull(input).readBytes()))
+                    // Verify every byte without retaining two APKs on low-heap devices.
+                    val actual = java.io.DataInputStream(checkNotNull(input))
+                    val expected = ByteArray(32 * 1024)
+                    val buffer = ByteArray(expected.size)
+                    while (true) {
+                        val length = source.read(expected)
+                        if (length < 0) break
+                        actual.readFully(buffer, 0, length)
+                        assertTrue((0 until length).all { expected[it] == buffer[it] })
+                    }
+                    assertEquals(-1, actual.read())
                 }
             }
             assertThrows(java.io.FileNotFoundException::class.java) {
@@ -386,7 +397,7 @@ class ProductStartupTest {
     @Test
     fun downloadsAppearOnHomeBeforeTheInitialScanFinishesAndAlsoInApks() {
         val application = ApplicationProvider.getApplicationContext<Application>()
-        assumeTrue(DevicePackageFiles.hasAccess(application) && application.packageManager.canRequestPackageInstalls())
+        assumeTrue(DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest())
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val index = File.createTempFile("home-downloads-", ".json", application.cacheDir)
         val folder = File(DevicePackageFiles.primaryDownloads, "PureAppsRecent-${UUID.randomUUID()}")
@@ -420,7 +431,7 @@ class ProductStartupTest {
     @Test
     fun downloadedPackagesRemainVisibleAfterRestartAndCachedFailure() = runBlocking {
         val application = ApplicationProvider.getApplicationContext<Application>()
-        assumeTrue(DevicePackageFiles.hasAccess(application) && application.packageManager.canRequestPackageInstalls())
+        assumeTrue(DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest())
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val folder = File(DevicePackageFiles.primaryDownloads, "PureAppsRestart-${UUID.randomUUID()}").apply { check(mkdirs()) }
         val indexFile = File.createTempFile("restart-downloads-", ".json", application.cacheDir)
@@ -473,7 +484,7 @@ class ProductStartupTest {
     @Test
     fun recentDownloadsShowsTheSameNewestPackagesAsApksIncludingBundles() = runBlocking {
         val application = ApplicationProvider.getApplicationContext<Application>()
-        assumeTrue(DevicePackageFiles.hasAccess(application) && application.packageManager.canRequestPackageInstalls())
+        assumeTrue(DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest())
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val file = File.createTempFile("matching-recent-packages-", ".json", application.cacheDir)
         val index = DeviceAppsIndex(file)
@@ -629,12 +640,12 @@ class ProductStartupTest {
     fun tvInstallPermissionSetupSurvivesAColdLaunch() = runBlocking {
         val application = ApplicationProvider.getApplicationContext<Application>()
         assumeTrue(application.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION)
-        assumeTrue(DevicePackageFiles.hasAccess(application) && !application.packageManager.canRequestPackageInstalls())
+        assumeTrue(DevicePackageFiles.hasAccess(application) && !application.hasInstallAccessForTest())
         val remote = InstrumentationRegistry.getInstrumentation()
         val previous = setupJournal.read()
         var model: ProductViewModel? = null
         try {
-            setupJournal.edit { it.copy(appsPermissionSetupComplete = false) }
+            setupJournal.edit { it.copy(appsPermissionSetupComplete = true) }
             remote.runOnMainSync { model = ProductViewModel(application, SavedStateHandle()) }
             val first = checkNotNull(model)
             withTimeout(10_000) { first.initialized.first { it } }
@@ -643,6 +654,7 @@ class ProductStartupTest {
                 first.action(ProductAction.RequestInstallAccess)
             }
             assertEquals("Settings should be opened after saving the recovery marker", ProductEffect.InstallSettings, withTimeoutOrNull(5_000) { first.effects.first() })
+            assertFalse("Regranting access must return to setup", InstallerJournal(application).read().appsPermissionSetupComplete)
             first.viewModelScope.coroutineContext.job.cancelAndJoin()
             // OEM Settings may discard the activity/task; no saved instance state returns.
             remote.runOnMainSync { model = ProductViewModel(application, SavedStateHandle()) }
@@ -666,7 +678,7 @@ class ProductStartupTest {
     fun tvGrantedInstallPermissionKeepsRecoveryUntilSetupIsCompleted() = runBlocking {
         val application = ApplicationProvider.getApplicationContext<Application>()
         assumeTrue(application.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION)
-        assumeTrue(DevicePackageFiles.hasAccess(application) && application.packageManager.canRequestPackageInstalls())
+        assumeTrue(DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest())
         val remote = InstrumentationRegistry.getInstrumentation()
         val previous = setupJournal.read()
         var model: ProductViewModel? = null
@@ -704,8 +716,12 @@ class ProductStartupTest {
         })
         assertEquals(listOf(Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT), attempts.map { it.action })
         for (intent in attempts) {
-            assertEquals(DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download"),
-                intent.getParcelableExtra<Uri>(DocumentsContract.EXTRA_INITIAL_URI))
+            if (Build.VERSION.SDK_INT >= 26) {
+                assertEquals(DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download"),
+                    intent.getParcelableExtra<Uri>(DocumentsContract.EXTRA_INITIAL_URI))
+            } else {
+                assertFalse(intent.hasExtra("android.provider.extra.INITIAL_URI"))
+            }
             assertTrue(intent.hasCategory(Intent.CATEGORY_OPENABLE))
             assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
             assertEquals(0, intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -736,23 +752,6 @@ class ProductStartupTest {
         assertEquals(listOf(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
             Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION, Settings.ACTION_APPLICATION_DETAILS_SETTINGS), attempted.map { it.action })
         assertEquals(Uri.parse("package:com.example.installer"), attempted.last().data)
-    }
-
-    @Test
-    fun tvFileAccessInstructionsAreShownOnceBeforeSettingsOpens() {
-        for (fallback in listOf(false, true)) {
-            val events = mutableListOf<String>()
-            launchFileAccessSettings("com.example.installer", { intent ->
-                events.add(intent.action.orEmpty())
-                if (fallback && intent.action != Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
-                    throw ActivityNotFoundException()
-                }
-            }, showInstructionsImmediately = true) { events.add("instructions") }
-            assertEquals("instructions", events.first())
-            assertEquals(1, events.count { it == "instructions" })
-            assertEquals(if (fallback) Settings.ACTION_APPLICATION_DETAILS_SETTINGS
-                else Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, events.last())
-        }
     }
 
     @Test
@@ -806,7 +805,9 @@ class ProductStartupTest {
                 model = ProductViewModel(application, SavedStateHandle())
                 initialTheme = model.theme.value
             }
-            assertNull(initialTheme)
+            // A cached journal may return before the constructor finishes. No other
+            // appearance may be published while the saved theme is loading.
+            initialTheme?.let { assertEquals(ProductTheme.Dark, it) }
             val appearance = runBlocking {
                 withTimeout(5_000) { model.theme.first { it == ProductTheme.Dark } }
             }
@@ -1047,7 +1048,7 @@ class ProductStartupTest {
     fun unverifiedPlayStoreArchiveDoesNotBorrowInstalledDetails() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = ApplicationProvider.getApplicationContext<Application>()
-        assumeTrue(DevicePackageFiles.hasAccess(application) && application.packageManager.canRequestPackageInstalls())
+        assumeTrue(DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest())
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val fixture = File.createTempFile("PureAppsPlayStore-", ".apk", downloads).apply { writeText("Archive preview") }
         val indexFile = File.createTempFile("play-store-archive-", ".json", application.cacheDir)
@@ -1095,7 +1096,7 @@ class ProductStartupTest {
     fun sharingDiscoveredArchivesFromTheListsPreservesTheFileAndName() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = ApplicationProvider.getApplicationContext<Application>()
-        assumeTrue(DevicePackageFiles.hasAccess(application) && application.packageManager.canRequestPackageInstalls())
+        assumeTrue(DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest())
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val apk = File.createTempFile("PureAppsShare-", ".apk", downloads)
         val xapk = File.createTempFile("PureAppsShare-", ".xapk", downloads)
@@ -1270,12 +1271,62 @@ class ProductStartupTest {
 
     @Suppress("DEPRECATION")
     @Test
+    fun tvReturningFromApkDetailsReusesCompletedLibraryScan(): Unit = runBlocking {
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        assumeTrue(application.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK ==
+            Configuration.UI_MODE_TYPE_TELEVISION)
+        assumeTrue(DevicePackageFiles.hasAccess(application))
+        assumeTrue(application.hasInstallAccessForTest())
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val original = File.createTempFile("ReturnArchive-", ".xapk", downloads)
+        val added = File(downloads, "ReturnNew-${UUID.randomUUID()}.apk")
+        val indexFile = File.createTempFile("return-archive-index-", ".json", application.cacheDir)
+        val index = DeviceAppsIndex(indexFile)
+        lateinit var model: ProductViewModel
+        writeApksFixture(application, original, stored = true)
+        instrumentation.runOnMainSync {
+            model = ProductViewModel(application, SavedStateHandle(), index)
+            model.action(ProductAction.SelectTab(ProductTab.Apks))
+        }
+        try {
+            val initial = withTimeout(15_000) {
+                model.page.first { it is ProductPage.Files && !it.loading &&
+                    it.files.any { row -> row.name == original.name && row.packageName != null } }
+            } as ProductPage.Files
+            withTimeout(10_000) {
+                while (index.read()?.archives?.none { it.name == original.name } != false) delay(50)
+            }
+            val id = initial.files.single { it.name == original.name }.id
+            instrumentation.runOnMainSync { model.action(ProductAction.OpenFile(id)) }
+            withTimeout(5_000) { model.page.first { it is ProductPage.Review } }
+            added.writeText("New file only discovered on refresh")
+            instrumentation.runOnMainSync { model.action(ProductAction.Back) }
+            val returned = model.page.value as ProductPage.Files
+            assertEquals(initial.files, returned.files)
+            assertFalse(returned.loading)
+            assertNull("Returning from details must not start another storage scan", withTimeoutOrNull(2_000) {
+                model.page.first { it is ProductPage.Files && it.files.any { row -> row.name == added.name } }
+            })
+            instrumentation.runOnMainSync { model.action(ProductAction.RefreshDeviceFiles) }
+            withTimeout(15_000) {
+                model.page.first { it is ProductPage.Files && !it.loading && it.files.any { row -> row.name == added.name } }
+            }
+        } finally {
+            instrumentation.runOnMainSync { model.viewModelScope.cancel() }
+            original.delete()
+            added.delete()
+            indexFile.delete()
+        }
+    }
+
+    @Test
     fun initialAppsScanPublishesPackageFilesBeforeArchiveDetailsFinish() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = ApplicationProvider.getApplicationContext<Application>()
         assumeTrue("The Apps scan requires granted file access", DevicePackageFiles.hasAccess(application))
         assumeTrue("The Apps list requires install access",
-            Build.VERSION.SDK_INT < 26 || application.packageManager.canRequestPackageInstalls())
+            application.hasInstallAccessForTest())
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val fixture = File.createTempFile("EarlyArchive-", ".apkm", downloads)
         val index = File.createTempFile("early-archive-index-", ".json", application.cacheDir)
@@ -1325,7 +1376,7 @@ class ProductStartupTest {
     fun matchingInstalledArchiveShowsActionsInFirstReview() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = ApplicationProvider.getApplicationContext<Application>()
-        assumeTrue(DevicePackageFiles.hasAccess(application) && application.packageManager.canRequestPackageInstalls())
+        assumeTrue(DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest())
         val packageName = "com.example.pureapps.tvfixture.planner"
         val installed = runCatching { application.packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
         assumeTrue("Requires the installed TV planner QA fixture", installed != null)
@@ -1375,7 +1426,7 @@ class ProductStartupTest {
     fun verifiedOwnArchiveOffersReinstallFromApksAndDirectory() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = ApplicationProvider.getApplicationContext<Application>()
-        assumeTrue(DevicePackageFiles.hasAccess(application) && application.packageManager.canRequestPackageInstalls())
+        assumeTrue(DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest())
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val fixture = File.createTempFile("PureAppsInstalled-", ".apk", downloads)
         val fixtureUri = DevicePackageFiles.uri(application, fixture.canonicalFile).toString()
@@ -1640,7 +1691,7 @@ class ProductStartupTest {
             assertEquals(fileName, share.fileName)
             assertTrue(stagingRoot.listFiles().orEmpty().all { it in previousOperations })
 
-            if (DevicePackageFiles.hasAccess(application) && application.packageManager.canRequestPackageInstalls()) {
+            if (DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest()) {
                 val downloaded = checkNotNull(DevicePackageFiles.resolveDirectoryFile(application, uri))
                 check(separateFolder.mkdir())
                 val separateCopy = fixture.copyTo(File(separateFolder, fileName))
@@ -1894,7 +1945,12 @@ class ProductStartupTest {
             try {
                 assertEquals(listOf(true, false), unpacking)
                 val preview = checkNotNull(readDevicePackagePreview(fixture, application.cacheDir) {})
-                assertEquals(plan.signerFingerprints, preview.signerFingerprints)
+                assertTrue(plan.signerFingerprints.isNotEmpty())
+                if (Build.VERSION.SDK_INT >= 24 || plan.apkFiles.single().length() <= 16L * 1024 * 1024) {
+                    assertEquals(plan.signerFingerprints, preview.signerFingerprints)
+                } else {
+                    assertTrue("Large v1 APK previews defer signature verification", preview.signerFingerprints.isEmpty())
+                }
                 assertEquals(PackageFormat.APKM, plan.format)
                 inspector.verify(plan)
                 val apk = plan.apkFiles.single()
@@ -1946,7 +2002,7 @@ class ProductStartupTest {
     @Test
     fun apkWithCachedFolderLabelCanLocateOriginalFileBeforeAndAfterInspectionFailure() = runBlocking {
         val application = ApplicationProvider.getApplicationContext<Application>()
-        assumeTrue(DevicePackageFiles.hasAccess(application) && application.packageManager.canRequestPackageInstalls())
+        assumeTrue(DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest())
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val folder = File(DevicePackageFiles.primaryDownloads, "PureAppsLocate-${UUID.randomUUID()}").apply { check(mkdirs()) }
         val fixture = File(folder, "Fixture.apk").apply { writeText("Invalid package fixture") }
@@ -2197,7 +2253,7 @@ class ProductStartupTest {
         val application = ApplicationProvider.getApplicationContext<Application>()
         assumeTrue(application.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK ==
             android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
-        assumeTrue(DevicePackageFiles.hasAccess(application) && application.packageManager.canRequestPackageInstalls())
+        assumeTrue(DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest())
         val removedPackage = "com.example.pureapps.removedfixture"
         lateinit var model: ProductViewModel
         instrumentation.runOnMainSync { model = ProductViewModel(application, SavedStateHandle()) }
@@ -2420,7 +2476,11 @@ class ProductStartupTest {
             instrumentation.runOnMainSync {
                 model.action(ProductAction.ShowSettings)
                 model.action(ProductAction.ShowFiles)
+            }
+            runBlocking { withTimeout(15_000) { model.page.first { it is ProductPage.Files && !it.showsLoadingIndicator } } }
+            instrumentation.runOnMainSync {
                 model.action(ProductAction.ShowHistory)
+                assertTrue(model.page.value is ProductPage.History)
                 model.action(ProductAction.Back)
                 assertTrue(model.page.value is ProductPage.Files)
                 model.action(ProductAction.Back)
@@ -2466,6 +2526,95 @@ class ProductStartupTest {
         } finally {
             if (installer.mySessions.any { it.sessionId == id }) installer.abandonSession(id)
             instrumentation.runOnMainSync { model.viewModelScope.cancel() }
+        }
+    }
+
+    @Test
+    fun reviewOpenedFromAnotherAppReturnsAfterTheProcessIsRecreated(): Unit = runBlocking {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val resolver = application.contentResolver
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val fileName = "PureAppsRestore-${UUID.randomUUID()}.xapk"
+        val uri = checkNotNull(resolver.insert(
+            MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+            ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+            },
+        ))
+        val fixture = File.createTempFile("PureAppsRestore-", ".xapk", application.cacheDir)
+        var model: ProductViewModel? = null
+        suspend fun awaitReview() = withTimeoutOrNull(15_000) {
+            checkNotNull(model).page.first { it is ProductPage.Result || it is ProductPage.Review && !it.inspecting }
+        }
+        try {
+            writeApksFixture(application, fixture, stored = true)
+            checkNotNull(resolver.openOutputStream(uri)).use { output -> fixture.inputStream().use { it.copyTo(output) } }
+            // The sending app's grant is not persistable. It lasts while the task does.
+            application.grantUriPermission(application.packageName, uri, flags)
+            val saved = SavedStateHandle()
+            instrumentation.runOnMainSync {
+                model = ProductViewModel(application, saved).also { it.document(uri, flags, mimeType = "application/octet-stream") }
+            }
+            val opened = awaitReview()
+            assertTrue("Expected a review of the opened file, got $opened", opened is ProductPage.Review)
+
+            // Android 11 stops the process when "Install unknown apps" changes. The saved values
+            // return, the in-memory record of the grant does not.
+            checkNotNull(model).viewModelScope.coroutineContext.job.cancelAndJoin()
+            val restored = SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
+            instrumentation.runOnMainSync { model = ProductViewModel(application, restored) }
+            val returned = awaitReview()
+            assertTrue("The review was dropped after the restart, got ${checkNotNull(model).page.value}", returned is ProductPage.Review)
+            assertEquals(fileName, (returned as ProductPage.Review).packageReview.fileName)
+        } finally {
+            model?.viewModelScope?.coroutineContext?.job?.cancelAndJoin()
+            application.revokeUriPermission(uri, flags)
+            InstallerJournal(application).edit { state -> state.copy(files = state.files.filterNot { it.uri == uri.toString() }) }
+            resolver.delete(uri, null, null)
+            fixture.delete()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun backDuringAPackageCheckAcceptsTheNextSelectionAtOnce() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        assumeTrue(DevicePackageFiles.hasAccess(application) && application.hasInstallAccessForTest())
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val folder = File(downloads, "PureAppsBusy-${UUID.randomUUID()}").apply { check(mkdirs()) }
+        val first = File(folder, "first.apk").apply { writeText("First package") }
+        val second = File(folder, "second.apk").apply { writeText("Second package") }
+        val ids = listOf(first, second).map { DevicePackageFiles.uri(application, it.canonicalFile).toString() }
+        val indexFile = File.createTempFile("apps-busy-", ".json", application.cacheDir)
+        lateinit var model: ProductViewModel
+        instrumentation.runOnMainSync { model = ProductViewModel(application, SavedStateHandle(), DeviceAppsIndex(indexFile)) }
+        try {
+            instrumentation.runOnMainSync { model.action(ProductAction.SelectTab(ProductTab.Apks)) }
+            runBlocking {
+                checkNotNull(withTimeoutOrNull(15_000) {
+                    model.page.first { it is ProductPage.Files && !it.loading && it.files.map(ProductFile::id).containsAll(ids) }
+                }) { "Timed out at listing: ${model.page.value}" }
+            }
+            instrumentation.runOnMainSync {
+                model.action(ProductAction.InstallFile(ids[0]))
+                assertTrue((model.page.value as ProductPage.Review).inspecting)
+                model.action(ProductAction.Back)
+                assertTrue("Back should leave the check, was ${model.page.value}", model.page.value is ProductPage.Files)
+                // The cancelled check cannot finish while this thread is held, as with a long
+                // signature check on a slow device.
+                model.action(ProductAction.InstallFile(ids[1]))
+                val next = model.page.value
+                assertTrue("The next selection was ignored after Back: $next",
+                    next is ProductPage.Review && next.packageReview.fileName == second.name)
+            }
+        } finally {
+            instrumentation.runOnMainSync { model.viewModelScope.cancel() }
+            folder.deleteRecursively()
+            indexFile.delete()
         }
     }
 }

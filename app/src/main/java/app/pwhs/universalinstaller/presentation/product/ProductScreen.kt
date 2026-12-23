@@ -65,6 +65,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,6 +96,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -118,6 +120,20 @@ import androidx.compose.ui.window.DialogProperties
 import app.pwhs.core.presentation.adaptive.FoldablePosture
 import app.pwhs.core.presentation.adaptive.LocalAdaptiveLayoutInfo
 import app.pwhs.universalinstaller.R
+import app.pwhs.universalinstaller.transfer.TransferPhase
+
+
+private val activeTransferPhases = setOf(TransferPhase.Connecting, TransferPhase.Pending, TransferPhase.Moving)
+
+/** A sleeping display stops the activity, which ends a transfer by design. Hold it awake only while one is under way. */
+@Composable
+private fun KeepScreenOn(enabled: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(view, enabled) {
+        view.keepScreenOn = enabled
+        onDispose { view.keepScreenOn = false }
+    }
+}
 
 @Composable
 fun ProductScreen(
@@ -127,6 +143,7 @@ fun ProductScreen(
     finishingUninstall: Boolean = false,
     onCheckForUpdates: (() -> Unit)? = null,
 ) {
+    KeepScreenOn(page is ProductPage.Transfer && page.wifi.phase in activeTransferPhases)
     val posture = LocalAdaptiveLayoutInfo.current.posture
     val density = LocalDensity.current
     val back = { onAction(ProductAction.Back) }
@@ -235,12 +252,17 @@ private fun ProductPageContent(
     }
     val navigation: @Composable () -> Unit = { if (wideNavigation) tabBar() }
     val bottomBar: @Composable () -> Unit = { if (!wideNavigation) tabBar() }
+    // Keep the unfiltered position through a details visit. A different main page starts fresh.
+    val libraryList = if (page is ProductPage.Files || page is ProductPage.Review ||
+        page is ProductPage.Progress || page is ProductPage.Result
+    ) remember { androidx.compose.foundation.lazy.LazyListState() } else null
     val pageState = rememberSaveableStateHolder()
     var previousPickerKey by rememberSaveable { mutableStateOf<String?>(null) }
     when (page) {
         is ProductPage.Home -> ProductHome(
             onAction = onAction, onRate = { showRating = true }, modifier = modifier, recent = page.recent,
             feedback = page.feedback, storage = page.storage, navigation = navigation, bottomBar = bottomBar,
+            instructionsDismissed = page.instructionsDismissed,
         )
         is ProductPage.Files -> pageState.SaveableStateProvider("library/${page.tab.name}") {
             ProductFiles(
@@ -248,6 +270,8 @@ private fun ProductPageContent(
                 onSearchFocus = { searching = it },
                 search = librarySearch,
                 searchOpen = librarySearchTab == page.tab,
+                listState = if (librarySearchTab == page.tab) remember { androidx.compose.foundation.lazy.LazyListState() }
+                    else checkNotNull(libraryList),
                 onSearchOpenChange = { open -> librarySearchTab = page.tab.takeIf { open } },
             )
         }
@@ -563,14 +587,18 @@ internal fun ProductConfirmDialog(
     @StringRes dismiss: Int = R.string.product_cancel,
     destructive: Boolean = false,
     titleIcon: Painter? = null,
+    wideOnTv: Boolean = false,
 ) {
+    val wideTv = wideOnTv && LocalConfiguration.current.isTvMode()
+    val dialogWidth = if (wideTv) 720.dp else 448.dp
+    val verticalMargin = if (wideTv) 24.dp else 8.dp
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(
-            Modifier.safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.safeDrawingPadding().padding(horizontal = 16.dp, vertical = verticalMargin),
             contentAlignment = Alignment.Center,
         ) {
             Surface(
-                Modifier.widthIn(max = 448.dp).fillMaxWidth().heightIn(max = maxHeight),
+                Modifier.widthIn(max = dialogWidth).fillMaxWidth().heightIn(max = maxHeight),
                 color = MaterialTheme.colorScheme.surface,
                 shape = MaterialTheme.shapes.large,
             ) {

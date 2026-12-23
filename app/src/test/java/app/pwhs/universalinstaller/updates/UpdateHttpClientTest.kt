@@ -4,7 +4,9 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -12,6 +14,19 @@ import java.net.URL
 import java.util.concurrent.LinkedBlockingQueue
 
 class UpdateHttpClientTest {
+    @Test fun uncheckedNetworkFailureIsReportedAsUnavailableInsteadOfEscaping() = runBlocking {
+        var disconnected = false
+        val blocked = object : HttpURLConnection(URL("https://updates.invalid/latest.json")) {
+            override fun connect() = Unit
+            override fun usingProxy() = false
+            override fun disconnect() { disconnected = true }
+            override fun getResponseCode(): Int = throw SecurityException("Permission denied (missing INTERNET permission?)")
+        }
+        val failure = runCatching { UpdateHttpClient { blocked }.fetch(null) }.exceptionOrNull()
+        assertTrue("Expected an IOException, was $failure", failure is IOException)
+        assertTrue(disconnected)
+    }
+
     @Test fun conditionalGetSendsNoDeviceOrInstalledVersionAndRefusesRedirects() = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val requests = LinkedBlockingQueue<List<String?>>()

@@ -74,4 +74,4 @@ private fun deleteFromStorage(
 private fun ProductFile.matchesFile(filename: String?, bytes: Long?, modified: Long?): Boolean =
     safeDisplayFileName(filename) == name &&
         (sizeBytes == null || bytes == null || sizeBytes == bytes) &&
-        (modifiedAtMillis == null || modified == null || modifiedAtMillis == modified)
+        (modifiedAtMillis == null || modified == null || sameModifiedTime(modifiedAtMillis, modified))

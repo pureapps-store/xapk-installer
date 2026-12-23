@@ -1,6 +1,6 @@
 # PureApps Installer
 
-Install an APK or XAPK you've downloaded on Android 7.0 or later. PureApps Installer shows which app the file contains, lets you review the version and source, then opens Android’s own installation prompt. The installer works offline and keeps your original files.
+Install an APK or XAPK you've downloaded on Android 5.1 (API 22) or later, including Android-based Fire OS 5 and later. PureApps Installer shows which app the file contains, lets you review the version and source, then opens Android’s own installation prompt. The installer works offline and keeps your original files.
 
 <p>
   <img src="release/store-listing/screenshots/phone/00-welcome.png" width="210" alt="Welcome screen with Choose a file and Browse a folder actions">

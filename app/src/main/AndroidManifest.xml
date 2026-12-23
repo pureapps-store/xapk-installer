@@ -47,11 +47,15 @@
         android:theme="@style/Theme.PureAppsInstaller"
         android:usesCleartextTraffic="false">
 
+        <!-- Android 11 stops the app when "Install unknown apps" changes. Under a translucent TV
+             Settings panel no state has been saved yet, and Android would discard this screen.
+             stateNotNeeded keeps it so Back returns here; the journal restores the setup page. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="uiMode"
             android:exported="true"
             android:launchMode="singleTask"
+            android:stateNotNeeded="true"
             android:theme="@style/Theme.PureAppsInstaller.Starting"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

@@ -48,6 +48,13 @@ internal data class SavedXapkReview(
 internal enum class Outcome { Installed, Partial, Failed, Canceled, Unknown, Uninstalled }
 
 @Serializable
+internal data class TvInstallCheck(val versionCode: Long, val signers: List<String>, val previousUpdate: Long?) {
+    fun matches(start: Long, updated: Long, version: Long, installedSigners: List<String>): Boolean =
+        updated >= start && (previousUpdate == null || updated > previousUpdate) &&
+            version == versionCode && signers.isNotEmpty() && signers == installedSigners
+}
+
+@Serializable
 internal data class Operation(
     val id: String,
     val fileId: String?,
@@ -70,6 +77,7 @@ internal data class Operation(
     val stagingId: String? = null,
     val reinstall: Boolean = false,
     val fileInstallSource: AppInstallSource? = null,
+    val tvCheck: TvInstallCheck? = null,
 ) {
     val stageId get() = stagingId ?: id
 }
@@ -104,6 +112,7 @@ internal data class JournalState(
     val appsPermissionSetupComplete: Boolean = false,
     val resumeTvInstallPermissionSetup: Boolean = false,
     val knownAppInstalls: List<KnownAppInstall> = emptyList(),
+    val homeInstructionsDismissed: Boolean = false,
 ) {
     /** Collapse only records which identify the same provider document. Preserve historical retries. */
     fun consolidateFiles(key: (String) -> String, persisted: Set<String>): JournalState {

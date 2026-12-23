@@ -11,6 +11,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.ArrayBlockingQueue
 import android.os.SystemClock
 import javax.net.ssl.SSLSocket
@@ -24,16 +25,21 @@ enum class TransferPhase { Starting, Ready, Connecting, Pending, Moving, Complet
 data class TransferState(
     val phase: TransferPhase = TransferPhase.Starting,
     val peers: List<TvPeer> = emptyList(),
-    val peer: TvPeer? = null,
+    val selectedPeer: TvPeer? = null,
     val discoveryFailed: Boolean = false,
     val address: String = "",
-    val code: String = "",
     val sender: String = "",
     val name: String = "",
     val bytes: Long = 0,
     val percent: Int = 0,
     val received: Uri? = null,
-)
+) {
+    val peer: TvPeer? get() = selectedPeer ?: peers.singleOrNull()
+
+    internal fun withAvailablePeers(available: List<TvPeer>) = if (phase == TransferPhase.Ready) {
+        copy(peers = available, selectedPeer = selectedPeer?.takeIf { it in available })
+    } else this
+}
 
 /** The screen owns the session. Never listen from a service or open a package on arrival. */
 internal class WifiTransfer(private val context: Context, private val scope: CoroutineScope) {
@@ -113,17 +119,15 @@ internal class WifiTransfer(private val context: Context, private val scope: Cor
         discovery.discover({ key, peer ->
             if (peer == null) found.remove(key) else found[key] = peer
             val available = found.values.distinctBy { it.pin }
-            change { old ->
-                old.copy(peers = available, peer = old.peer?.takeIf { it.pin.length == 12 || it in available ||
-                    old.phase != TransferPhase.Ready })
-            }
+            change { it.withAvailablePeers(available) }
         }, { change { it.copy(discoveryFailed = true) } })
     }
 
     fun select(peer: TvPeer) {
-        if (receiver || state.value.phase != TransferPhase.Ready) return
-        if (peer in state.value.peers || (peer.pin.matches(Regex("[0-9a-f]{12}")) && peer.address.isSiteLocalAddress)) {
-            mutable.update { it.copy(peer = peer) }
+        if (receiver) return
+        mutable.update { current ->
+            if (current.phase == TransferPhase.Ready && peer in current.peers) current.copy(selectedPeer = peer)
+            else current
         }
     }
 
@@ -133,10 +137,13 @@ internal class WifiTransfer(private val context: Context, private val scope: Cor
 
     fun send(uri: Uri, file: TransferFile) {
         val active = session ?: return
-        val peer = state.value.peer ?: return
+        val current = state.value
+        val peer = current.peer ?: return
         val bytes = file.sizeBytes ?: return
-        if (receiver || state.value.phase != TransferPhase.Ready || !validOffer(file.name, bytes)) return
-        mutable.update { it.copy(phase = TransferPhase.Connecting, name = file.name, bytes = bytes) }
+        if (receiver || current.phase != TransferPhase.Ready || !validOffer(file.name, bytes)) return
+        if (!mutable.compareAndSet(current, current.copy(
+                phase = TransferPhase.Connecting, selectedPeer = peer, name = file.name, bytes = bytes,
+            ))) return
         active.work.launch {
             with(active) {
                 try {
@@ -146,13 +153,15 @@ internal class WifiTransfer(private val context: Context, private val scope: Cor
                         socket.connect(InetSocketAddress(peer.address, TV_PORT), 8_000)
                         socket.startHandshake()
                         socket.soTimeout = 75_000
-                        change { it.copy(phase = TransferPhase.Pending, code = peer.pin.take(12)) }
+                        change { it.copy(phase = TransferPhase.Pending) }
                         val watchdog = watch(socket)
                         val accepted = try { sendOffer(DataInputStream(socket.inputStream), DataOutputStream(socket.outputStream),
                             deviceLabel, file.name, bytes, { track(checkNotNull(context.contentResolver.openInputStream(uri))) }, ::progress) }
                         finally { watchdog.cancel() }
                         change { it.copy(phase = if (accepted) TransferPhase.Complete else TransferPhase.Declined) }
                     }
+                } catch (_: SocketTimeoutException) {
+                    change { it.copy(phase = if (it.phase == TransferPhase.Pending) TransferPhase.Declined else TransferPhase.Failed) }
                 } catch (_: Exception) {
                     change { it.copy(phase = TransferPhase.Failed) }
                 }
@@ -161,13 +170,14 @@ internal class WifiTransfer(private val context: Context, private val scope: Cor
     }
 
     private fun Session.receive() {
+        var awaitingApproval = false
         try {
-            val (tls, pin) = receiverTls()
+            val (tls, pin) = receiverTls(context)
             track(tls.serverSocketFactory.createServerSocket() as ServerSocket).use { server ->
                 server.reuseAddress = true
                 server.bind(InetSocketAddress(TV_PORT), 1)
                 val address = lanAddress()?.hostAddress.orEmpty()
-                change { it.copy(phase = TransferPhase.Ready, address = address, code = pin.take(12)) }
+                change { it.copy(phase = TransferPhase.Ready, address = address) }
                 discovery.advertise(pin) { registered -> change { it.copy(discoveryFailed = !registered) } }
                 while (job.isActive) {
                     val socket = track(server.accept() as SSLSocket)
@@ -185,6 +195,7 @@ internal class WifiTransfer(private val context: Context, private val scope: Cor
                             change { it.copy(phase = TransferPhase.NoSpace) }
                             return
                         }
+                        awaitingApproval = true
                         change { it.copy(phase = TransferPhase.Pending, name = offer.name, bytes = offer.size, sender = offer.sender) }
                         val expires = SystemClock.elapsedRealtime() + 60_000
                         socket.soTimeout = 300
@@ -198,16 +209,15 @@ internal class WifiTransfer(private val context: Context, private val scope: Cor
                             try {
                                 // EOF means the phone canceled. Early payloads are never accepted.
                                 input.read()
-                                change { it.copy(phase = TransferPhase.Declined) }
                                 return
-                            } catch (_: java.net.SocketTimeoutException) { /* still awaiting the user */ }
+                            } catch (_: SocketTimeoutException) { /* still awaiting the user */ }
                         }
                         if (!accepted || !job.isActive) {
                             output.writeByte(0)
                             output.flush()
-                            change { it.copy(phase = TransferPhase.Declined) }
                             return
                         }
+                        awaitingApproval = false
                         socket.soTimeout = 25_000
                         progress(0)
                         val saved = saveReceived(context, offer) { sink ->
@@ -223,9 +233,16 @@ internal class WifiTransfer(private val context: Context, private val scope: Cor
                 }
             }
         } catch (_: Exception) {
-            change { it.copy(phase = TransferPhase.Failed) }
+            if (!awaitingApproval) change { it.copy(phase = TransferPhase.Failed) }
         } finally {
             discovery.close()
+            // Declined, expired, or canceled requests should leave the TV ready for another file.
+            // Restart only after the old listener and socket have closed, and only if still on Receive.
+            if (awaitingApproval && job.isActive) {
+                scope.launch {
+                    if (session === this@receive && receiver) start(true)
+                }
+            }
         }
     }
 }

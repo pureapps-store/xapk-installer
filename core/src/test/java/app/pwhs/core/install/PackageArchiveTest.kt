@@ -1,8 +1,10 @@
 package app.pwhs.core.install
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -75,14 +77,32 @@ class PackageArchiveTest {
         assertEquals(PackageProblem.TOO_LARGE, failure.problem)
     }
 
+    @Test fun readsDirectoryAcrossMultipleBufferBoundaries() {
+        val archive = temp.newFile()
+        ZipOutputStream(archive.outputStream()).use { output ->
+            repeat(4200) { index ->
+                output.putNextEntry(ZipEntry("assets/folder/file-$index"))
+                output.closeEntry()
+            }
+        }
+        PackageArchive.open(archive, maxEntries = 4200).use {
+            assertEquals(4200, it.entries.size)
+            assertEquals("assets/folder/file-4199", it.entries.last().name)
+        }
+    }
+
     @Test fun extractsDeflatedPayloadsAndStillRejectsAnIncorrectCrc() {
-        val payload = Random(1).nextBytes(512 * 1024)
+        val payload = Random(1).nextBytes(3 * 1024 * 1024 + 317)
         val archive = zip("base.apk" to payload)
         val destination = temp.newFile()
         PackageArchive.open(archive, maxEntries = 1).use {
-            val digest = it.extract(it.entries.single(), destination) {}
+            val digest = runBlocking { it.extract(it.entries.single(), destination) {} }
             assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(payload), digest)
             assertArrayEquals(payload, destination.readBytes())
+            // Android 8.1 and later identify the staged copy by its stamp and skip this digest.
+            val unhashed = temp.newFile()
+            assertNull(runBlocking { it.extract(it.entries.single(), unhashed, hash = false) {} })
+            assertArrayEquals(payload, unhashed.readBytes())
         }
 
         val bytes = archive.readBytes()
@@ -91,10 +111,30 @@ class PackageArchiveTest {
         zipFields.putInt(crcOffset, zipFields.getInt(crcOffset) xor 1)
         val invalid = temp.newFile().apply { writeBytes(bytes) }
         PackageArchive.open(invalid, maxEntries = 1).use {
-            val failure = assertThrows(PackageInspectionException::class.java) {
-                it.extract(it.entries.single(), destination) {}
+            for (hash in listOf(true, false)) {
+                val failure = assertThrows(PackageInspectionException::class.java) {
+                    runBlocking { it.extract(it.entries.single(), destination, hash) {} }
+                }
+                assertEquals(PackageProblem.INVALID, failure.problem)
             }
-            assertEquals(PackageProblem.INVALID, failure.problem)
+        }
+    }
+
+    @Test fun largeExtractionRejectsBothShortAndExcessOutput() {
+        val payload = Random(42).nextBytes(3 * 1024 * 1024)
+        val source = zip("base.apk" to payload).readBytes()
+        val fields = ByteBuffer.wrap(source).order(ByteOrder.LITTLE_ENDIAN)
+        val sizeOffset = fields.getInt(source.size - 6) + 24
+        for (delta in listOf(-1, 1)) {
+            fields.putInt(sizeOffset, payload.size + delta)
+            PackageArchive.open(temp.newFile().apply { writeBytes(source) }, 1).use { archive ->
+                val target = temp.newFile()
+                val error = assertThrows(PackageInspectionException::class.java) {
+                    runBlocking { archive.extract(archive.entries.single(), target) {} }
+                }
+                assertEquals(PackageProblem.INVALID, error.problem)
+                assertTrue(target.length() <= payload.size + delta)
+            }
         }
     }
 

@@ -23,7 +23,7 @@ def android(name):
     return ANDROID + name
 
 
-def audit(root, expected_package, expected_min_sdk=24, analytics="off", device_access=False):
+def audit(root, expected_package, expected_min_sdk=22, analytics="off", device_access=False):
     problems = []
     package = root.get("package")
     if not package or (expected_package and package != expected_package):
@@ -168,17 +168,29 @@ def audit(root, expected_package, expected_min_sdk=24, analytics="off", device_a
     return problems
 
 
+def read_manifest(path):
+    # Build tools emit UTF-8 XML and never require entity definitions or a DTD.
+    with path.open("rb") as stream:
+        data = stream.read(4 * 1024 * 1024 + 1)
+    if len(data) > 4 * 1024 * 1024:
+        raise ValueError("Manifest exceeds 4 MiB")
+    text = data.decode("utf-8-sig")
+    if "<!DOCTYPE" in text or "<!ENTITY" in text or "\x00" in text:
+        raise ValueError("Invalid manifest declaration")
+    return ET.fromstring(text)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--package")
     parser.add_argument("--analytics", choices=("off", "on"), default="off",
                         help="expected optional analytics surface (default: off)")
-    parser.add_argument("--min-sdk", type=int, default=24, help="expected minimum SDK for the inspected variant")
+    parser.add_argument("--min-sdk", type=int, default=22, help="expected minimum SDK for the inspected variant")
     parser.add_argument("--device-access", action="store_true", help="expect the direct-download storage permissions")
     args = parser.parse_args()
     problems = audit(
-        ET.parse(args.manifest).getroot(), args.package, args.min_sdk,
+        read_manifest(args.manifest), args.package, args.min_sdk,
         analytics=args.analytics, device_access=args.device_access,
     )
     if problems:

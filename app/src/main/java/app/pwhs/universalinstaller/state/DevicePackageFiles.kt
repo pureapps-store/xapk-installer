@@ -56,12 +56,12 @@ internal object DevicePackageFiles {
     fun hasAccess(context: Context): Boolean = enabled && if (Build.VERSION.SDK_INT >= 30) {
         Environment.isExternalStorageManager()
     } else {
-        context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
     }
 
     @Suppress("DEPRECATION")
     fun roots(context: Context): List<File> {
-        val storage = context.getSystemService(StorageManager::class.java)
+        val storage = (context.getSystemService(Context.STORAGE_SERVICE) as StorageManager)
         val volumes = if (Build.VERSION.SDK_INT >= 30) {
             storage.storageVolumes.mapNotNull { it.directory }
         } else {
@@ -156,10 +156,12 @@ internal object DevicePackageFiles {
         return breadcrumbs.toList()
     }
 
-    private fun storageLabel(context: Context, root: File): String =
-        context.getSystemService(StorageManager::class.java).getStorageVolume(root)?.let { volume ->
-            if (volume.isPrimary) context.getString(R.string.picker_internal_storage) else volume.getDescription(context)
-        } ?: root.name
+    private fun storageLabel(context: Context, root: File): String {
+        if (root == primaryStorage) return context.getString(R.string.picker_internal_storage)
+        if (Build.VERSION.SDK_INT < 24) return root.name
+        return (context.getSystemService(Context.STORAGE_SERVICE) as StorageManager).getStorageVolume(root)
+            ?.getDescription(context) ?: root.name
+    }
 
     fun indexedAddedDates(context: Context, files: List<File>, checkCancelled: () -> Unit): Map<String, Long> =
         buildMap {
@@ -241,9 +243,10 @@ internal object DevicePackageFiles {
         val id = DocumentsContract.getDocumentId(document)
         val volume = id.substringBefore(':')
         val path = id.substringAfter(':', "").takeIf(String::isNotEmpty) ?: return null
-        val storage = context.getSystemService(StorageManager::class.java)
+        val storage = (context.getSystemService(Context.STORAGE_SERVICE) as StorageManager)
         val root = roots(context).firstOrNull { directory ->
-            storage.getStorageVolume(directory)?.let { if (it.isPrimary) "primary" else it.uuid } == volume
+            if (Build.VERSION.SDK_INT < 24) volume == "primary" && directory == primaryStorage
+            else storage.getStorageVolume(directory)?.let { if (it.isPrimary) "primary" else it.uuid } == volume
         } ?: return null
         return resolve(context, uri(context, File(root, path)))
     }
@@ -321,7 +324,7 @@ internal object DevicePackageFiles {
         val values = read(MediaStore.MediaColumns.VOLUME_NAME, MediaStore.MediaColumns.RELATIVE_PATH,
             MediaStore.MediaColumns.DISPLAY_NAME) ?: return null
         val (volume, directory, name) = values
-        val storage = context.getSystemService(StorageManager::class.java)
+        val storage = (context.getSystemService(Context.STORAGE_SERVICE) as StorageManager)
         val root = roots.firstOrNull { root ->
             val mounted = storage.getStorageVolume(root)
             volume != null && (if (mounted?.isPrimary == true || root == primaryStorage)
@@ -332,7 +335,12 @@ internal object DevicePackageFiles {
     }
 
     private fun storageDocumentUri(context: Context, file: File, target: File, roots: List<File>): Uri? {
-        val storage = context.getSystemService(StorageManager::class.java)
+        if (Build.VERSION.SDK_INT < 24) {
+            if (!allowedRelativePath(primaryStorage, file)) return null
+            val path = target.relativeTo(primaryStorage).invariantSeparatorsPath
+            return DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY, "primary:$path")
+        }
+        val storage = (context.getSystemService(Context.STORAGE_SERVICE) as StorageManager)
         val volume = storage.getStorageVolume(file) ?: return null
         val volumeId = if (volume.isPrimary) "primary" else volume.uuid ?: return null
         val root = roots.filter { allowedRelativePath(it, file) }.maxByOrNull { it.path.length } ?: return null
@@ -360,6 +368,12 @@ internal fun sharedPackageFileFromMetadata(root: File, relativePath: String?, na
         relativePath.startsWith('/') || relativePath.split('/').any { it == "." || it == ".." }) return null
     return sharedPackageFile(File(File(root, relativePath), name).path, listOf(root))
 }
+
+/**
+ * Android reports one change time as whole seconds through NIO and MediaStore and with
+ * milliseconds through File and document providers. Compare what every source can represent.
+ */
+internal fun sameModifiedTime(first: Long?, second: Long?): Boolean = first?.div(1_000) == second?.div(1_000)
 
 internal fun mediaDateMillis(seconds: Long): Long? =
     seconds.takeIf { it in 1..Long.MAX_VALUE / 1_000 }?.times(1_000)

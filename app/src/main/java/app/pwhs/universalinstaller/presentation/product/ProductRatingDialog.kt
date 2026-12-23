@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.flow.first
 import app.pwhs.universalinstaller.R
 
 @Composable
@@ -65,7 +66,14 @@ internal fun ProductRatingDialog(onDismiss: () -> Unit, onRateOnPlayStore: () ->
     val submitFocus = remember { FocusRequester() }
     var submitFocusRequested by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        LaunchedEffect(Unit) { if (tv) fifthStarFocus.requestFocus() }
+        // A TV may assign initial focus to Close when the dialog window is attached.
+        val window = androidx.compose.ui.platform.LocalWindowInfo.current
+        LaunchedEffect(tv, window) {
+            if (tv) {
+                androidx.compose.runtime.snapshotFlow { window.isWindowFocused }.first { it }
+                fifthStarFocus.requestFocus()
+            }
+        }
         LaunchedEffect(submitFocusRequested) {
             if (submitFocusRequested) {
                 submitFocus.requestFocus()

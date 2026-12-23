@@ -1,6 +1,6 @@
 # Compatibility
 
-PureApps Installer builds with a minimum API level of 24 and a target of 36. The Android package installer remains the final authority on upgrades, package visibility, supported ABI, minimum requirements and device policy. Verify a package's required device features before distribution.
+PureApps Installer builds with a minimum API level of 22 and a target of 36. The Android package installer remains the final authority on upgrades, package visibility, supported ABI, minimum requirements and device policy. Verify a package's required device features before distribution.
 
 | Input | Supported scope |
 | --- | --- |

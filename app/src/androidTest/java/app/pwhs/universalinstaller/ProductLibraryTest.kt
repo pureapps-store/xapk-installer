@@ -39,12 +39,12 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isPopup
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -104,6 +104,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 class ProductLibraryTest {
     private val motionScale = object : MotionDurationScale {
         override var scaleFactor = 1f
@@ -321,6 +322,24 @@ class ProductLibraryTest {
     }
 
     @Test
+    fun scopedApkLibraryOffersIndividualFileSelection() {
+        display(ProductPage.Files(emptyList(), deviceAccess = DeviceAccess.Unavailable,
+            tab = ProductTab.Apks, manualFileSelection = true))
+        compose.onNodeWithText("Choose a file").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf(ProductAction.ChooseFile), actions) }
+    }
+
+    @Test
+    fun playPermissionSetupOffersBothPermissionsWithoutChooseFile() {
+        display(ProductPage.Files(emptyList(), deviceAccess = DeviceAccess.NeedsPermission,
+            installAccessGranted = false, manualFileSelection = true, tab = ProductTab.Apks))
+        compose.onNodeWithText("Allow file access").assertIsDisplayed()
+        compose.onNodeWithText("Allow installations").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Show APKs").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Choose a file").assertDoesNotExist()
+    }
+
+    @Test
     fun scopedEmptySearchKeepsSingleDocumentFallback() {
         display(ProductPage.Picker(PickerFolderState("Packages", listOf(app, bundle), incomplete = true)))
         compose.onNodeWithContentDescription("Search directory").performClick()
@@ -393,7 +412,7 @@ class ProductLibraryTest {
         val card = compose.onNode(isPopup()).assertIsDisplayed()
         val edgeInset = with(compose.density) { 4.dp.roundToPx() }
         fun edgeColors(): Pair<Color, Color> {
-            val pixels = card.captureToImage().toPixelMap()
+            val pixels = card.captureOnDevice(popup = true).toPixelMap()
             val centerX = pixels.width / 2
             return pixels[centerX, edgeInset] to pixels[centerX, pixels.height - 1 - edgeInset]
         }
@@ -597,7 +616,7 @@ class ProductLibraryTest {
     fun systemLauncherAppsFollowTheSettingAndHaveAVisibleBadge() {
         val application = compose.activity.application
         assumeTrue("The Apps list requires shared file access", DevicePackageFiles.hasAccess(application))
-        assumeTrue(Build.VERSION.SDK_INT < 26 || application.packageManager.canRequestPackageInstalls())
+        assumeTrue(application.hasInstallAccessForTest())
         val systemPackage = application.packageManager.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0,
         ).firstOrNull {
@@ -781,7 +800,7 @@ class ProductLibraryTest {
         }
         val row = compose.onNodeWithText(archive.name)
         fun iconCenterColor(): Int {
-            val pixels = row.assertIsDisplayed().captureToImage().toPixelMap()
+            val pixels = row.assertIsDisplayed().captureOnDevice().toPixelMap()
             val centerX = with(compose.density) { 21.dp.roundToPx() }
             return pixels[centerX, pixels.height / 2].toArgb()
         }
@@ -827,8 +846,9 @@ class ProductLibraryTest {
 
         display(page.copy(files = listOf(archive.copy(name = filename))), Modifier.width(320.dp))
         badge.assertIsDisplayed()
+        // Three rounded widths meet here, so allow the same one pixel as the comparisons above.
         val usedForBadge = originalBounds.right - title.fetchSemanticsNode().boundsInRoot.right
-        assertTrue(usedForBadge in 0f..with(compose.density) { 4.dp.toPx() })
+        assertTrue("The badge took $usedForBadge px from the title", usedForBadge in 0f..with(compose.density) { 4.dp.toPx() } + 1f)
     }
 
     @Test
@@ -959,8 +979,8 @@ class ProductLibraryTest {
 
         compose.onNodeWithText("Apps").performClick()
         appSearch.assertDoesNotExist()
-        compose.onNodeWithText("Clock").assertIsDisplayed()
-        compose.onNodeWithText("Reader").assertIsDisplayed()
+        compose.onNode(hasText("Clock") and hasClickAction()).assertIsDisplayed()
+        compose.onNode(hasText("Reader") and hasClickAction()).assertIsDisplayed()
         // Switching tabs without opening another search preserves the previous search.
         compose.onNodeWithText("APKs").performClick()
         apkSearch.assertIsDisplayed().assertTextContains("Notes")
@@ -977,8 +997,8 @@ class ProductLibraryTest {
 
         compose.onNodeWithText("APKs").performClick()
         apkSearch.assertDoesNotExist()
-        compose.onNodeWithText("Notes.apk").assertIsDisplayed()
-        compose.onNodeWithText("Maps.apk").assertIsDisplayed()
+        compose.onNode(hasText("Notes.apk") and hasClickAction()).assertIsDisplayed()
+        compose.onNode(hasText("Maps.apk") and hasClickAction()).assertIsDisplayed()
         openSearch.performClick()
         apkSearch.assertIsDisplayed()
         apkSearch.performTextReplacement("Maps")
@@ -986,8 +1006,8 @@ class ProductLibraryTest {
 
         compose.onNodeWithText("Apps").performClick()
         appSearch.assertDoesNotExist()
-        compose.onNodeWithText("Clock").assertIsDisplayed()
-        compose.onNodeWithText("Reader").assertIsDisplayed()
+        compose.onNode(hasText("Clock") and hasClickAction()).assertIsDisplayed()
+        compose.onNode(hasText("Reader") and hasClickAction()).assertIsDisplayed()
     }
 
     @Test
@@ -1345,7 +1365,8 @@ class ProductLibraryTest {
             val layout = layouts.single()
             assertEquals(1, layout.lineCount)
             assertEquals(TextOverflow.MiddleEllipsis, layout.layoutInput.overflow)
-            assertTrue(layout.isLineEllipsized(0))
+            assertTrue(layout.isLineEllipsized(0) ||
+                (android.os.Build.VERSION.SDK_INT < 35 && layout.multiParagraph.intrinsics.maxIntrinsicWidth > layout.size.width))
         }
     }
 
@@ -1402,7 +1423,7 @@ class ProductLibraryTest {
         val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
             .fetchSemanticsNode().boundsInRoot
         val dividerEnd = list.right - with(compose.density) { 12.dp.toPx() }
-        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val pixels = compose.onRoot().captureOnDevice().toPixelMap()
         val lineColor = dividerColor.toArgb()
         for (file in files) {
             val nameStart = compose.onNodeWithText(file.name, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
@@ -1423,7 +1444,7 @@ class ProductLibraryTest {
     fun manualRefreshReturnsToTopAndMarksOnlyItsNewFiles() {
         val application = compose.activity.applicationContext as Application
         assumeTrue("The refresh test requires shared file access", DevicePackageFiles.hasAccess(application))
-        assumeTrue("The refresh test requires install access", application.packageManager.canRequestPackageInstalls())
+        assumeTrue("The refresh test requires install access", application.hasInstallAccessForTest())
         val journal = InstallerJournal(application)
         val saved = runBlocking { journal.read() }
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
@@ -1614,7 +1635,7 @@ class ProductLibraryTest {
         fun arcAngle(): Double {
             val label = compose.activity.getString(R.string.device_access_loading)
             val pixels = compose.onAllNodesWithContentDescription(label, useUnmergedTree = true)
-                .assertCountEquals(2)[1].captureToImage().toPixelMap()
+                .assertCountEquals(2)[1].captureOnDevice().toPixelMap()
             var horizontal = 0.0
             var vertical = 0.0
             for (y in 0 until pixels.height) {

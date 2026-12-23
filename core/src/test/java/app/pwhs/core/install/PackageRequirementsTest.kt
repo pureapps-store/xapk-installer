@@ -23,6 +23,23 @@ class PackageRequirementsTest {
     private val example = "com.example.fixture"
     private val asset = "main.1.$example.obb"
 
+    @Test fun skipsOnlyCpuSplitsThatAnotherMemberReplaces() {
+        val members = listOf(
+            "base.apk", "split_config.arm64_v8a.apk", "split_config.armeabi_v7a.apk", "split_config.x86_64.apk",
+            "split_config.xhdpi.apk", "split_config.en.apk", "split_feature.config.x86.apk", "x86.apk",
+        )
+        assertEquals(mapOf(1 to 2, 3 to 2), redundantAbiMembers(members, listOf("armeabi-v7a", "armeabi")))
+        assertEquals(mapOf(2 to 1, 3 to 1), redundantAbiMembers(members, listOf("arm64-v8a", "armeabi-v7a", "armeabi")))
+        // Without a usable sibling every member is extracted so the CPU mismatch is still reported.
+        assertEquals(emptyMap<Int, Int>(), redundantAbiMembers(members, listOf("riscv64")))
+        assertEquals(
+            emptyMap<Int, Int>(),
+            redundantAbiMembers(listOf("config.x86.apk", "a/config.x86.apk", "config.arm64_v8a.apk"), listOf("x86")),
+        )
+        assertEquals("arm64_v8a", namedSplitAbi("splits/Config.ARM64_V8A.APK"))
+        assertNull(namedSplitAbi("arm64_v8a.apk"))
+    }
+
     @Test fun preservesFileSuffixAndStripsDirectionalControlsFromDisplayedNames() {
         val normal = "a".repeat(180) + "-for-tablet.xapk"
         assertEquals(normal, safeDisplayFileName(normal))

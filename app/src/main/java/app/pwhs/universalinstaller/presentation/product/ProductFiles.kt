@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -182,8 +183,8 @@ internal fun ProductFiles(
     search: TextFieldState,
     searchOpen: Boolean,
     onSearchOpenChange: (Boolean) -> Unit,
+    listState: LazyListState,
 ) {
-    val listState = remember { LazyListState() }
     var filtersOpen by remember { mutableStateOf(false) }
     var requestSearchFocus by remember { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(FileSort.Recent) }
@@ -240,6 +241,12 @@ internal fun ProductFiles(
         }} else null,
         actions = {
             if (!page.showPermissionSetup) {
+                if (page.manualFileSelection && hasFiles) {
+                    ProductHeaderIconButton(onClick = { onAction(ProductAction.ChooseFile) }, enabled = !page.loading) {
+                        Icon(painterResource(R.drawable.library_folder), stringResource(R.string.product_choose_file),
+                            Modifier.size(productHeaderActionIconSize))
+                    }
+                }
                 val defaultColors = IconButtonDefaults.iconButtonColors()
                 val activeColors = defaultColors.copy(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -307,6 +314,7 @@ internal fun ProductFiles(
             LibraryTabs(page.tab) { next ->
                 focus.clearFocus(force = true)
                 onSearchFocus(false)
+                listState.requestScrollToItem(0)
                 onAction(ProductAction.SelectTab(next))
             }
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
@@ -385,7 +393,7 @@ private fun AppsFileList(
     val listInset = 16.dp
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var deletionTarget by remember { mutableStateOf<ProductFile?>(null) }
-    val locale = LocalConfiguration.current.locales[0]
+    val locale = (androidx.core.os.ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: java.util.Locale.getDefault())
     val metadata = rememberFileRowMetadata(dateFirst = true)
     val actionLabelWidth = fileActionLabelWidth()
     val sorted = remember(files, sort, locale, page.tab) {
@@ -420,10 +428,10 @@ private fun AppsFileList(
     var previousFirstId by rememberSaveable { mutableStateOf<String?>(null) }
     if (previousFirstId != firstFileId) {
         // A scan can insert rows above the first item Compose would otherwise anchor.
-        val keepTopVisible = previousFirstId != null && firstFileId != null &&
-            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
         SideEffect {
-            if (keepTopVisible) listState.requestScrollToItem(0)
+            if (previousFirstId != null && firstFileId != null &&
+                listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+            ) listState.requestScrollToItem(0)
             previousFirstId = firstFileId
         }
     }
@@ -471,6 +479,11 @@ private fun AppsFileList(
                                     page.tab == ProductTab.Files -> R.string.library_no_installed_apps_hint
                                     else -> R.string.library_empty_files
                                 },
+                                action = if (page.manualFileSelection) {{
+                                    ProductButton(R.string.product_choose_file, Modifier.widthIn(max = 240.dp)) {
+                                        onAction(ProductAction.ChooseFile)
+                                    }
+                                }} else null,
                             )
                         }
                     } else {
@@ -602,13 +615,24 @@ internal fun Modifier.productScrollbar(scroll: ScrollableState): Modifier {
             drawContent()
             val alpha = opacity.value
             if (alpha == 0f || trackHeight <= 0f) return@onDrawWithContent
-            val indicator = scroll.scrollIndicatorState ?: return@onDrawWithContent
-            val content = indicator.contentSize
-            val viewport = indicator.viewportSize
-            val offset = indicator.scrollOffset
-            if (viewport <= 0 || content <= viewport || content == Int.MAX_VALUE || offset == Int.MAX_VALUE) {
-                return@onDrawWithContent
+            // Compose versions supporting Lollipop expose scroll position directly.
+            val (content, viewport, offset) = when (scroll) {
+                is ScrollState -> Triple(
+                    scroll.maxValue.toLong() + scroll.viewportSize,
+                    scroll.viewportSize, scroll.value.toLong(),
+                )
+                is LazyListState -> {
+                    val info = scroll.layoutInfo
+                    val visible = info.visibleItemsInfo
+                    if (visible.isEmpty()) return@onDrawWithContent
+                    val average = visible.map { it.size }.average() + info.mainAxisItemSpacing
+                    Triple((average * info.totalItemsCount).toLong(),
+                        info.viewportEndOffset - info.viewportStartOffset,
+                        (average * scroll.firstVisibleItemIndex + scroll.firstVisibleItemScrollOffset).toLong())
+                }
+                else -> return@onDrawWithContent
             }
+            if (viewport <= 0 || content <= viewport || content >= Int.MAX_VALUE) return@onDrawWithContent
             val thumbHeight = (trackHeight * (viewport.toFloat() / content)).coerceIn(minThumbHeight, trackHeight)
             val position = when {
                 !scroll.canScrollBackward -> 0f
@@ -791,7 +815,7 @@ private fun AppsPermissionOption(
 }
 
 @Composable
-private fun AppsRefreshIndicator(modifier: Modifier, initialScan: Boolean) {
+internal fun AppsRefreshIndicator(modifier: Modifier, initialScan: Boolean) {
     if (initialScan) {
         val scanningLabel = stringResource(R.string.device_access_scanning)
         Surface(
@@ -1248,7 +1272,7 @@ internal fun localizedFileDate(time: Long, style: Int = DateFormat.MEDIUM): Stri
 @Composable
 private fun rememberRelativeDateFormatter(style: Int): RelativeDateFormatter {
     val context = LocalContext.current
-    val locale = LocalConfiguration.current.locales[0]
+    val locale = (androidx.core.os.ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: java.util.Locale.getDefault())
     val zone = TimeZone.getDefault()
     val today = Calendar.getInstance(zone, locale)
     return remember(context, style, locale, zone, today.get(Calendar.YEAR), today.get(Calendar.DAY_OF_YEAR)) {
@@ -1259,7 +1283,7 @@ private fun rememberRelativeDateFormatter(style: Int): RelativeDateFormatter {
 @Composable
 internal fun rememberFileRowMetadata(dateFirst: Boolean = false): FileRowMetadata {
     val context = LocalContext.current
-    val locale = LocalConfiguration.current.locales[0]
+    val locale = (androidx.core.os.ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: java.util.Locale.getDefault())
     val timeZone = TimeZone.getDefault()
     val use24Hour = android.text.format.DateFormat.is24HourFormat(context)
     val dateFormatter = rememberRelativeDateFormatter(DateFormat.MEDIUM)

@@ -1,6 +1,10 @@
 package app.pwhs.core.install
 
 import com.android.apksig.util.DataSources
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import ru.solrudev.ackpine.compress.archivers.zip.ZipArchiveEntry
 import ru.solrudev.ackpine.compress.archivers.zip.ZipFile
 import java.io.ByteArrayInputStream
@@ -77,10 +81,61 @@ internal class PackageArchive private constructor(
         }
     }
 
-    fun extract(entry: ZipArchiveEntry, destination: File, checkActive: () -> Unit): ByteArray {
-        val digest = MessageDigest.getInstance("SHA-256")
-        destination.outputStream().use { output -> stream(entry, output, digest, checkActive) }
-        return digest.digest()
+    /** The entry CRC is always checked. The SHA-256 of the extracted bytes is returned only when [hash] is set. */
+    suspend fun extract(entry: ZipArchiveEntry, destination: File, hash: Boolean = true, checkActive: () -> Unit): ByteArray? {
+        val digest = if (hash) MessageDigest.getInstance("SHA-256") else null
+        destination.outputStream().use { output ->
+            if (entry.size < 2 * MIB) {
+                stream(entry, output, digest, checkActive)
+            } else {
+                extractLarge(entry, output, digest, checkActive)
+            }
+        }
+        return digest?.digest()
+    }
+
+    // Keep a single ordered checksum worker alive for the entire APK. The reader and
+    // writer share a block with it until both have finished, then recycle that block.
+    private suspend fun extractLarge(
+        entry: ZipArchiveEntry,
+        output: OutputStream,
+        digest: MessageDigest?,
+        checkActive: () -> Unit,
+    ) = coroutineScope {
+        val crc = CRC32()
+        val blockSize = if (entry.size >= 16 * MIB) 512 * 1024 else ARCHIVE_TRANSFER_BUFFER
+        val available = Channel<ByteArray>(2)
+        val pending = Channel<Pair<ByteArray, Int>>(2)
+        repeat(2) { available.send(ByteArray(blockSize)) }
+        val checksum = launch(Dispatchers.Default) {
+            for ((buffer, count) in pending) {
+                crc.update(buffer, 0, count)
+                digest?.update(buffer, 0, count)
+                available.send(buffer)
+            }
+        }
+        var size = 0L
+        openEntry(entry).use { input ->
+            while (size < entry.size) {
+                checkActive()
+                val buffer = available.receive()
+                val limit = minOf(buffer.size.toLong(), entry.size - size).toInt()
+                var count = 0
+                // Inflaters may return short reads. Batch them before scheduling or writing.
+                while (count < limit) {
+                    val read = input.read(buffer, count, limit - count)
+                    if (read <= 0) reject(PackageProblem.INVALID)
+                    count += read
+                }
+                pending.send(buffer to count)
+                output.write(buffer, 0, count)
+                size += count
+            }
+            if (input.read() != -1) reject(PackageProblem.INVALID)
+        }
+        pending.close()
+        checksum.join()
+        if (crc.value != entry.crc) reject(PackageProblem.INVALID)
     }
 
     fun copy(entry: ZipArchiveEntry, destination: File, checkActive: () -> Unit) {
@@ -175,7 +230,8 @@ internal class PackageArchive private constructor(
                     }
                     val key = Normalizer.normalize(entry.name.removeSuffix("/"), Normalizer.Form.NFC)
                         .lowercase(Locale.ROOT)
-                    val firstName = names.putIfAbsent(key, entry.name)
+                    val firstName = names[key]
+                    if (firstName == null) names[key] = entry.name
                     if (entry.isUnixSymlink || (firstName != null &&
                         (!apkPayload || !isDistinctPayloadCase(firstName, entry.name) || !caseVariants.add(entry.name)))
                     ) reject(PackageProblem.INVALID)
@@ -244,8 +300,10 @@ internal class PackageArchive private constructor(
             count: Int,
             checkActive: () -> Unit,
         ) {
-            val header = ByteArray(CENTRAL_FILE_HEADER_BYTES)
-            val bytes = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+            // Directory records are contiguous even when their local headers are far apart.
+            val window = ByteBuffer.allocate(minOf(end - start, 64 * 1024L).toInt()).order(ByteOrder.LITTLE_ENDIAN)
+            var windowStart = start
+            window.limit(0)
             val localHeader = ByteArray(LOCAL_FILE_HEADER_BYTES)
             val localBytes = ByteBuffer.wrap(localHeader).order(ByteOrder.LITTLE_ENDIAN)
             val entryOffsets = HashSet<Long>(count)
@@ -253,10 +311,16 @@ internal class PackageArchive private constructor(
             var position = start
             repeat(count) {
                 checkActive()
-                if (position > end - header.size) reject(PackageProblem.INVALID)
-                input.readFullyAt(bytes, position)
-                if (bytes.getInt(0) != CENTRAL_FILE_HEADER_SIGNATURE) reject(PackageProblem.INVALID)
-                val localOffset = bytes.unsignedInt(42)
+                if (position > end - CENTRAL_FILE_HEADER_BYTES) reject(PackageProblem.INVALID)
+                if (position + CENTRAL_FILE_HEADER_BYTES > windowStart + window.limit()) {
+                    windowStart = position
+                    window.clear()
+                    window.limit(minOf(end - position, window.capacity().toLong()).toInt())
+                    input.readFullyAt(window.slice(), position)
+                }
+                val offset = (position - windowStart).toInt()
+                if (window.getInt(offset) != CENTRAL_FILE_HEADER_SIGNATURE) reject(PackageProblem.INVALID)
+                val localOffset = window.unsignedInt(offset + 42)
                 if (localOffset > start - localHeader.size || !entryOffsets.add(localOffset)) {
                     reject(PackageProblem.INVALID)
                 }
@@ -265,10 +329,11 @@ internal class PackageArchive private constructor(
                 val metadataSize = localBytes.unsignedShort(26) + localBytes.unsignedShort(28)
                 localMetadata += metadataSize
                 if (localMetadata > MAX_DIRECTORY_BYTES) reject(PackageProblem.TOO_LARGE)
-                if (localOffset + localHeader.size + metadataSize + bytes.unsignedInt(20) > start) {
+                if (localOffset + localHeader.size + metadataSize + window.unsignedInt(offset + 20) > start) {
                     reject(PackageProblem.INVALID)
                 }
-                position += header.size + bytes.unsignedShort(28) + bytes.unsignedShort(30) + bytes.unsignedShort(32)
+                position += CENTRAL_FILE_HEADER_BYTES + window.unsignedShort(offset + 28) +
+                    window.unsignedShort(offset + 30) + window.unsignedShort(offset + 32)
             }
             if (position != end) reject(PackageProblem.INVALID)
         }

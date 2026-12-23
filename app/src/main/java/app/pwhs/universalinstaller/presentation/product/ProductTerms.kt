@@ -92,28 +92,9 @@ private fun ProductLegalDocument(
                             allowContentAccess = false
                             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         }
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                val target = request.url
-                                if (request.isForMainFrame && target.buildUpon().fragment(null).build() == uri) return false
-                                if (request.isForMainFrame && request.hasGesture() && target.scheme in setOf("https", "mailto")) {
-                                    openExternalLink(target)
-                                }
-                                return true
-                            }
-
-                            override fun onPageFinished(view: WebView, url: String) {
-                                loading = false
-                            }
-
-                            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                if (request.isForMainFrame) failed = true
-                            }
-
-                            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
-                                if (request.isForMainFrame) failed = true
-                            }
-                        }
+                        webViewClient = LegalDocumentClient(
+                            uri, { openExternalLink(it) }, { loading = false }, { failed = true },
+                        )
                         loadUrl(uri.toString())
                     }
                 },
@@ -140,5 +121,42 @@ private class TvLegalWebView(context: Context, private val returnToHeader: () ->
             }
         }
         return true
+    }
+}
+
+/** Keep the same document boundary on pre-N WebViews, which receive the String callback. */
+internal class LegalDocumentClient(
+    private val document: Uri,
+    private val external: (Uri) -> Unit,
+    private val finished: () -> Unit,
+    private val failed: () -> Unit,
+) : WebViewClient() {
+    private fun intercept(target: Uri, userAction: Boolean): Boolean {
+        if (target.buildUpon().fragment(null).build() == document) return false
+        if (userAction && target.scheme in setOf("https", "mailto")) external(target)
+        return true
+    }
+
+    @Deprecated("Required by Android 5 and 6")
+    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+        val hit = view.hitTestResult
+        val link = hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE && hit.extra == url
+        return intercept(Uri.parse(url), link)
+    }
+
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+        !request.isForMainFrame || intercept(request.url, request.hasGesture())
+
+    override fun onPageFinished(view: WebView, url: String) = finished()
+
+    @Deprecated("Required by Android 5")
+    override fun onReceivedError(view: WebView, errorCode: Int, description: String?, failingUrl: String?) = failed()
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (request.isForMainFrame) failed()
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
+        if (request.isForMainFrame) failed()
     }
 }

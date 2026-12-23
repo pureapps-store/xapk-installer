@@ -6,10 +6,11 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.res.AssetFileDescriptor
-import android.content.res.Configuration
 import android.content.res.Resources
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.os.Process
 import android.os.CancellationSignal
 import android.provider.OpenableColumns
 import android.system.ErrnoException
@@ -147,9 +148,17 @@ class PackageInspector(context: Context) {
         withContext(Dispatchers.IO) { stagingDir(operationId).deleteRecursively() }
     }
 
+    /**
+     * Review plans live in memory, so a snapshot left by an earlier process can never be used again.
+     * A snapshot made by this process may belong to an inspection that is still running.
+     */
     suspend fun prune(keep: Set<UUID>) {
         withContext(Dispatchers.IO) {
-            val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
+            val now = System.currentTimeMillis()
+            val cutoff = if (Build.VERSION.SDK_INT >= 24) {
+                // Older releases report folder times in whole seconds. Leave that much margin.
+                now - (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()) - 2_000
+            } else now - TimeUnit.DAYS.toMillis(1)
             for (directory in root.listFiles().orEmpty()) {
                 val operation = runCatching { UUID.fromString(directory.name) }.getOrNull() ?: continue
                 if (operation !in keep && directory.lastModified() in 1 until cutoff) directory.deleteRecursively()
@@ -179,13 +188,14 @@ class PackageInspector(context: Context) {
         val directory = stagingDir(plan.operationId).canonicalFile
         try {
             for (file in plan.apkFiles) {
-                val digest = plan.fileDigests[file.name] ?: reject(PackageProblem.CHANGED)
                 if (!file.isFile || file.canonicalFile.parentFile != directory) {
                     reject(PackageProblem.CHANGED)
                 }
                 val stamp = plan.stagedApkStamps[file.name]
-                // An unchanged read-only private snapshot was already hashed and signature-checked during inspection.
+                // An unchanged read-only private snapshot was already signature-checked during inspection.
                 if (stamp != null && stamp == readOnlyStagedApkStamp(file)) continue
+                // A snapshot has a digest only when it could not be stamped. Without one, any change is final.
+                val digest = plan.fileDigests[file.name] ?: reject(PackageProblem.CHANGED)
                 if (!MessageDigest.isEqual(fileDigest(file), digest)) reject(PackageProblem.CHANGED)
             }
         } catch (_: IOException) {
@@ -265,13 +275,13 @@ class PackageInspector(context: Context) {
         val systemLocales = LocaleManagerCompat.getSystemLocales(context)
         val languages = (0 until systemLocales.size()).mapNotNullTo(hashSetOf()) { systemLocales[it]?.language }
         if (languages.isEmpty()) {
-            val locales = Resources.getSystem().configuration.locales
-            for (index in 0 until locales.size()) languages.add(locales[index].language)
+            val locales = androidx.core.os.ConfigurationCompat.getLocales(Resources.getSystem().configuration)
+            for (index in 0 until locales.size()) locales[index]?.language?.let(languages::add)
         }
         val features = preferred.filterIsInstance<Apk.Feature>().mapTo(hashSetOf(), Apk.Feature::name)
         // TV downloads can be tailored to another device's locale. Available localization splits
         // remain valid resources and may be required by the base APK even if the TV uses another language.
-        val tv = context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+        val tv = context.isTelevisionDevice()
         val localizations = apks.filterIsInstance<Apk.Localization>().filter {
             isApplicableLanguage(it.locale.language, it.configForSplit, languages, features, includeAllLanguages = tv)
         }
@@ -331,7 +341,7 @@ class PackageInspector(context: Context) {
             signerHistory = baseSigning.history,
             installedRelation = relation,
             obbCount = obbCount,
-            fileDigests = files.associate { it.file.name to it.digest },
+            fileDigests = files.mapNotNull { part -> part.digest?.let { part.file.name to it } }.toMap(),
             stagedApkStamps = files.mapNotNull { part -> part.stamp?.let { part.file.name to it } }.toMap(),
             sourceStamp = sourceStamp,
             nativeAbis = reportedAbiNames(files.flatMap { it.metadata.nativeAbis }),
@@ -341,11 +351,12 @@ class PackageInspector(context: Context) {
         )
     }
 
-    private fun readPart(file: File, digest: ByteArray, zip: PackageArchive): Part = inspectAt(InvalidPackageStage.APK_MANIFEST) {
+    private suspend fun readPart(file: File, digest: ByteArray?, zip: PackageArchive): Part = inspectAt(InvalidPackageStage.APK_MANIFEST) {
         val metadata = readApkMetadata(zip)
         val apk = Apk.fromUri(Uri.fromFile(file), context) ?: reject(PackageProblem.INVALID)
-        val stamp = if (Build.VERSION.SDK_INT >= 27 && file.setReadOnly()) readOnlyStagedApkStamp(file) else null
-        Part(file, digest, apk, metadata, stamp)
+        val stamp = if (STAMPS_STAGED_APKS && file.setReadOnly()) readOnlyStagedApkStamp(file) else null
+        // The stamp is what the install step checks. Hash the snapshot only when it could not be stamped.
+        Part(file, digest ?: if (stamp == null) fileDigest(file) else null, apk, metadata, stamp)
     }
 
     private suspend fun extractBundle(
@@ -362,7 +373,9 @@ class PackageInspector(context: Context) {
         val apkEntries = files.filter { it.name.endsWith(".apk", ignoreCase = true) }
         if (apkEntries.isEmpty()) reject(PackageProblem.UNSUPPORTED)
         if (apkEntries.size > MAX_SELECTED_APKS) reject(PackageProblem.TOO_LARGE)
-        ensureSpace(directory, apkEntries.sumOf { it.size })
+        // Skip CPU splits Android would discard on this device. They are often the largest members.
+        val redundant = redundantAbiMembers(apkEntries.map { it.name }, Build.SUPPORTED_ABIS.toList())
+        ensureSpace(directory, apkEntries.indices.filterNot(redundant::containsKey).sumOf { apkEntries[it].size })
         val manifestEntry = files.firstOrNull { it.name == "manifest.json" }
         val manifest = manifestEntry?.let {
             inspectAt(InvalidPackageStage.BUNDLE_METADATA) { JSONObject(zip.read(it, MAX_JSON_BYTES).decodeToString()) }
@@ -378,7 +391,7 @@ class PackageInspector(context: Context) {
             val entry = apkEntries[index]
             val staged = File(directory, "part-$index.apk")
             val digest = try {
-                zip.extract(entry, staged, checkActive)
+                zip.extract(entry, staged, hash = !STAMPS_STAGED_APKS, checkActive)
             } catch (error: IOException) {
                 if (error !is PackageInspectionException && !hasStagingSpace(directory)) {
                     reject(PackageProblem.STORAGE)
@@ -416,14 +429,24 @@ class PackageInspector(context: Context) {
             filename, sourceBytes, format, earlyDetails?.version, earlyDetails?.minSdk,
             (earlyDetails?.packageName ?: packageHint).takeIf { assetPaths.isEmpty() },
         ))
-        if (apkEntries.size == 1) {
-            output.add(stage(0))
-        } else {
-            // Each member has a positional archive stream and its own private target file.
-            output += coroutineScope {
-                apkEntries.indices.map { index -> async(bundleWorkers) { stage(index) } }.awaitAll()
+        // Each member has a positional archive stream and its own private target file.
+        suspend fun stageAll(indices: List<Int>): Map<Int, Part> =
+            if (indices.size == 1) mapOf(indices.single() to stage(indices.single())) else coroutineScope {
+                // Start large payloads early.
+                indices.sortedByDescending { apkEntries[it].size }
+                    .associateWith { index -> async(bundleWorkers) { stage(index) } }
+                    .mapValues { it.value.await() }
             }
+        val staged = HashMap(stageAll(apkEntries.indices.filterNot(redundant::containsKey)))
+        val namesHold = redundant.values.toSet().all { kept ->
+            (staged[kept]?.apk as? Apk.Libs)?.abi?.name.equals(namedSplitAbi(apkEntries[kept].name), ignoreCase = true)
         }
+        if (!namesHold) {
+            ensureSpace(directory, redundant.keys.sumOf { apkEntries[it].size })
+            staged += stageAll(redundant.keys.toList())
+        }
+        // Preserve archive order for split validation.
+        output += apkEntries.indices.mapNotNull(staged::get)
         onBundleUnpacking(false)
         return BundleMetadata(format, manifest, assetPaths)
     }
@@ -510,7 +533,7 @@ class PackageInspector(context: Context) {
                 val (name, size) = sourceDetails ?: readSourceDetails(source, signal)
                 onPreview(PackageInspectionPreview(name, size))
                 val directory = checkNotNull(file.parentFile)
-                val digest = MessageDigest.getInstance("SHA-256")
+                val digest = if (STAMPS_STAGED_APKS) null else MessageDigest.getInstance("SHA-256")
                 val descriptor = try {
                     resolver.openAssetFileDescriptor(source, "r", signal) ?: reject(PackageProblem.TEMPORARY_READ)
                 } catch (_: FileNotFoundException) {
@@ -560,13 +583,13 @@ class PackageInspector(context: Context) {
                                     nextSpaceCheck = total + 8 * MIB
                                 }
                                 output.write(buffer, 0, count)
-                                digest.update(buffer, 0, count)
+                                digest?.update(buffer, 0, count)
                             }
                         }
                         sourceStamp = before?.takeIf { it == packageSourceStamp(handle) }
                     }
                 }
-                continuation.resume(StagedSource(file, name, digest.digest(), sourceStamp))
+                continuation.resume(StagedSource(file, name, digest?.digest(), sourceStamp))
             } catch (error: Exception) {
                 val failure = when (error) {
                     is CancellationException, is PackageInspectionException -> error
@@ -682,11 +705,11 @@ class PackageInspector(context: Context) {
     }
 
     private data class StagedSource(
-        val file: File, val name: String?, val digest: ByteArray, val sourceStamp: PackageSourceStamp?,
+        val file: File, val name: String?, val digest: ByteArray?, val sourceStamp: PackageSourceStamp?,
     )
 
     private data class Part(
-        val file: File, val digest: ByteArray, val apk: Apk, val metadata: ApkMetadata, val stamp: StagedApkStamp?,
+        val file: File, val digest: ByteArray?, val apk: Apk, val metadata: ApkMetadata, val stamp: StagedApkStamp?,
     )
 
     private data class Signing(val current: Set<String>, val history: Set<String>)
@@ -762,6 +785,12 @@ private fun readOnlyStagedApkStamp(file: File): StagedApkStamp? {
 @SuppressLint("UsableSpace")
 private fun hasStagingSpace(directory: File?, bytes: Long = 0): Boolean =
     directory != null && bytes <= directory.usableSpace - STORAGE_RESERVE
+
+/**
+ * From Android 8.1 a read-only private snapshot is identified by its inode stamp, which changes with
+ * any later write. Hashing every staged byte a second time is then only needed on older releases.
+ */
+private val STAMPS_STAGED_APKS = Build.VERSION.SDK_INT >= 27
 
 private fun ensureSpace(directory: File, bytes: Long) {
     if (!hasStagingSpace(directory, bytes)) reject(PackageProblem.STORAGE)

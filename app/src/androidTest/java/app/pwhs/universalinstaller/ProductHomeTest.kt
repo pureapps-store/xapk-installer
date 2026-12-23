@@ -26,7 +26,6 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -34,7 +33,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isDisplayed
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -109,11 +108,11 @@ class ProductHomeTest {
 
         fun verifyPress(node: SemanticsNodeInteraction) {
             node.assertIsDisplayed()
-            val idle = node.captureToImage().toPixelMap()
+            val idle = node.captureOnDevice().toPixelMap()
             node.performTouchInput { down(center) }
             try {
                 compose.waitUntil(timeoutMillis = 2_000) {
-                    val pressed = node.captureToImage().toPixelMap()
+                    val pressed = node.captureOnDevice().toPixelMap()
                     (0 until idle.height step 4).sumOf { y ->
                         (0 until idle.width step 4).count { x ->
                             val before = idle[x, y]
@@ -136,9 +135,9 @@ class ProductHomeTest {
         verifyPress(compose.onNodeWithText(apk.name).performScrollTo())
 
         compose.runOnIdle { page.value = ProductPage.Files(listOf(apk), deviceAccess = DeviceAccess.Ready, tab = ProductTab.Apks) }
-        verifyPress(compose.onNodeWithText(apk.name))
+        verifyPress(compose.onNode(hasText(apk.name) and hasClickAction()))
         compose.runOnIdle { page.value = ProductPage.Files(listOf(installed), deviceAccess = DeviceAccess.Ready) }
-        verifyPress(compose.onNodeWithText(installed.name))
+        verifyPress(compose.onNode(hasText(installed.name) and hasClickAction()))
         compose.runOnIdle {
             page.value = ProductPage.Review(ProductReview(
                 "Calendar", "Calendar.apk", "com.example.calendar", "APK", 200L,
@@ -180,7 +179,7 @@ class ProductHomeTest {
                     rate.fetchSemanticsNode().boundsInRoot.center.y, 1f)
                 val root = compose.onRoot()
                 val bounds = root.fetchSemanticsNode().boundsInRoot
-                val pixels = root.captureToImage().toPixelMap()
+                val pixels = root.captureOnDevice().toPixelMap()
                 with(compose.density) {
                     for (button in listOf(rate, settings)) {
                         val center = button.fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
@@ -283,7 +282,7 @@ class ProductHomeTest {
     fun browseAppsSkipsPermissionsWhenBothAreOff() {
         val context = compose.activity
         assumeTrue(DevicePackageFiles.enabled && !DevicePackageFiles.hasAccess(context) &&
-            !context.packageManager.canRequestPackageInstalls())
+            !context.hasInstallAccessForTest())
         text(R.string.home_browse_apps).performScrollTo().performClick()
         compose.onNode(hasText("Apps") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)).assertExists()
         text(R.string.apps_permissions_title).assertDoesNotExist()
@@ -364,6 +363,45 @@ class ProductHomeTest {
         homeTab().performClick()
         text(R.string.home_installer_downloads).performScrollTo().assertHasClickAction().performClick()
         text(R.string.product_apks).assertIsSelected()
+    }
+
+    @Test
+    fun dismissingInstructionsMovesStorageUpAndKeepsItHidden() {
+        val page = mutableStateOf(ProductPage.Home())
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                PureAppsTheme {
+                    ProductScreen(page.value, onAction = { action ->
+                        if (action == ProductAction.DismissHomeInstructions) {
+                            page.value = page.value.copy(instructionsDismissed = true)
+                        }
+                    })
+                }
+            }
+        }
+        text(R.string.home_how_it_works).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.home_hide_instructions))
+            .performClick()
+        compose.waitForIdle()
+        text(R.string.home_how_it_works).assertDoesNotExist()
+        text(R.string.home_storage).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun scopedLibraryShowsInstallerStorageAndRecentFiles() {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                PureAppsTheme {
+                    ProductScreen(ProductPage.Home(storage = HomeStorage(
+                        installed = StorageSummary(2, 1_000_000L),
+                        installers = StorageSummary(0, 0L),
+                        hasDeviceScan = false,
+                    )), onAction = {})
+                }
+            }
+        }
+        text(R.string.home_installer_downloads).performScrollTo().assertHasClickAction().assertIsDisplayed()
+        text(R.string.home_recent_selected_files).performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -504,7 +542,7 @@ class ProductHomeTest {
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val root = compose.onRoot()
             val relativeHeading = heading.translate(-root.fetchSemanticsNode().boundsInRoot.topLeft)
-            val pixels = root.captureToImage().toPixelMap()
+            val pixels = root.captureOnDevice().toPixelMap()
             val iconLeft = with(compose.density) { (relativeHeading.left - 28.dp.toPx()).roundToInt() }
             val rows = (relativeHeading.top.roundToInt() until relativeHeading.bottom.roundToInt()).filter { y ->
                 (iconLeft until relativeHeading.left.roundToInt()).any { x ->
@@ -610,7 +648,7 @@ class ProductHomeTest {
             assertTrue(name.top > logo.bottom)
             assertEquals(logo.center.x, name.center.x, 1f)
 
-            val displayed = logoNode.captureToImage().toPixelMap()
+            val displayed = logoNode.captureOnDevice().toPixelMap()
             assertTrue("The green corner should be visible immediately", (0 until displayed.height).any { y ->
                 (0 until displayed.width).any { x ->
                     val pixel = displayed[x, y]
@@ -620,7 +658,7 @@ class ProductHomeTest {
             assertEquals(Color.White, displayed[displayed.width / 2, displayed.height / 12])
 
             compose.mainClock.advanceTimeBy(700)
-            val later = logoNode.captureToImage().toPixelMap()
+            val later = logoNode.captureOnDevice().toPixelMap()
             assertTrue("The startup logo should stay still", (0 until displayed.height).all { y ->
                 (0 until displayed.width).all { x -> displayed[x, y] == later[x, y] }
             })
@@ -816,8 +854,8 @@ class ProductHomeTest {
             R.string.help_section_library to R.string.library_help_access_title,
         )
         for ((title, firstQuestion) in groups) {
-            val header = text(title).performScrollTo().assert(heading).captureToImage().toPixelMap()
-            val row = text(firstQuestion).performScrollTo().captureToImage().toPixelMap()
+            val header = text(title).performScrollTo().assert(heading).captureOnDevice().toPixelMap()
+            val row = text(firstQuestion).performScrollTo().captureOnDevice().toPixelMap()
             assertEquals(row.width, header.width)
             assertTrue(header[header.width - 6, header.height / 2] != row[row.width - 6, row.height / 2])
         }

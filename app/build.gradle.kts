@@ -179,7 +179,7 @@ android {
         }
         configureEach {
             val isProduction = name == "release"
-            val deviceAccess = name in setOf("debug", "qa", "direct")
+            val deviceAccess = name in setOf("debug", "qa", "direct", "release")
             val site = if (isProduction) releaseAnalyticsSite else testAnalyticsSite
             val endpoint = if (isProduction) releaseAnalyticsEndpoint else testAnalyticsEndpoint
             buildConfigField("boolean", "DEVICE_PACKAGE_ACCESS", deviceAccess.toString())

@@ -134,7 +134,6 @@ internal fun ProductSettings(
                 ) { onAction(ProductAction.OpenLink(ProductLink.Support)) }
             }
         }
-        AnalyticsPreference()
         Column {
             LibraryHeading(R.string.library_settings_about)
             Row(
@@ -168,6 +167,8 @@ internal fun ProductSettings(
 internal fun LocalAppDataDialog(onDismiss: () -> Unit) {
     val tv = LocalConfiguration.current.isTvMode()
     val scroll = rememberScrollState()
+    val analytics = ProductAnalytics.get(LocalContext.current)
+    val analyticsEnabled by analytics.enabled.collectAsStateWithLifecycle()
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = if (tv) Modifier.widthIn(max = 740.dp).fillMaxWidth(.95f) else Modifier,
@@ -184,6 +185,7 @@ internal fun LocalAppDataDialog(onDismiss: () -> Unit) {
                 LocalAppDataSection(R.string.local_privacy_saved_heading, R.string.local_privacy_saved_detail)
                 LocalAppDataSection(R.string.local_privacy_access_heading, R.string.local_privacy_access_detail)
                 LocalAppDataSection(R.string.local_privacy_clear_heading, R.string.local_privacy_clear_detail)
+                AnalyticsWithdrawal(analytics.available && analyticsEnabled) { analytics.setEnabled(false) }
             }
         },
         confirmButton = {
@@ -225,36 +227,17 @@ internal fun SettingsToggleRow(@StringRes label: Int, checked: Boolean, modifier
 }
 
 @Composable
-internal fun AnalyticsPreference() {
-    val analytics = ProductAnalytics.get(LocalContext.current)
-    if (!analytics.available) return
-    val enabled by analytics.enabled.collectAsStateWithLifecycle()
-    AnalyticsChoice(enabled, analytics::setEnabled)
-}
-
-@Composable
-internal fun AnalyticsChoice(enabled: Boolean, onConsent: (Boolean) -> Unit) {
-    var disclose by rememberSaveable { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().productFocusRing()
-            .toggleable(value = enabled, role = Role.Switch) { requested ->
-                if (requested) disclose = true else onConsent(false)
+internal fun AnalyticsWithdrawal(enabled: Boolean, onWithdraw: () -> Unit) {
+    if (!enabled) return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LocalAppDataSection(R.string.analytics_enabled_heading, R.string.analytics_withdraw_detail)
+        if (LocalConfiguration.current.isTvMode()) {
+            TvDialogTextButton(R.string.analytics_turn_off, onClick = onWithdraw)
+        } else {
+            ProductTextButton(onClick = onWithdraw, modifier = Modifier.productFocusRing()) {
+                Text(stringResource(R.string.analytics_turn_off))
             }
-            .heightIn(min = 56.dp).padding(horizontal = tvFocusContentInset(), vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.analytics_label), style = MaterialTheme.typography.titleSmall)
-            ProductSupportingText(stringResource(R.string.analytics_optional))
         }
-        Switch(checked = enabled, onCheckedChange = null)
-    }
-    if (disclose && !enabled) {
-        AnalyticsConsentDialog(
-            onKeepOff = { disclose = false },
-            onAllow = { disclose = false; onConsent(true) },
-        )
     }
 }
 
@@ -267,6 +250,7 @@ internal fun AnalyticsConsentDialog(onKeepOff: () -> Unit, onAllow: () -> Unit) 
         dismiss = R.string.analytics_decline,
         onDismiss = onKeepOff,
         onConfirm = onAllow,
+        wideOnTv = true,
     )
 }
 

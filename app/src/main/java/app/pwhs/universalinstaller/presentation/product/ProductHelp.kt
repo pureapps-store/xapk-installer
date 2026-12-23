@@ -116,7 +116,7 @@ private fun TvHelpContact() {
 @Composable
 private fun QuickStart(modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    val locale = LocalConfiguration.current.locales[0]
+    val locale = (androidx.core.os.ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: java.util.Locale.getDefault())
     val numbers = remember(locale) { NumberFormat.getIntegerInstance(locale) }
     Surface(modifier, shape = MaterialTheme.shapes.large, color = colors.primaryContainer,
         contentColor = colors.onPrimaryContainer) {

@@ -1,0 +1,20 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="14dp" android:height="14dp"
+            android:viewportWidth="14" android:viewportHeight="14">
+            <group android:name="rotor" android:pivotX="7" android:pivotY="7">
+                <path android:pathData="M7,1 A6,6 0,0 1,12.706,8.854"
+                    android:strokeColor="#FFFFFFFF" android:strokeWidth="2"
+                    android:strokeLineCap="round" />
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="rotor">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="rotation" android:duration="700"
+                android:valueFrom="0" android:valueTo="360" android:valueType="floatType"
+                android:repeatCount="-1" android:interpolator="@android:anim/linear_interpolator" />
+        </aapt:attr>
+    </target>
+</animated-vector>

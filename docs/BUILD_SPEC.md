@@ -400,7 +400,7 @@ Audit exported Activities/receivers/services/providers, FileProvider paths, netw
 
 ### 7.1 SDK policy
 
-- **Recommended minSdk: 24 (Android 7.0)**, consistent with one inspected upstream Gradle snapshot. Confirm the actual pinned revision and dependencies. Do not lower minSdk to claim broader support without a tested compatibility audit; do not raise it without a justified blocker and owner-visible tradeoff. Very old Android releases are best-effort compatibility, not security guarantees.
+- **Minimum SDK: 22 (Android 5.1 / Fire OS 5)**, following the owner’s expanded device-support requirement and the Android 5.1 emulator compatibility checks. Target SDK remains 36. Physical Amazon Fire TV compatibility still requires hardware testing. Very old Android releases are best-effort compatibility, not security guarantees.
 - **targetSdk: at least 36** (Android 16), per Google Play phone/tablet requirements effective August 31, 2026, as retrieved for this specification. Reverify current requirements immediately before upload; use the latest necessary stable API level and supported tooling. Test target-specific behavior changes, edge-to-edge, background starts, permissions, PendingIntent and layout constraints. `compileSdk >= targetSdk`.
 - Retain the pinned Gradle wrapper, version catalog, compatible JDK and AGP/Kotlin configuration first. Upstream has documented JDK 17+ and SDK 36, but actual JDK requirements depend on the checkout. Record exact toolchain and install instructions in `README.md` and CI; avoid arbitrary version upgrades. No dynamic dependency versions, no random repositories, no unreviewed pre-release libraries.
 - Audit native `.so` files in the final release. Support 64-bit and 16 KB page-size devices; if native libs are present, verify ELF and APK alignment using Android official tools and run a 16 KB emulator/device. Pure Kotlin/Java artifacts still need actual compatibility testing. Preserve ARM64 and other supported ABIs where practical; do not filter out older/32-bit devices without justification. Test x86_64 emulator; don't assume target packages have compatible ABI variants. Recheck Play's current native/64-bit requirements.
@@ -475,7 +475,7 @@ Run automated tests on representative emulators, and manually test OEM hardware 
 
 | Group | Minimum representative coverage | Focus |
 |---|---|---|
-| Legacy | API 24/25 (if minSdk remains 24), API 26/28 | Legacy storage and installer permission changes |
+| Legacy | API 22, 23–25, 26/28 | Legacy storage, v1 signatures, native installation and installer permission changes |
 | Scoped storage | API 29, 30/31 | Storage restrictions, OBB capability, native confirmation |
 | Modern | API 33, 34, 35, 36 and newest stable available | Notification denial, package visibility, blocked old apps, target behavior, edge-to-edge |
 | 16 KB | Supported 64-bit 16 KB system image or real device | Native libraries, launch, install and process behavior |

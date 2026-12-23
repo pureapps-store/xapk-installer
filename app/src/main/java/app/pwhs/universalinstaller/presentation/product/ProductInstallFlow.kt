@@ -2,8 +2,11 @@ package app.pwhs.universalinstaller.presentation.product
 
 import android.Manifest
 import android.content.ClipData
+import android.content.Context
+import android.graphics.drawable.AnimatedVectorDrawable
 import android.os.Environment
 import android.os.Build
+import android.widget.ImageView
 import app.pwhs.core.install.SdkCompatibilityIssue
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
@@ -18,6 +21,7 @@ import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -81,6 +85,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
@@ -98,6 +103,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -411,7 +417,11 @@ internal fun InstallingButtonContent(@StringRes label: Int, @StringRes progressL
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ProductAnimatedSpinner(size = 14.dp, strokeWidth = 2.dp, color = LocalContentColor.current)
+            if (LocalConfiguration.current.isTvMode()) {
+                TvInstallSpinner(LocalContentColor.current)
+            } else {
+                ProductAnimatedSpinner(size = 14.dp, strokeWidth = 2.dp, color = LocalContentColor.current)
+            }
             Text(
                 stringResource(progressLabel),
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -422,6 +432,49 @@ internal fun InstallingButtonContent(@StringRes label: Int, @StringRes progressL
                 ) else null,
             )
         }
+    }
+}
+
+@Composable
+private fun TvInstallSpinner(color: Color) {
+    AndroidView(
+        factory = ::TvInstallSpinnerView,
+        modifier = Modifier.size(14.dp).progressSemantics(),
+        update = { it.drawable.setTint(color.toArgb()) },
+    )
+}
+
+// A platform animated vector runs on RenderThread on hardware-accelerated TVs.
+// Keep the same drawable across confirmation and installation recompositions.
+private class TvInstallSpinnerView(context: Context) : ImageView(context) {
+    private val spinner = context.getDrawable(R.drawable.tv_install_spinner) as AnimatedVectorDrawable
+
+    init {
+        setImageDrawable(spinner)
+        isFocusable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        if (Build.VERSION.SDK_INT >= 24) super.onVisibilityAggregated(isVisible)
+        if (isVisible) spinner.start() else spinner.stop()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (Build.VERSION.SDK_INT < 24 && isShown) spinner.start()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (Build.VERSION.SDK_INT < 24 && drawable != null) {
+            if (visibility == VISIBLE && isShown) spinner.start() else spinner.stop()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        spinner.stop()
+        super.onDetachedFromWindow()
     }
 }
 
@@ -474,7 +527,11 @@ private fun ReviewTitle(file: ProductReview, showFilename: Boolean) {
         style = MaterialTheme.typography.headlineMedium.copy(textDirection = TextDirection.Content),
         maxLines = 1,
         overflow = TextOverflow.MiddleEllipsis,
-        onTextLayout = { if (!showFilename) truncated = it.isLineEllipsized(0) },
+        onTextLayout = {
+            // Older text engines can ellipsize the middle without setting the line flag.
+            if (!showFilename) truncated = it.isLineEllipsized(0) ||
+                it.multiParagraph.intrinsics.maxIntrinsicWidth > it.size.width
+        },
     )
     if (showFullName) {
         val label = if (showFilename) R.string.product_file_name else R.string.flow_review_app_name
@@ -499,7 +556,7 @@ private fun ReviewFacts(file: ProductReview, iconSize: Dp, contentInset: Dp) {
     }
     val dateFact = Triple(dateLabel, date?.let { localizedFileDate(it) }.orEmpty(), 1.12f)
     val isLastUpdated = dateLabel == R.string.flow_review_date_last_updated
-    val installedSdk = file.installedMinSdk?.let { "%d".format(LocalConfiguration.current.locales[0], it) }
+    val installedSdk = file.installedMinSdk?.let { "%d".format((androidx.core.os.ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: java.util.Locale.getDefault()), it) }
     val firstInstalled = file.firstInstalledAtMillis?.let { localizedFileDate(it) }
     val facts = listOfNotNull(
         Triple(R.string.flow_review_version, file.version.orEmpty(), 0.75f),
@@ -902,7 +959,7 @@ private fun LocationDialogButton(@StringRes label: Int, onClick: () -> Unit) {
 @Composable
 private fun InstalledPermissions(packageName: String, permissions: List<InstalledPermission>, tvReadingScroll: ScrollState?) {
     val colors = MaterialTheme.colorScheme
-    val locale = LocalConfiguration.current.locales[0]
+    val locale = (androidx.core.os.ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: java.util.Locale.getDefault())
     val granted = permissions.filter { it.granted == true }
     val count = remember(locale, granted.size) { NumberFormat.getIntegerInstance(locale).format(granted.size) }
     val permissionCount: @Composable () -> Unit = {

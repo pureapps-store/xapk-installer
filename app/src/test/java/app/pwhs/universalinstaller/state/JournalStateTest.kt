@@ -78,12 +78,20 @@ class JournalStateTest {
         val old = Json.decodeFromString(JournalState.serializer(), json)
         assertFalse(old.hideInstalledApps)
         assertFalse(old.showSystemApps)
+        assertFalse(old.homeInstructionsDismissed)
         assertFalse(old.files.single().needsReselection)
         assertNull(old.history.single().operation.fileName)
         assertNull(old.history.single().operation.version)
         assertFalse(old.history.single().operation.reinstall)
         assertNull(old.history.single().iconPng)
         assertNull(old.history.single().failureProblem)
+    }
+
+    @Test
+    fun dismissedHomeInstructionsSurviveJournalSerialization() {
+        val hidden = JournalState(homeInstructionsDismissed = true)
+        assertTrue(Json.decodeFromString(JournalState.serializer(),
+            Json.encodeToString(JournalState.serializer(), hidden)).homeInstructionsDismissed)
     }
 
     @Test

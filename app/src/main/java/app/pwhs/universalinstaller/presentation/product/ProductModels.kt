@@ -12,6 +12,7 @@ import kotlinx.serialization.Transient
 sealed interface ProductPage {
     data class Home(
         val recent: List<ProductFile> = emptyList(), val feedback: String? = null, val storage: HomeStorage = HomeStorage(),
+        val instructionsDismissed: Boolean = false,
     ) : ProductPage
     data class Picker(
         val folder: PickerFolderState,
@@ -57,12 +58,15 @@ sealed interface ProductPage {
         val initialScanInProgress: Boolean = false,
         val tab: ProductTab = ProductTab.Files,
         val completedUninstalls: Int = 0,
+        val manualFileSelection: Boolean = false,
     ) : ProductPage {
         val needsPermissions get() = deviceAccess == DeviceAccess.NeedsPermission
         val permissionsGranted get() = !needsPermissions && installAccessGranted
         val showPermissionSetup get() = tab == ProductTab.Apks && (!permissionsGranted || !permissionSetupComplete)
         val loading get() = deviceAccess == DeviceAccess.Loading || checkingInstalledApps
         val showsLoadingIndicator get() = loading && !showPermissionSetup
+        val canBrowseEarlyOnTv get() = tab == ProductTab.Apks && initialScanInProgress &&
+            !manualRefreshInProgress && !showPermissionSetup && files.isNotEmpty()
     }
     data class Transfer(val file: TransferFile? = null, val reading: Boolean = false, val invalidFile: Boolean = false,
         val wifi: app.pwhs.universalinstaller.transfer.TransferState = app.pwhs.universalinstaller.transfer.TransferState(),
@@ -171,6 +175,7 @@ sealed interface ProductAction {
     data class SetShowSystemApps(val show: Boolean) : ProductAction
     data class OpenLink(val link: ProductLink) : ProductAction
     data object CopyDiagnostic : ProductAction
+    data object DismissHomeInstructions : ProductAction
     data object DismissFeedback : ProductAction
 }
 

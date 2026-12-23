@@ -10,6 +10,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
@@ -47,19 +50,26 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.pwhs.universalinstaller.R
-import java.net.InetAddress
 
 @Composable
 internal fun ProductSendToTv(page: ProductPage.Transfer, onAction: (ProductAction) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val wifi = page.wifi
     val idle = wifi.phase == TransferPhase.Ready || wifi.phase == TransferPhase.Starting
+    val busy = wifi.phase in listOf(TransferPhase.Connecting, TransferPhase.Pending, TransferPhase.Moving)
     val scroll = rememberScrollState()
     var manual by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     val sendRequester = remember { BringIntoViewRequester() }
     LaunchedEffect(manual) {
         if (manual) {
+            withFrameNanos { }
+            sendRequester.bringIntoView()
+        }
+    }
+    LaunchedEffect(idle) {
+        if (!idle) {
+            manual = false
             withFrameNanos { }
             sendRequester.bringIntoView()
         }
@@ -72,20 +82,8 @@ internal fun ProductSendToTv(page: ProductPage.Transfer, onAction: (ProductActio
     }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().verticalScroll(scroll)
-            .padding(start = 16.dp, end = 16.dp, top = if (idle) 16.dp else 10.dp, bottom = 10.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!idle) {
-                val busy = wifi.phase in listOf(TransferPhase.Moving, TransferPhase.Pending, TransferPhase.Connecting)
-                ProductHeading(stringResource(wifi.phase.statusText(false)))
-                Text(wifi.name, style = MaterialTheme.typography.titleMedium)
-                if (wifi.code.isNotBlank()) ProductSupportingText(wifi.code.uppercase().chunked(4).joinToString(" "))
-                if (wifi.phase == TransferPhase.Moving) TransferProgress(wifi.percent)
-                else if (busy) ProductAnimatedSpinner()
-                if (busy) ProductSupportingText(stringResource(R.string.wifi_keep_open))
-                ProductButton(if (busy) R.string.product_cancel else if (wifi.phase == TransferPhase.Complete)
-                    R.string.wifi_send_again else R.string.product_retry) { onAction(ProductAction.ResetTransfer) }
-                return@Column
-            }
             Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceContainer,
                 border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .4f))) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -99,7 +97,7 @@ internal fun ProductSendToTv(page: ProductPage.Transfer, onAction: (ProductActio
                             overflow = if (file != null) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis)
                         if (file != null) ProductSupportingText(fileSize(file.sizeBytes))
                     }
-                    ProductTextButton(onClick = { onAction(ProductAction.ChooseTransferFile) }, enabled = !page.reading) {
+                    ProductTextButton(onClick = { onAction(ProductAction.ChooseTransferFile) }, enabled = idle && !page.reading) {
                         Text(stringResource(if (file == null) R.string.product_choose_file else R.string.product_transfer_change))
                     }
                 }
@@ -112,7 +110,7 @@ internal fun ProductSendToTv(page: ProductPage.Transfer, onAction: (ProductActio
                 ProductHeaderIconButton(onClick = {
                     refreshing = true
                     onAction(ProductAction.ResetTransfer)
-                }, enabled = !refreshing) {
+                }, enabled = idle && !refreshing) {
                     Icon(Icons.Outlined.Refresh, stringResource(R.string.wifi_refresh), tint = colors.primary)
                 }
             }
@@ -122,9 +120,8 @@ internal fun ProductSendToTv(page: ProductPage.Transfer, onAction: (ProductActio
                 TransferInstruction(2, stringResource(R.string.product_transfer_sharing_detail))
             }
             var address by remember { mutableStateOf("") }
-            var verifyManual by remember { mutableStateOf(false) }
             val selected = wifi.peer
-            val peers = (wifi.peers + listOfNotNull(selected?.takeIf { it.pin.length == 12 })).distinct()
+            val peers = wifi.peers
             if (peers.isEmpty()) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -148,7 +145,7 @@ internal fun ProductSendToTv(page: ProductPage.Transfer, onAction: (ProductActio
                             verticalAlignment = Alignment.Top) {
                             group.forEach { tv ->
                                 TransferPeerChoice(tv, !manual && selected == tv,
-                                    Modifier.weight(1f)) {
+                                    Modifier.weight(1f), enabled = idle) {
                                     onAction(ProductAction.SelectTv(tv))
                                     manual = false
                                 }
@@ -158,14 +155,10 @@ internal fun ProductSendToTv(page: ProductPage.Transfer, onAction: (ProductActio
                     }
                 }
             }
-            if (!manual && selected != null) {
-                ProductSupportingText(stringResource(R.string.wifi_verify_code,
-                    selected.pin.take(12).uppercase().chunked(4).joinToString(" ")))
-            }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                ProductTextButton(onClick = { manual = !manual }) { Text(stringResource(R.string.wifi_manual)) }
+                ProductTextButton(onClick = { manual = !manual }, enabled = idle) { Text(stringResource(R.string.wifi_manual)) }
             }
-            if (manual) {
+            if (manual && idle) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(address, { address = it.take(15) }, Modifier.weight(1f), singleLine = true,
                         label = { Text(stringResource(R.string.wifi_address)) })
@@ -174,29 +167,47 @@ internal fun ProductSendToTv(page: ProductPage.Transfer, onAction: (ProductActio
                 }
             }
             val manualAddress = localAddress(address)
-            if (manual) {
-                ProductButton(R.string.wifi_connect, modifier = Modifier.bringIntoViewRequester(sendRequester),
-                    enabled = !refreshing && manualAddress != null && wifi.phase == TransferPhase.Ready) {
-                    verifyManual = true
+            if (manual && idle) {
+                val manualPeer = manualAddress?.let { address -> peers.singleOrNull { it.address == address } }
+                if (manualAddress != null && manualPeer == null) {
+                    ProductSupportingText(stringResource(R.string.wifi_manual_not_found))
                 }
-                if (verifyManual && manualAddress != null) {
-                    ManualTvVerificationDialog(
-                        address = manualAddress,
-                        discoveredPeer = wifi.peers.singleOrNull { it.address == manualAddress },
-                        onDismiss = { verifyManual = false },
-                        onVerified = { tv ->
-                            onAction(ProductAction.SelectTv(tv))
-                            verifyManual = false
-                            manual = false
-                        },
-                    )
+                ProductButton(R.string.wifi_connect, modifier = Modifier.bringIntoViewRequester(sendRequester),
+                    enabled = !refreshing && manualPeer != null && wifi.phase == TransferPhase.Ready) {
+                    if (manualPeer != null) {
+                        onAction(ProductAction.SelectTv(manualPeer))
+                        manual = false
+                    }
                 }
             } else {
-                ProductButton(R.string.product_transfer_send_file,
-                    modifier = Modifier.bringIntoViewRequester(sendRequester),
-                    enabled = !refreshing && page.file != null && !page.reading &&
-                        !page.invalidFile && selected != null && wifi.phase == TransferPhase.Ready) {
-                    onAction(ProductAction.SendTransferFile)
+                if (peers.size > 1 && selected == null) {
+                    Text(stringResource(R.string.wifi_select_receiver), Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                        textAlign = TextAlign.Center)
+                }
+                Column(Modifier.fillMaxWidth().bringIntoViewRequester(sendRequester),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    val buttonLabel = when {
+                        idle -> R.string.product_transfer_send_file
+                        busy -> R.string.product_cancel
+                        wifi.phase == TransferPhase.Complete -> R.string.wifi_send_again
+                        else -> R.string.product_retry
+                    }
+                    ProductButton(buttonLabel, enabled = !idle || (!refreshing && page.file != null && !page.reading &&
+                        !page.invalidFile && selected != null && wifi.phase == TransferPhase.Ready)) {
+                        onAction(if (idle) ProductAction.SendTransferFile else ProductAction.ResetTransfer)
+                    }
+                    if (!idle) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (busy && wifi.phase != TransferPhase.Moving) ProductAnimatedSpinner(size = 20.dp)
+                            Text(stringResource(wifi.phase.statusText(false)),
+                                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                                textAlign = TextAlign.Center)
+                        }
+                        if (wifi.phase == TransferPhase.Moving) TransferProgress(wifi.percent)
+                    }
                 }
             }
         }
@@ -209,45 +220,6 @@ internal fun ProductSendToTv(page: ProductPage.Transfer, onAction: (ProductActio
             }
         }
     }
-}
-
-@Composable
-private fun ManualTvVerificationDialog(
-    address: InetAddress,
-    discoveredPeer: TvPeer?,
-    onDismiss: () -> Unit,
-    onVerified: (TvPeer) -> Unit,
-) {
-    val peer = remember(address) { discoveredPeer }
-    var code by remember(address) { mutableStateOf("") }
-    val validCode = code.matches(Regex("[a-f0-9]{12}"))
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.wifi_verify_tv)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (peer != null) {
-                    Text(peer.label, style = MaterialTheme.typography.titleMedium)
-                    ProductSupportingText(stringResource(R.string.wifi_verify_code,
-                        peer.pin.take(12).uppercase().chunked(4).joinToString(" ")))
-                    ProductSupportingText(stringResource(R.string.product_transfer_confirm))
-                } else {
-                    ProductSupportingText(stringResource(R.string.wifi_enter_verification))
-                    OutlinedTextField(code, { code = it.filterNot(Char::isWhitespace).lowercase().take(12) },
-                        Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.wifi_code)) })
-                }
-            }
-        },
-        dismissButton = {
-            ProductTextButton(onClick = onDismiss) { Text(stringResource(R.string.product_cancel)) }
-        },
-        confirmButton = {
-            ProductTextButton(enabled = peer != null || validCode, onClick = {
-                if (peer != null) onVerified(peer)
-                else if (validCode) onVerified(TvPeer(address.hostAddress.orEmpty(), address, code))
-            }) { Text(stringResource(R.string.wifi_confirm_tv)) }
-        },
-    )
 }
 
 @Composable
@@ -284,10 +256,10 @@ internal fun ProductTransferHelpDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun TransferPeerChoice(tv: TvPeer, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun TransferPeerChoice(tv: TvPeer, selected: Boolean, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.padding(4.dp).clip(MaterialTheme.shapes.medium)
-        .selectable(selected, role = Role.RadioButton, onClick = onClick)
+        .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
         .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)) {

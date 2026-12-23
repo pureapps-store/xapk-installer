@@ -1,0 +1,36 @@
+rules:
+  - id: android-sensitive-webview
+    languages: [generic]
+    paths:
+      include: ["*.kt", "*.java"]
+    message: Review WebView scripting or privileged access
+    severity: WARNING
+    pattern-regex: '(?i)(?:javaScriptEnabled|allowFileAccess|allowContentAccess|allowUniversalAccessFromFileURLs)\s*=\s*true|addJavascriptInterface\(|MIXED_CONTENT_ALWAYS_ALLOW'
+  - id: android-exported
+    languages: [generic]
+    paths:
+      include: ["*AndroidManifest.xml"]
+    message: Confirm exported component is intentional
+    severity: INFO
+    pattern-regex: 'android:exported="true"'
+  - id: android-public-file-path
+    languages: [generic]
+    paths:
+      include: ["*.xml"]
+    message: Review broad sharing roots, backup or cleartext flags
+    severity: WARNING
+    pattern-regex: '<root-path|android:(?:allowBackup|usesCleartextTraffic)="true"|<external-path[^>]*path="[./]*"'
+  - id: android-network-or-permission
+    languages: [generic]
+    paths:
+      include: ["*.kt", "*.java", "*.xml"]
+    message: Check privileged access, local IPC or TLS boundaries
+    severity: WARNING
+    pattern-regex: 'QUERY_ALL_PACKAGES|MANAGE_EXTERNAL_STORAGE|REQUEST_INSTALL_PACKAGES|REQUEST_DELETE_PACKAGES|[.]proceed\(\)|: X509TrustManager|setDefaultHostnameVerifier|FLAG_MUTABLE\b'
+  - id: android-process-and-object-loading
+    languages: [generic]
+    paths:
+      include: ["*.kt", "*.java"]
+    message: Review untrusted input and code execution
+    severity: WARNING
+    pattern-regex: 'Runtime.getRuntime\(\).exec\(|DexClassLoader\(|ObjectInputStream\(|MODE_WORLD_(READABLE|WRITEABLE)|setJavaScriptEnabled\(true\)'

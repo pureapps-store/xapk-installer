@@ -4,6 +4,13 @@
     <string name="product_selected_file">ملف التطبيق المحدّد</string>
     <string name="product_share_chooser">مشاركة ملف التطبيق</string>
     <string name="product_file_access_manual">ابحث عن الوصول إلى كل الملفات ضمن الأذونات أو الوصول الخاص للتطبيقات في إعدادات أندرويد.</string>
-    <string name="product_tv_file_access_manual">مرّر لأسفل إلى الأذونات، وافتح الملفات والوسائط، ثم اختر السماح طوال الوقت.</string>
+    <string name="tv_file_access_intro">للعثور على ملفات APK على التلفاز، اسمح بالوصول إلى الملفات في إعدادات التطبيق.</string>
+    <string name="tv_file_access_step_permissions">مرّر لأسفل وافتح الأذونات</string>
+    <string name="tv_file_access_step_media">اختر الملفات والوسائط</string>
+    <string name="tv_file_access_step_allow">اختر السماح طوال الوقت</string>
+    <string name="tv_file_access_return">اضغط رجوع للعودة إلى PureApps.</string>
+    <string name="tv_file_access_open_settings">فتح إعدادات التطبيق</string>
+    <string name="tv_file_access_legacy_intro">للعثور على ملفات APK على التلفاز، اختر السماح عند طلب Android الوصول إلى الملفات.</string>
+    <string name="tv_file_access_continue">متابعة</string>
     <string name="product_tv_picker_unavailable">لا يتوفر منتقي ملفات. افتح ملف APK أو XAPK من مدير الملفات في التلفاز.</string>
 </resources>

@@ -178,12 +178,20 @@ private inline fun DevicePackagePreview.withSignerFingerprints(read: () -> List<
 private fun readSignerFingerprints(apk: DataSource, checkActive: () -> Unit): List<String> {
     checkActive()
     val sdk = Build.VERSION.SDK_INT
+    fun verifiedV1Fingerprints(): List<String> {
+        if (apk.size() > MAX_IDENTITY_SCAN_BYTES) return emptyList()
+        val verified = ApkVerifier.Builder(apk).setMinCheckedPlatformVersion(sdk)
+            .setMaxCheckedPlatformVersion(sdk).build().verify()
+        return if (verified.isVerified) verified.signerCertificates.map { sha256(it.encoded).hex() }.distinct().sorted()
+        else emptyList()
+    }
+    // Before Nougat the platform uses v1 signatures even if the APK also has a
+    // newer signing block. Avoid a full hash of large packages during discovery.
+    if (sdk < 24) return verifiedV1Fingerprints()
     val block = try {
         ApkUtils.findApkSigningBlock(apk).contents
     } catch (_: ApkSigningBlockNotFoundException) {
-        if (apk.size() > MAX_IDENTITY_SCAN_BYTES) return emptyList()
-        return ApkVerifier.Builder(apk).setMinCheckedPlatformVersion(sdk).setMaxCheckedPlatformVersion(sdk)
-            .build().verify().signerCertificates.map { sha256(it.encoded).hex() }.distinct().sorted()
+        return verifiedV1Fingerprints()
     }
     if (block.size() !in 32..MAX_SIGNATURE_BYTES) return emptyList()
     val data = block.getByteBuffer(8, (block.size() - 32).toInt()).order(ByteOrder.LITTLE_ENDIAN)

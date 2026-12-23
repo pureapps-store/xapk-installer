@@ -140,7 +140,7 @@ internal object PickerFolderReader {
             val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString()
             val name = safeDisplayFileName(raw) ?: continue
             if (mime == Document.MIME_TYPE_DIR) {
-                directories.putIfAbsent(uri, PickerDirectory(uri, name))
+                if (uri !in directories) directories[uri] = PickerDirectory(uri, name)
                 continue
             }
             if (uri in files) continue

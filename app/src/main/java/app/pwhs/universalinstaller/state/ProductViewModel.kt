@@ -4,11 +4,12 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.Context
 import app.pwhs.universalinstaller.presentation.product.TransferFile
 import app.pwhs.universalinstaller.transfer.WifiTransfer
 import app.pwhs.universalinstaller.transfer.validOffer
 import app.pwhs.universalinstaller.transfer.receivedUris
-import app.pwhs.universalinstaller.presentation.product.isTvMode
+import app.pwhs.core.install.isTelevisionDevice
 import app.pwhs.universalinstaller.presentation.product.productLaunchIntent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -100,6 +101,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -193,6 +197,8 @@ internal class ProductViewModel @JvmOverloads constructor(
     val launchContentReady = mutableLaunchContentReady.asStateFlow()
     private val ready get() = startupComplete.value
     private var busy = false
+    // Identifies the package check that holds [busy], so one cancelled by Back cannot release a later one.
+    private var busyInspection: Any? = null
     private var pendingFileDeletion: PendingFileDeletion? = null
     private var unknownSession = false
     private val temporaryReadGrants = mutableSetOf<String>()
@@ -210,7 +216,7 @@ internal class ProductViewModel @JvmOverloads constructor(
     private var deviceScan: Job? = null
     private var scanningSharedStorage = false
     private val devicePreviewDispatcher = Dispatchers.IO.limitedParallelism(
-        if (app.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true ||
+        if ((app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true ||
             Runtime.getRuntime().availableProcessors() <= 4
         ) 1 else 2,
     )
@@ -265,7 +271,7 @@ internal class ProductViewModel @JvmOverloads constructor(
         } else null
         attempt {
             snapshot = journal.read()
-            if (snapshot.resumeTvInstallPermissionSetup && snapshot.active == null && app.resources.configuration.isTvMode()) {
+            if (snapshot.resumeTvInstallPermissionSetup && snapshot.active == null && app.isTelevisionDevice()) {
                 // Some TV Settings implementations discard the caller task when a permission changes.
                 route.clear()
                 route.addAll(listOf(Destination.Home, Destination.Apks))
@@ -452,7 +458,7 @@ internal class ProductViewModel @JvmOverloads constructor(
             if (requested && tree == null) analytics.track(AnalyticsEvent.PICKER_CANCELED, currentScreen, source = AnalyticsSource.FOLDER)
             if (!requested || tree == null || busy || unknownSession || snapshot.active != null) return@launch
             if (tree.scheme != ContentResolver.SCHEME_CONTENT || tree.authority.isNullOrBlank() ||
-                tree.authority?.startsWith(BuildConfig.APPLICATION_ID) == true || !DocumentsContract.isTreeUri(tree) ||
+                tree.authority?.startsWith(BuildConfig.APPLICATION_ID) == true || !androidx.core.provider.DocumentsContractCompat.isTreeUri(tree) ||
                 flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 ||
                 app.checkUriPermission(tree, android.os.Process.myPid(), android.os.Process.myUid(),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED
@@ -491,7 +497,7 @@ internal class ProductViewModel @JvmOverloads constructor(
     }
 
     private fun requestInstallAccess(screen: AnalyticsScreen) {
-        val tvSetup = screen == AnalyticsScreen.FILES && app.resources.configuration.isTvMode()
+        val tvSetup = screen == AnalyticsScreen.FILES && app.isTelevisionDevice()
         if (tvSetup && (launchingTvInstallSettings || savedState.get<String>(PENDING_INSTALL_SETTINGS) != null)) return
         savedState[PENDING_INSTALL_SETTINGS] = screen.name
         if (!initialAppsScanComplete && DevicePackageFiles.hasAccess(app)) scanDeviceFiles()
@@ -510,7 +516,14 @@ internal class ProductViewModel @JvmOverloads constructor(
 
     private suspend fun saveTvInstallPermissionReturn(pending: Boolean) {
         try {
-            snapshot = journal.edit { it.copy(resumeTvInstallPermissionSetup = pending) }
+            snapshot = journal.edit { state ->
+                // A previously completed setup can reopen after access was revoked.
+                // Keep the permission controls mounted until Show APKs is pressed again.
+                state.copy(
+                    resumeTvInstallPermissionSetup = pending,
+                    appsPermissionSetupComplete = !pending && state.appsPermissionSetupComplete,
+                )
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -556,7 +569,11 @@ internal class ProductViewModel @JvmOverloads constructor(
             back()
         }
         recordInstallSettingsReturn()
-        refreshGrants()
+        // Returning from the TV installer does not change document grants. Avoid a
+        // synchronous provider call while Android is committing the package.
+        val confirmingOnTv = mutablePage.value is ProductPage.Progress &&
+            snapshot.active?.confirmationStarted == true && app.isTelevisionDevice()
+        if (!confirmingOnTv) refreshGrants()
         val current = mutablePage.value
         if ((current !is ProductPage.Review || !current.inspecting) && current !is ProductPage.Progress &&
             (DevicePackageFiles.enabled || destination.isLibrary || destination == Destination.Home)
@@ -600,7 +617,7 @@ internal class ProductViewModel @JvmOverloads constructor(
             putString("version", version)
             putString("iconPng", encodeHistoryIcon(icon))
             putStringArrayList("signers", ArrayList(installed?.apkSignerFingerprints().orEmpty()))
-            putInt("minSdk", application?.minSdkVersion ?: 0)
+            putInt("minSdk", application?.supportedMinSdk() ?: 0)
             putLong("firstInstalledAt", installed?.firstInstallTime ?: 0L)
         }
         savedState[UNINSTALL_TARGET] = packageName
@@ -629,7 +646,7 @@ internal class ProductViewModel @JvmOverloads constructor(
                 }
                 refreshForeground()
                 delay(750.milliseconds - shownAt.elapsedNow())
-                if (removed && app.resources.configuration.isTvMode() && destination.isLibrary && !returnToFolder) {
+                if (removed && app.isTelevisionDevice() && destination.isLibrary && !returnToFolder) {
                     completedLibraryUninstalls[destination] = (completedLibraryUninstalls[destination] ?: 0) + 1
                     if (mutablePage.value is ProductPage.Review || mutablePage.value is ProductPage.Result) back()
                     else showDestination()
@@ -680,12 +697,13 @@ internal class ProductViewModel @JvmOverloads constructor(
         ) return
         val filesPage = mutablePage.value as? ProductPage.Files
         if (filesPage?.showsLoadingIndicator == true && action != ProductAction.Back && action != ProductAction.CloseDirectory &&
-            !(filesPage.initialScanInProgress && action is ProductAction.SelectTab)
+            !(filesPage.initialScanInProgress && action is ProductAction.SelectTab) &&
+            !(filesPage.canBrowseEarlyOnTv && app.isTelevisionDevice())
         ) return
         when (action) {
             ProductAction.ChooseTransferFile -> {
                 if ((mutablePage.value as? ProductPage.Transfer)?.reading == false && pickerPage.value == null &&
-                    !busy && snapshot.active == null && !unknownSession && !app.resources.configuration.isTvMode()) {
+                    !busy && snapshot.active == null && !unknownSession && !app.isTelevisionDevice()) {
                     openPackageDirectory()
                 }
             }
@@ -693,8 +711,9 @@ internal class ProductViewModel @JvmOverloads constructor(
                 val current = mutablePage.value as? ProductPage.Transfer ?: return
                 val source = transferSource ?: return
                 val selected = current.file ?: return
-                if (!current.reading && !busy && snapshot.active == null && !unknownSession &&
-                    !app.resources.configuration.isTvMode() && hasReadGrant(source)) transfer.send(source, selected)
+                if (!current.reading && !current.invalidFile && pickerPage.value == null && !busy &&
+                    snapshot.active == null && !unknownSession && !app.isTelevisionDevice() &&
+                    hasReadGrant(source)) transfer.send(source, selected)
             }
             is ProductAction.SelectTv -> if (mutablePage.value is ProductPage.Transfer) transfer.select(action.tv)
             is ProductAction.AnswerTransfer -> if (mutablePage.value is ProductPage.Transfer) transfer.answer(action.accepted)
@@ -734,7 +753,7 @@ internal class ProductViewModel @JvmOverloads constructor(
                 startup.join()
                 if (ready && !busy && snapshot.active == null && !unknownSession) {
                     if (destination == Destination.Transfer && mutablePage.value is ProductPage.Transfer) {
-                        if (!app.resources.configuration.isTvMode()) emit(ProductEffect.ChooseTransferDocument)
+                        if (!app.isTelevisionDevice()) emit(ProductEffect.ChooseTransferDocument)
                     } else {
                         val unreadable = (mutablePage.value as? ProductPage.Result)?.result?.problem == ProductProblem.Unreadable
                         chooseDocument(if (unreadable) snapshot.files.find { it.uri == latestSource?.toString() }?.id else null)
@@ -766,7 +785,7 @@ internal class ProductViewModel @JvmOverloads constructor(
             is ProductAction.ChooseFolderFile -> picker.selectedUri(action.documentId)?.let { uri ->
                 if (busy || snapshot.active != null || unknownSession) return
                 if (destination == Destination.Transfer && mutablePage.value is ProductPage.Transfer) {
-                    if (!app.resources.configuration.isTvMode()) selectTransferDocument(uri)
+                    if (!app.isTelevisionDevice()) selectTransferDocument(uri)
                     return
                 }
                 // Use this selected child's temporary read access. Never persist a tree grant.
@@ -881,7 +900,7 @@ internal class ProductViewModel @JvmOverloads constructor(
                 },
             )
             is ProductAction.OpenLink -> links[action.link]?.let { uri ->
-                if (action.link == ProductLink.Privacy && app.resources.configuration.isTvMode() &&
+                if (action.link == ProductLink.Privacy && app.isTelevisionDevice() &&
                     mutablePage.value is ProductPage.Settings
                 ) {
                     navigate(Destination.Privacy)
@@ -892,6 +911,9 @@ internal class ProductViewModel @JvmOverloads constructor(
             ProductAction.RateApp -> emit(ProductEffect.OpenPlayStore())
             ProductAction.ShareApp -> emit(ProductEffect.ShareApp)
             ProductAction.CopyDiagnostic -> lastDiagnostic?.let { emit(ProductEffect.CopyDiagnostic(it)) }
+            ProductAction.DismissHomeInstructions -> if (mutablePage.value is ProductPage.Home && !snapshot.homeInstructionsDismissed) {
+                changeJournal(transform = { it.copy(homeInstructionsDismissed = true) })
+            }
             ProductAction.DismissFeedback -> {
                 savedState.remove<String>(FEEDBACK)
                 refreshLibrary()
@@ -903,7 +925,7 @@ internal class ProductViewModel @JvmOverloads constructor(
         when {
             DevicePackageFiles.enabled -> picker.openSharedStorage()
             picker.hasTree -> picker.openGrantedFolder()
-            app.resources.configuration.isTvMode() -> chooseDocument()
+            app.isTelevisionDevice() -> chooseDocument()
             else -> chooseFolder()
         }
     }
@@ -1041,7 +1063,7 @@ internal class ProductViewModel @JvmOverloads constructor(
         // A known standalone APK can be staged as soon as the user selects it on TV.
         // Keep the Install button available while preparation runs; bundles still defer extraction.
         val prepareTvApk = request == FileRequest.Review && isApk && !restoringReview && relinkFileId == null &&
-            !externalReview && initialReview?.packageName != null && preview.problem == null && app.resources.configuration.isTvMode()
+            !externalReview && initialReview?.packageName != null && preview.problem == null && app.isTelevisionDevice()
         if (request == FileRequest.Review && uri != null && (isXapk || (canDeferApk && !prepareTvApk)) && !externalReview) {
             val format = if (isXapk) "XAPK" else "APK"
             val oldPlan = plan
@@ -1071,6 +1093,8 @@ internal class ProductViewModel @JvmOverloads constructor(
         }
         installDeferredArchive = null
         busy = true
+        val inspection = Any()
+        busyInspection = inspection
         val recordInspection = !restoringReview
         inspectionMeasurement = if (!recordInspection) null else analytics.consentEpoch()?.let {
             InspectionMeasurement(it, source, SystemClock.elapsedRealtime())
@@ -1101,7 +1125,9 @@ internal class ProductViewModel @JvmOverloads constructor(
             mutablePage.value = pendingReview.copy(unpackingBundle = cached == null && pendingReview.unpackingBundle)
         }
         // Prioritize the explicitly selected file over competing library reads, including reinstalls.
-        if (externalReview || request == FileRequest.Install || prepareTvApk) cancelDeviceScan()
+        if (externalReview || request == FileRequest.Install || prepareTvApk) {
+            cancelDeviceScanForReview()
+        }
         work = viewModelScope.launch {
             val oldPlan = plan
             plan = null
@@ -1208,7 +1234,7 @@ internal class ProductViewModel @JvmOverloads constructor(
                 if (savedXapk != null) mutablePage.value = pendingReview.copy(unpackingBundle = true)
                 if (preview.format in packageBundleFormats || localBundle != null) {
                     // Let the user-selected bundle use the storage bandwidth before background discovery.
-                    cancelDeviceScan()
+                    cancelDeviceScanForReview()
                 }
                 val sourceMetadata = uri?.let { document ->
                     val sharedUri = sharedFile?.let { DevicePackageFiles.uri(app, it).toString() }
@@ -1355,7 +1381,10 @@ internal class ProductViewModel @JvmOverloads constructor(
             } catch (_: Exception) {
                 showFailure(ProductProblem.Unknown, "inspect_unavailable", retry = sources.all(::hasReadGrant), reviewFailure = true, recordInspection = recordInspection)
             } finally {
-                busy = false
+                if (busyInspection === inspection) {
+                    busyInspection = null
+                    busy = false
+                }
                 staged?.let { unconditionallyDiscard(it.operationId) }
                 if (currentCoroutineContext().isActive) {
                     if (actionAfterInspection == ProductAction.Install) startInstall(acceptIncompleteData)
@@ -1384,7 +1413,7 @@ internal class ProductViewModel @JvmOverloads constructor(
     private suspend fun rememberIncompleteArchive(file: File, indexed: ProductFile, configuration: String) {
         val unchanged = withContext(Dispatchers.IO) {
             file.isFile && file.length() == indexed.sizeBytes &&
-                file.lastModified().takeIf { it > 0 } == indexed.modifiedAtMillis
+                sameModifiedTime(file.lastModified().takeIf { it > 0 }, indexed.modifiedAtMillis)
         }
         if (!unchanged || configuration != splitConfiguration()) return
         val current = deviceFiles[indexed.id] ?: return
@@ -1540,8 +1569,8 @@ internal class ProductViewModel @JvmOverloads constructor(
         return problem
     }
 
-    private fun requiresPlaySelfUpdate(packageName: String): Boolean =
-        !BuildConfig.DEVICE_PACKAGE_ACCESS && packageName == app.packageName
+    private fun requiresPlaySelfUpdate(packageName: String?): Boolean =
+        BuildConfig.BUILD_TYPE == "release" && packageName == app.packageName
 
     private fun canBrowseFileLocation(source: Uri?, path: String?): Boolean = source != null &&
         (picker.canReopenContainingFolder(source) ||
@@ -1680,7 +1709,7 @@ internal class ProductViewModel @JvmOverloads constructor(
             }
         }
         busy = true
-        cancelDeviceScan()
+        cancelDeviceScanForReview()
         progress = null
         mutablePage.value = ProductPage.Progress(
             current.label, ProductPhase.Preparing, canCancel = true, review = review.packageReview,
@@ -1729,6 +1758,10 @@ internal class ProductViewModel @JvmOverloads constructor(
                     fileName = review.packageReview.fileName, version = current.versionName ?: current.versionCode.toString(),
                     stagingId = current.operationId.toString(),
                     reinstall = review.packageReview.hasMatchingInstall,
+                    tvCheck = if (app.isTelevisionDevice()) withContext(Dispatchers.IO) {
+                        TvInstallCheck(current.versionCode, current.signerFingerprints,
+                            installedPackageInfo(current.packageName, 0)?.lastUpdateTime)
+                    } else null,
                     fileInstallSource = current.format.toFileInstallSource(current.filename),
                 )
                 // Journal first, bind the ID second, and only then let Ackpine launch.
@@ -1768,7 +1801,7 @@ internal class ProductViewModel @JvmOverloads constructor(
             } else {
                 showDestination()
                 val reviewId = savedState.get<String>(REVIEW_FILE)
-                val file = snapshot.files.firstOrNull { it.id == reviewId && fileAvailable(it) }
+                val file = snapshot.files.firstOrNull { it.id == reviewId && (fileAvailable(it) || regainsReadGrant(it)) }
                 if (reviewId == GROUP_REVIEW) {
                     val group = savedState.get<ArrayList<String>>(REVIEW_SET)?.map(Uri::parse).orEmpty()
                     if (group.size in 2..MAX_SELECTED_APKS && group.all(::hasReadGrant)) {
@@ -1794,6 +1827,36 @@ internal class ProductViewModel @JvmOverloads constructor(
         }
     }
 
+    // Some TVs deliver the installer callback late. Check the exact package independently,
+    // including after process restoration, without ever resubmitting the installation.
+    private fun verifiedTvInstall(operation: Operation, check: TvInstallCheck) = flow {
+        var attempts = 0
+        while (snapshot.active?.id == operation.id) {
+            if (snapshot.active?.confirmationStarted == true) {
+                val installed = withContext(Dispatchers.IO) {
+                    try {
+                        val info = installedPackageInfo(operation.packageName, 0)
+                        if (info == null || info.lastUpdateTime < operation.startedAt ||
+                            info.lastUpdateTime == check.previousUpdate) return@withContext false
+                        val signed = installedPackageInfo(operation.packageName, signingInfoFlag)
+                            ?: return@withContext false
+                        check.matches(operation.startedAt, signed.lastUpdateTime,
+                            PackageInfoCompat.getLongVersionCode(signed), signed.apkSignerFingerprints())
+                    } catch (_: RuntimeException) {
+                        // PackageManager can be temporarily unavailable during replacement.
+                        false
+                    }
+                }
+                if (installed) {
+                    emit(InstallUpdate(InstallStatus.Installed))
+                    return@flow
+                }
+                attempts++
+            }
+            delay(if (attempts < 60) 500L else 2000L)
+        }
+    }
+
     private fun watch(session: InstallHandle, start: Boolean) {
         sessionObserver?.cancel()
         handle = session
@@ -1810,7 +1873,7 @@ internal class ProductViewModel @JvmOverloads constructor(
                     val progressJob = launch {
                         session.progress.collect { amount ->
                             progress = amount.takeIf { it > 0f }
-                            val inlineTvReview = app.resources.configuration.isTvMode() &&
+                            val inlineTvReview = app.isTelevisionDevice() &&
                                 (mutablePage.value as? ProductPage.Progress)?.review != null
                             // The TV's inline button displays an indeterminate spinner, so repeatedly
                             // composing the full details view for percentage updates is unnecessary.
@@ -1818,7 +1881,17 @@ internal class ProductViewModel @JvmOverloads constructor(
                         }
                     }
                     try {
-                        session.updates.collect { update -> onInstallUpdate(session, update) }
+                        val operation = snapshot.active
+                        val check = operation?.tvCheck
+                        if (check == null) {
+                            session.updates.collect { update -> onInstallUpdate(session, update) }
+                        } else {
+                            // Serialize both sources so only one terminal event can finish the journal.
+                            merge(session.updates, verifiedTvInstall(operation, check)).takeWhile { update ->
+                                onInstallUpdate(session, update)
+                                snapshot.active?.id == operation.id
+                            }.collect {}
+                        }
                     } finally {
                         progressJob.cancel()
                     }
@@ -1949,10 +2022,17 @@ internal class ProductViewModel @JvmOverloads constructor(
             if (inspecting) recordInspectionEnd(AnalyticsOutcome.CANCELED, AnalyticsScreen.INSPECTION)
             work?.cancel()
             work = null
+            if (inspecting && busyInspection != null) {
+                // A signature check cannot be interrupted. Accept the next selection now instead of
+                // ignoring it until the cancelled check has run to its end.
+                busyInspection = null
+                busy = false
+            }
             val pendingPlan = plan
             plan = null
             clearReview()
-            showDestination()
+            if (destination.isLibrary && app.isTelevisionDevice()) showNavigationDestination(destination)
+            else showDestination()
             if (returnToFolder) picker.open()
             returnToFolder = false
             pendingPlan?.let { viewModelScope.launch { discardUnlessCached(it) } }
@@ -1988,7 +2068,7 @@ internal class ProductViewModel @JvmOverloads constructor(
                 val info = if (installedPlan == null) installedPackageInfo(operation.packageName, signingInfoFlag) else null
                 KnownAppInstall(
                     operation.packageName, installedPlan?.signerFingerprints ?: info?.apkSignerFingerprints().orEmpty(),
-                    preview?.details?.minSdk ?: installedPlan?.minSdk ?: info?.applicationInfo?.minSdkVersion?.takeIf { it > 0 },
+                    preview?.details?.minSdk ?: installedPlan?.minSdk ?: info?.applicationInfo?.supportedMinSdk()?.takeIf { it > 0 },
                     preview?.details?.firstInstalledAtMillis ?: info?.firstInstallTime?.takeIf { it > 0 }
                         ?: endedAt.takeUnless { operation.reinstall },
                 )
@@ -1996,7 +2076,7 @@ internal class ProductViewModel @JvmOverloads constructor(
             Triple(preview?.copy(installSource = AppInstallSource.PureApps), encodeHistoryIcon(icon), knownInstall)
         }
         val record = HistoryRecord(
-            operation.copy(usageEpoch = null, usageSource = null, usageFormat = null, firstUsageVisit = false, reinstall = false),
+            operation.copy(usageEpoch = null, usageSource = null, usageFormat = null, firstUsageVisit = false, reinstall = false, tvCheck = null),
             endedAt, outcome, code, problem?.name, iconPng = iconPng,
         )
         var completed = false
@@ -2053,7 +2133,7 @@ internal class ProductViewModel @JvmOverloads constructor(
         }
         val review = (mutablePage.value as? ProductPage.Progress)?.review
         val reviewedPlan = installedPlan.takeIf { review != null }
-        val androidRejected = outcome == Outcome.Failed && !app.resources.configuration.isTvMode() &&
+        val androidRejected = outcome == Outcome.Failed && !app.isTelevisionDevice() &&
             (problem == ProductProblem.AndroidRejected || problem == ProductProblem.Downgrade ||
                 (problem == ProductProblem.SignatureConflict && operation.packageName == app.packageName))
         val returnToReview = outcome == Outcome.Canceled || androidRejected
@@ -2157,8 +2237,8 @@ internal class ProductViewModel @JvmOverloads constructor(
         if (busy || snapshot.active != null || unknownSession) return
         val library = mutablePage.value as? ProductPage.Files
         val appsFile = library?.files?.firstOrNull { it.id == id }
-        val isInstalledSelf = !BuildConfig.DEVICE_PACKAGE_ACCESS && library?.tab == ProductTab.Files && appsFile?.isInstalledVersion == true &&
-            appsFile.packageName == app.packageName
+        val isInstalledSelf = library?.tab == ProductTab.Files && appsFile?.isInstalledVersion == true &&
+            requiresPlaySelfUpdate(appsFile.packageName)
         if (appsFile != null && (appsFile.installedOnly || isInstalledSelf)) {
             if (request == FileRequest.Review) {
                 appsFile.packageName?.let { showInstalledAppDetails(it, appsFile) }
@@ -2233,7 +2313,7 @@ internal class ProductViewModel @JvmOverloads constructor(
                 val info = installedPackageInfo(packageName, signingInfoFlag or PackageManager.GET_PERMISSIONS) ?: return@withContext null
                 val application = info.applicationInfo
                 val installedLabel = label ?: application?.let(::loadInstalledLabel)
-                val refreshedMinSdk = application?.minSdkVersion?.takeIf { it > 0 } ?: preview.installedMinSdk
+                val refreshedMinSdk = application?.supportedMinSdk()?.takeIf { it > 0 } ?: preview.installedMinSdk
                 val updated = preview.copy(
                     appLabel = installedLabel ?: packageName,
                     installedAppLabel = installedLabel,
@@ -2281,7 +2361,7 @@ internal class ProductViewModel @JvmOverloads constructor(
         val archive = file.archiveDetails
         val signers = archive?.signerFingerprints.orEmpty()
         // Identifying our current build for display does not assign it as the original installer.
-        val ownReinstall = BuildConfig.DEVICE_PACKAGE_ACCESS && file.packageName == app.packageName &&
+        val ownReinstall = !requiresPlaySelfUpdate(file.packageName) && file.packageName == app.packageName &&
             file.versionCode == BuildConfig.VERSION_CODE.toLong() &&
             (signers.isEmpty() || signers.toSet() == ownSignerFingerprints)
         val indexed = installedPackages?.get(file.packageName)
@@ -2324,7 +2404,7 @@ internal class ProductViewModel @JvmOverloads constructor(
             addedAtMillis = file.addedAtMillis,
             modifiedAtMillis = file.modifiedAtMillis,
             fileLocation = archive?.location ?: file.sourceLabel,
-            installedMinSdk = details?.minSdk ?: liveApp?.minSdkVersion,
+            installedMinSdk = details?.minSdk ?: liveApp?.supportedMinSdk(),
             firstInstalledAtMillis = details?.firstInstalledAtMillis,
             installedPermissions = details?.permissions,
             canShare = file.canShare,
@@ -2510,12 +2590,16 @@ internal class ProductViewModel @JvmOverloads constructor(
         }
         when (page) {
             // The progress UI handles cancellable Back with the same confirmation as its cancel button.
-            is ProductPage.Progress -> if (unknownSession) emit(ProductEffect.LeaveInstaller)
+            is ProductPage.Progress -> if (unknownSession ||
+                (app.isTelevisionDevice() && snapshot.active?.confirmationStarted == true)
+            ) emit(ProductEffect.LeaveInstaller)
             is ProductPage.Review, is ProductPage.Result -> {
                 if (unknownSession || snapshot.active != null) return
                 if (page is ProductPage.Review && !page.packageReview.installedOnly) analytics.track(AnalyticsEvent.REVIEW_LEFT,
                     AnalyticsScreen.REVIEW, plan?.let { AnalyticsFormat.valueOf(it.format.name) })
                 val outcome = (page as? ProductPage.Result)?.result?.outcome
+                val installationChanged = latestRecord?.outcome in setOf(Outcome.Installed, Outcome.Partial) ||
+                    outcome in setOf(ProductOutcome.Installed, ProductOutcome.Partial)
                 val resumeFolder = returnToFolder && outcome !in setOf(ProductOutcome.Installed, ProductOutcome.Partial)
                 returnToFolder = false
                 val toDiscard = plan
@@ -2524,7 +2608,10 @@ internal class ProductViewModel @JvmOverloads constructor(
                 latestSources = emptyList()
                 latestFileName = null
                 clearReview()
-                if (destination.isLibrary) refreshDeviceFiles() else showDestination()
+                if (destination.isLibrary) {
+                    if (!app.isTelevisionDevice() || installationChanged) refreshDeviceFiles()
+                    else showNavigationDestination(destination)
+                } else showDestination()
                 if (resumeFolder) picker.open()
                 if (toDiscard != null) viewModelScope.launch { discardUnlessCached(toDiscard) }
             }
@@ -2541,7 +2628,7 @@ internal class ProductViewModel @JvmOverloads constructor(
     private fun cancelUnrequestedTvApkRead(onCanceled: () -> Unit): Boolean {
         val review = mutablePage.value as? ProductPage.Review ?: return false
         val preparation = work ?: return false
-        if (!busy || !app.resources.configuration.isTvMode() || !review.inspecting || !review.canQueueInstall ||
+        if (!busy || !app.isTelevisionDevice() || !review.inspecting || !review.canQueueInstall ||
             review.requestedAction != null || review.packageReview.format != "APK" || review.unpackingBundle
         ) return false
         cancel()
@@ -2558,14 +2645,14 @@ internal class ProductViewModel @JvmOverloads constructor(
         if (busy || snapshot.active != null || unknownSession) return
         when (val current = mutablePage.value) {
             is ProductPage.Home, is ProductPage.Files, is ProductPage.History, is ProductPage.Transfer -> Unit
-            is ProductPage.Settings -> if (!app.resources.configuration.isTvMode()) return
+            is ProductPage.Settings -> if (!app.isTelevisionDevice()) return
             is ProductPage.Review -> {
-                if (!app.resources.configuration.isTvMode() || current.inspecting || current.requestedAction != null) return
+                if (!app.isTelevisionDevice() || current.inspecting || current.requestedAction != null) return
                 back()
                 picker.close()
             }
             is ProductPage.Result -> {
-                if (!app.resources.configuration.isTvMode() || !current.canNavigateTv) return
+                if (!app.isTelevisionDevice() || !current.canNavigateTv) return
                 back()
                 picker.close()
             }
@@ -2590,7 +2677,7 @@ internal class ProductViewModel @JvmOverloads constructor(
         if (cancelUnrequestedTvApkRead { navigate(to) }) return
         if (busy || snapshot.active != null || unknownSession) return
         val current = mutablePage.value
-        if (to == Destination.Settings && app.resources.configuration.isTvMode()) {
+        if (to == Destination.Settings && app.isTelevisionDevice()) {
             when (current) {
                 is ProductPage.Review -> {
                     if (current.inspecting || current.requestedAction != null) return
@@ -2626,6 +2713,17 @@ internal class ProductViewModel @JvmOverloads constructor(
     private fun refreshDeviceFiles(manual: Boolean = false) {
         scanDeviceFiles(manual)
         showDestination()
+    }
+
+    private fun cancelDeviceScanForReview() {
+        // The TV can open a discovered file before the initial scan completes.
+        // Keep the rows already shown so Back can restore the selected file immediately.
+        if (app.isTelevisionDevice() && DevicePackageFiles.hasAccess(app) &&
+            !initialAppsScanComplete && pendingDeviceFiles.isNotEmpty()
+        ) {
+            deviceFiles = pendingDeviceFiles
+        }
+        cancelDeviceScan()
     }
 
     private fun cancelDeviceScan() {
@@ -2681,11 +2779,14 @@ internal class ProductViewModel @JvmOverloads constructor(
         if (deviceScan?.isActive != true) {
             val savedPackages = snapshot.files.mapNotNull(::savedPackageName).toSet()
             val publishPartialResults = hasDeviceAccess
-            val locales = app.resources.configuration.locales.toLanguageTags()
+            val locales = androidx.core.os.ConfigurationCompat.getLocales(app.resources.configuration).toLanguageTags()
             val previousLauncherApps = launcherApps.takeIf { launcherScanLocales == locales }.orEmpty()
                 .associateBy(ProductFile::packageName)
             val previousFiles = deviceFiles
-            val reuseArchiveMetadata = archiveSplitRequirementsIndexed
+            val progressiveTvScan = hasDeviceAccess && !manual && !initialAppsScanComplete &&
+                app.isTelevisionDevice()
+            // Reuse completed per-file inspections when the TV's first scan was paused for a review.
+            val reuseArchiveMetadata = archiveSplitRequirementsIndexed || progressiveTvScan
             val showSystemApps = snapshot.showSystemApps
             scanningSharedStorage = hasDeviceAccess
             deviceScan = viewModelScope.launch {
@@ -2761,7 +2862,12 @@ internal class ProductViewModel @JvmOverloads constructor(
                     }
                     // Bundle previews may have to decompress a base APK. Keep them off the discovery path
                     // and limit concurrent reads and temporary files.
-                    for (batch in filesToInspect.chunked(32)) {
+                    // Show quick APK previews before a large compressed bundle can hold up the batch.
+                    val previewBatches = if (progressiveTvScan) {
+                        val (apks, bundles) = filesToInspect.partition { it.second.format == "APK" }
+                        apks.chunked(6) + bundles.chunked(2)
+                    } else filesToInspect.chunked(32)
+                    for (batch in previewBatches) {
                         val inspected = batch.map { (file, row) ->
                             async(devicePreviewDispatcher) {
                                 val previewScope = currentCoroutineContext()
@@ -2785,6 +2891,15 @@ internal class ProductViewModel @JvmOverloads constructor(
                             }
                         }.awaitAll()
                         for (row in inspected) discovered[row.id] = row
+                        if (progressiveTvScan) {
+                            val updated = previousFiles + discovered
+                            withContext(Dispatchers.Main) {
+                                if (DevicePackageFiles.hasAccess(app)) {
+                                    pendingDeviceFiles = updated
+                                    refreshAppsAfterScan()
+                                }
+                            }
+                        }
                     }
                     launcherScan.await()
                     val checkedPackages = installed.keys.toMutableSet()
@@ -2844,7 +2959,7 @@ internal class ProductViewModel @JvmOverloads constructor(
 
     @Suppress("DEPRECATION")
     private fun visibleLauncherApplications(): Sequence<ApplicationInfo> {
-        val categories = if (app.resources.configuration.isTvMode()) {
+        val categories = if (app.isTelevisionDevice()) {
             listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER)
         } else listOf(Intent.CATEGORY_LAUNCHER)
         return categories.asSequence().flatMap { category ->
@@ -2980,7 +3095,7 @@ internal class ProductViewModel @JvmOverloads constructor(
 
     private fun installedAppDetails(info: PackageInfo, permissionLabels: MutableMap<String, String?>) = InstalledAppDetails(
         version = safeDisplayFileName(info.versionName) ?: PackageInfoCompat.getLongVersionCode(info).toString(),
-        minSdk = info.applicationInfo?.minSdkVersion?.takeIf { it > 0 },
+        minSdk = info.applicationInfo?.supportedMinSdk()?.takeIf { it > 0 },
         firstInstalledAtMillis = info.firstInstallTime.takeIf { it > 0 },
         permissions = readInstalledPermissions(info, permissionLabels),
         baseApkPath = info.applicationInfo?.sourceDir,
@@ -3030,7 +3145,8 @@ internal class ProductViewModel @JvmOverloads constructor(
 
     private fun showDestination() {
         mutablePage.value = when (destination) {
-            Destination.Home -> ProductPage.Home(recentDownloads(), savedState[FEEDBACK], homeStorage())
+            Destination.Home -> ProductPage.Home(recentDownloads(), savedState[FEEDBACK], homeStorage(),
+                instructionsDismissed = snapshot.homeInstructionsDismissed)
             Destination.Apks -> libraryPage(ProductTab.Apks)
             Destination.Files -> libraryPage(ProductTab.Files)
             Destination.Transfer -> ProductPage.Transfer(transferFile)
@@ -3055,7 +3171,7 @@ internal class ProductViewModel @JvmOverloads constructor(
     }
 
     private fun recentDownloads(): List<ProductFile> {
-        if (!DevicePackageFiles.hasAccess(app)) return emptyList()
+        if (DevicePackageFiles.enabled && !DevicePackageFiles.hasAccess(app)) return emptyList()
         val format = archiveTypeFilter.format
         return libraryRows(archivesTab = true).files.asSequence()
             .filter { format == null || it.format.equals(format, ignoreCase = true) }
@@ -3070,9 +3186,15 @@ internal class ProductViewModel @JvmOverloads constructor(
     private fun homeStorage(): HomeStorage {
         val canReadFiles = DevicePackageFiles.hasAccess(app)
         val installed = if (installedPackages != null) summarizeLauncherStorage(launcherApps) else startupInstalledStorage
-        val installers = if (canReadFiles && initialAppsScanComplete) {
-            StorageSummary(deviceFiles.size, deviceFiles.values.sumOf { it.sizeBytes ?: 0L })
-        } else null
+        val installers = when {
+            !DevicePackageFiles.enabled -> {
+                val authorizedFiles = snapshot.files.filter(::fileAvailable)
+                StorageSummary(authorizedFiles.size, authorizedFiles.sumOf(SelectedFile::bytes))
+            }
+            canReadFiles && initialAppsScanComplete ->
+                StorageSummary(deviceFiles.size, deviceFiles.values.sumOf { it.sizeBytes ?: 0L })
+            else -> null
+        }
         return HomeStorage(
             installed = installed?.summary,
             installers = installers,
@@ -3105,6 +3227,8 @@ internal class ProductViewModel @JvmOverloads constructor(
                 emptyList(), deviceAccess = access, typeFilter = filter, installAccessGranted = installAccessGranted,
                 permissionSetupComplete = snapshot.appsPermissionSetupComplete,
                 tab = tab, completedUninstalls = completedUninstalls,
+                manualFileSelection = archivesTab && BuildConfig.BUILD_TYPE == "release" &&
+                    access == DeviceAccess.NeedsPermission,
             )
         }
         val initialScanInProgress = deviceScan?.isActive == true && !initialAppsScanComplete && manualDeviceRefresh == null
@@ -3129,6 +3253,7 @@ internal class ProductViewModel @JvmOverloads constructor(
             typeFilter = filter,
             initialScanInProgress = archivesTab && initialScanInProgress,
             tab = tab, completedUninstalls = completedUninstalls,
+            manualFileSelection = archivesTab && !DevicePackageFiles.enabled,
         )
     }
 
@@ -3326,7 +3451,10 @@ internal class ProductViewModel @JvmOverloads constructor(
         }
         if (!inspector.hasReusableSource(verified)) return
         cachedReviews[uri] = CachedReview(verified, fileId, configuration)
-        if (cachedReviews.size > MAX_CACHED_REVIEWS) {
+        // Each cached review holds a private copy of its APKs. Keep the newest and bound the rest.
+        while (cachedReviews.size > MAX_CACHED_REVIEWS || cachedReviews.size > 1 &&
+            cachedReviews.values.sumOf { it.plan.apkFiles.sumOf(File::length) } > MAX_CACHED_REVIEW_BYTES
+        ) {
             unconditionallyDiscard(cachedReviews.values.first().plan.operationId)
         }
     }
@@ -3437,10 +3565,24 @@ internal class ProductViewModel @JvmOverloads constructor(
         savedState.remove<ArrayList<String>>(REVIEW_SET)
     }
 
+    private fun ApplicationInfo.supportedMinSdk(): Int? =
+        if (Build.VERSION.SDK_INT >= 24) minSdkVersion.takeIf { it > 0 } else null
+
     private fun canInstall(): Boolean = if (Build.VERSION.SDK_INT >= 26) app.packageManager.canRequestPackageInstalls()
         else !legacySourcesBlocked()
 
     private fun fileAvailable(file: SelectedFile) = !file.needsReselection && isReadable(file.uri.toUri())
+
+    /**
+     * Android keeps the read access another app granted with a file for as long as this screen
+     * stays in its task, but this process tracks it only in memory. Pick it up again after a restart.
+     */
+    private fun regainsReadGrant(file: SelectedFile): Boolean {
+        val uri = file.uri.toUri()
+        if (file.needsReselection || DevicePackageFiles.owns(app, uri) || !hasReadGrant(uri)) return false
+        temporaryReadGrants.add(file.uri)
+        return true
+    }
 
     private fun availableFile(record: HistoryRecord) =
         snapshot.files.find { it.id == record.operation.fileId && fileAvailable(it) }
@@ -3474,6 +3616,7 @@ internal class ProductViewModel @JvmOverloads constructor(
 
     companion object {
         private const val MAX_CACHED_REVIEWS = 3
+        private const val MAX_CACHED_REVIEW_BYTES = 256L * 1024 * 1024
         private const val HOME_PRELOAD_TIMEOUT_MILLIS = 400L
         private const val REVIEW_SET = "review_set_uris"
         private const val GROUP_REVIEW = "selected_apk_set"
